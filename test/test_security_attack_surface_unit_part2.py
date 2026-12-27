@@ -106,7 +106,6 @@ class TestAttackSurfacePart2(unittest.TestCase):
         mock_kill.assert_called_once_with(4242, utils.signal.SIGINT)
         mock_killpg.assert_not_called()
 
-    @patch("lshell.utils.os.getpgid", return_value=7777)
     @patch("lshell.utils.os.killpg")
     @patch("lshell.utils.os.kill")
     @patch("lshell.utils.signal.getsignal", return_value=None)
@@ -119,7 +118,6 @@ class TestAttackSurfacePart2(unittest.TestCase):
         _mock_getsignal,
         _mock_kill,
         mock_killpg,
-        _mock_getpgid,
     ):
         """On Ctrl+C, regular commands should receive SIGINT at process-group level."""
 
@@ -145,7 +143,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
         ret = utils.exec_cmd("sleep 60")
 
         self.assertEqual(ret, 130)
-        mock_killpg.assert_called_once_with(7777, utils.signal.SIGINT)
+        mock_killpg.assert_called_once_with(5252, utils.signal.SIGINT)
 
     @patch("lshell.utils.signal.getsignal", return_value=None)
     @patch("lshell.utils.signal.signal")

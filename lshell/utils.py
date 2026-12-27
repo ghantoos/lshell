@@ -717,12 +717,11 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
             stage_env.update(stage.assignments)
             stage_specs.append({"argv": stage.argv, "env": stage_env})
 
-        if stage_specs and stage_specs[0]["argv"] and stage_specs[0]["argv"][0] in (
-            "sudo",
-            "su",
+        # sudo and su need the terminal to ask for a password, in any stage.
+        if not background and any(
+            stage["argv"][0] in ("sudo", "su") for stage in stage_specs
         ):
-            if not background:
-                detached_session = False
+            detached_session = False
 
     class CtrlZException(Exception):
         """Custom exception to handle Ctrl+Z (SIGTSTP)."""
@@ -730,56 +729,15 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         pass
 
     def _pipeline_members(target):
-        if target is None:
-            return []
-        members = getattr(target, "lshell_pipeline", None)
-        if not members:
-            return [target]
-        return list(members)
+        return builtincmd._job_members(target) if target else []
 
     def _running_pipeline_members(target):
         return [member for member in _pipeline_members(target) if member.poll() is None]
 
-    def _signal_pipeline(target, signum):
-        for member in _running_pipeline_members(target):
-            try:
-                os.kill(member.pid, signum)
-            except OSError:
-                continue
-
-    def _pipeline_pgid(target):
-        pgid = getattr(target, "lshell_pgid", None)
-        if pgid is not None:
-            return pgid
-        return os.getpgid(target.pid)
-
-    def _make_preexec_fn(stage_index, pipeline_pgid, needs_resource_limits):
-        if os.name != "posix":
-            return None
-
-        if len(stage_specs) == 1 and (detached_session or needs_resource_limits):
-            return containment.build_preexec_fn(detached_session, runtime_limits)
-
-        if not detached_session and not needs_resource_limits:
-            return None
-
-        def _preexec():
-            if detached_session:
-                if stage_index == 0:
-                    os.setpgid(0, 0)
-                else:
-                    os.setpgid(0, pipeline_pgid)
-            containment.apply_rlimits(runtime_limits)
-
-        return _preexec
-
     def handle_sigtstp(signum, frame):
         """Handle SIGTSTP (Ctrl+Z) by sending the process to the background."""
         if proc and _running_pipeline_members(proc):  # Ensure process is running
-            if detached_session and os.name == "posix":
-                os.killpg(_pipeline_pgid(proc), signal.SIGSTOP)
-            else:
-                _signal_pipeline(proc, signal.SIGSTOP)
+            builtincmd._signal_job(proc, signal.SIGSTOP)
             # Keep one job entry per process to avoid duplicates on repeated suspend/resume.
             if proc in builtincmd.BACKGROUND_JOBS:
                 job_id = builtincmd.BACKGROUND_JOBS.index(proc) + 1
@@ -793,21 +751,11 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
     def handle_sigcont(signum, frame):
         """Handle SIGCONT to resume a stopped job in the foreground."""
         if proc and _running_pipeline_members(proc):
-            if detached_session and os.name == "posix":
-                os.killpg(_pipeline_pgid(proc), signal.SIGCONT)
-            else:
-                _signal_pipeline(proc, signal.SIGCONT)
+            builtincmd._signal_job(proc, signal.SIGCONT)
 
     def _kill_process_group(target):
-        if not target or not _running_pipeline_members(target):
-            return
-        try:
-            if detached_session and os.name == "posix":
-                os.killpg(_pipeline_pgid(target), signal.SIGKILL)
-            else:
-                _signal_pipeline(target, signal.SIGKILL)
-        except OSError:
-            return
+        if target:
+            builtincmd._signal_job(target, signal.SIGKILL)
 
     def _timeout_reason():
         return containment.reason_with_details(
@@ -910,7 +858,11 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
             return 126
 
         needs_resource_limits = runtime_limits.max_processes > 0
-        pipeline_pgid = None
+        preexec_fn = None
+        if os.name == "posix" and (detached_session or needs_resource_limits):
+            # Each stage leads its own session: a background process group of our
+            # own session would be stopped as soon as it uses the terminal.
+            preexec_fn = containment.build_preexec_fn(detached_session, runtime_limits)
         previous_stdout = None
         devnull_in = open(os.devnull, "r", encoding="utf-8") if background else None
 
@@ -930,7 +882,6 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                         popen_kwargs["stdout"] = sys.stdout
                         popen_kwargs["stderr"] = sys.stderr
 
-                    preexec_fn = _make_preexec_fn(index, pipeline_pgid, needs_resource_limits)
                     if preexec_fn is not None:
                         popen_kwargs["preexec_fn"] = preexec_fn
 
@@ -942,14 +893,6 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                     previous_stdout = (
                         stage_proc.stdout if index < len(stage_specs) - 1 else None
                     )
-
-                    if (
-                        index == 0
-                        and detached_session
-                        and os.name == "posix"
-                        and len(stage_specs) > 1
-                    ):
-                        pipeline_pgid = stage_proc.pid
             except Exception:
                 _terminate_pipeline_members(pipeline_processes)
                 raise
@@ -963,11 +906,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         proc.lshell_cmd = cmd
         proc.lshell_pipeline = tuple(pipeline_processes)
         proc.lshell_timeout_timer = None
-        if detached_session and os.name == "posix":
-            try:
-                proc.lshell_pgid = pipeline_pgid or os.getpgid(proc.pid)
-            except OSError:
-                proc.lshell_pgid = pipeline_pgid
+        proc.lshell_detached = detached_session and os.name == "posix"
 
         if background:
             if command_timeout > 0:
@@ -1056,10 +995,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         retcode = 0
     except KeyboardInterrupt:  # Handle Ctrl+C
         if proc and _running_pipeline_members(proc):
-            if detached_session and os.name == "posix":
-                os.killpg(_pipeline_pgid(proc), signal.SIGINT)
-            else:
-                _signal_pipeline(proc, signal.SIGINT)
+            builtincmd._signal_job(proc, signal.SIGINT)
         retcode = 130
     finally:
         if (

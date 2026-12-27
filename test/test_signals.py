@@ -1,6 +1,7 @@
 """Functional tests for lshell terminal signals"""
 
 import os
+import subprocess
 import unittest
 import time
 import signal
@@ -457,4 +458,54 @@ class TestFunctions(unittest.TestCase):
         child.expect("sudo sleep 60", timeout=5)
         self._interrupt_with_signal(child)
         self._expect_prompt(child, timeout=5)
+        self.do_exit(child)
+
+    def _spawn_with_pipes(self):
+        """Spawn a session where pipes and background jobs are allowed."""
+        child = pexpect.spawn(
+            f"{LSHELL} --config {CONFIG} --forbidden \"[]\" "
+            "--allowed \"+['cat','grep','head','sleep','true']\"",
+            timeout=10,
+        )
+        child.expect(PROMPT)
+        return child
+
+    @staticmethod
+    def _children_of(child):
+        """Return the running child processes of a session, without zombies."""
+        listing = subprocess.run(
+            ["ps", "-A", "-o", "ppid=,stat=,pid="], capture_output=True, text=True, check=True
+        ).stdout
+        rows = [line.split() for line in listing.splitlines()]
+        return [
+            pid for ppid, stat, pid in rows if int(ppid) == child.pid and "Z" not in stat
+        ]
+
+    def test_pipeline_reads_from_terminal(self):
+        """A pipeline reading the terminal must not be stopped by the kernel."""
+        child = self._spawn_with_pipes()
+        child.sendline("cat | grep foo")
+        time.sleep(0.5)
+        child.sendline("foo bar")
+        child.expect("foo bar\r\n.*foo bar\r\n")
+        child.sendeof()
+        child.expect(PROMPT)
+
+        child.sendline("head -1 | cat")
+        time.sleep(0.5)
+        child.sendline("typed line")
+        child.expect("typed line\r\n.*typed line\r\n")
+        child.expect(PROMPT)
+        self.do_exit(child)
+
+    def test_interrupted_pipeline_leaves_no_process(self):
+        """Ctrl+C must end every stage, not only the first one."""
+        child = self._spawn_with_pipes()
+        child.sendline("sleep 47 | cat")
+        time.sleep(0.5)
+        self.assertEqual(len(self._children_of(child)), 2)
+        self._interrupt_with_signal(child)
+        self._expect_prompt(child)
+        time.sleep(0.5)
+        self.assertEqual(self._children_of(child), [])
         self.do_exit(child)

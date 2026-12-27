@@ -360,7 +360,7 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
     def test_cmd_bg_fg_resumes_and_removes_job(self, mock_killpg):
         """Resume a running job in foreground and remove it once completed."""
         job = FakeJob(poll_value=None, returncode=0, pid=9876, cmd="sleep 10")
-        job.lshell_pgid = 4242
+        job.lshell_detached = True
         builtincmd.BACKGROUND_JOBS.append(job)
         stdout = io.StringIO()
 
@@ -371,13 +371,13 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertTrue(job.wait_called)
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 0)
         self.assertIn("sleep 10", stdout.getvalue())
-        mock_killpg.assert_called_once_with(4242, utils.signal.SIGCONT)
+        mock_killpg.assert_called_once_with(9876, utils.signal.SIGCONT)
 
     @patch("lshell.builtincmd.os.killpg")
     def test_cmd_bg_fg_ctrl_z_keeps_single_job_entry(self, mock_killpg):
         """Ctrl+Z during fg should not duplicate the same job or raise."""
         job = FakeJob(poll_value=None, returncode=0, pid=9876, cmd="tail -f blabla")
-        job.lshell_pgid = 4242
+        job.lshell_detached = True
         builtincmd.BACKGROUND_JOBS.append(job)
         stdout = io.StringIO()
         handlers = {}
@@ -405,16 +405,13 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertEqual(mock_killpg.call_count, 2)
         mock_killpg.assert_has_calls(
             [
-                call(4242, utils.signal.SIGCONT),
-                call(4242, utils.signal.SIGSTOP),
+                call(9876, utils.signal.SIGCONT),
+                call(9876, utils.signal.SIGSTOP),
             ]
         )
 
-    @patch("lshell.utils.os.getpgid", return_value=4242)
     @patch("lshell.utils.os.killpg")
-    def test_exec_cmd_ctrl_z_restores_handlers_and_deduplicates_job(
-        self, _mock_killpg, _mock_getpgid
-    ):
+    def test_exec_cmd_ctrl_z_restores_handlers_and_deduplicates_job(self, _mock_killpg):
         """exec_cmd should restore original handlers and avoid duplicate job entries."""
         fake_proc = FakeProcess(pid=9876, trigger_suspend=True)
         builtincmd.BACKGROUND_JOBS.append(fake_proc)
@@ -545,7 +542,7 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2202)
         job = FakeJob(poll_value=0, returncode=0, pid=2202, cmd="sleep 15 | cat")
         job.lshell_pipeline = (producer, consumer)
-        job.lshell_pgid = 4242
+        job.lshell_detached = True
         builtincmd.BACKGROUND_JOBS.append(job)
 
         stdout = io.StringIO()
@@ -556,7 +553,7 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertTrue(producer.wait_called)
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 0)
         self.assertIn("sleep 15 | cat", stdout.getvalue())
-        mock_killpg.assert_called_with(4242, utils.signal.SIGCONT)
+        mock_killpg.assert_called_once_with(2201, utils.signal.SIGCONT)
         mock_kill.assert_not_called()
 
     @patch("lshell.builtincmd.os.kill")
@@ -584,19 +581,25 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
 
     @patch("lshell.builtincmd.os.kill")
     @patch("lshell.builtincmd.os.killpg")
-    def test_signal_job_detached_pipeline_uses_tracked_pgid_only(
+    def test_signal_job_detached_pipeline_signals_each_member_group(
         self, mock_killpg, mock_kill
     ):
-        """Detached jobs should keep the process-group signaling fast path."""
+        """Each member of a detached pipeline leads its own process group."""
         producer = FakePipelineMember(poll_value=None, returncode=0, pid=2401)
         consumer = FakePipelineMember(poll_value=None, returncode=0, pid=2402)
         job = FakeJob(poll_value=None, returncode=0, pid=2402, cmd="sleep 1 | cat")
         job.lshell_pipeline = (producer, consumer)
-        job.lshell_pgid = 7788
+        job.lshell_detached = True
 
         builtincmd._signal_job(job, utils.signal.SIGCONT)
 
-        mock_killpg.assert_called_once_with(7788, utils.signal.SIGCONT)
+        self.assertEqual(
+            mock_killpg.call_args_list,
+            [
+                call(2401, utils.signal.SIGCONT),
+                call(2402, utils.signal.SIGCONT),
+            ],
+        )
         mock_kill.assert_not_called()
 
     @patch("lshell.builtincmd.os.kill")
@@ -612,11 +615,11 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2502)
         job = FakeJob(poll_value=0, returncode=0, pid=2502, cmd="sleep 2 | cat")
         job.lshell_pipeline = (producer, consumer)
-        job.lshell_pgid = 8899
+        job.lshell_detached = True
 
         builtincmd._signal_job(job, utils.signal.SIGSTOP)
 
-        mock_killpg.assert_called_once_with(8899, utils.signal.SIGSTOP)
+        mock_killpg.assert_called_once_with(2501, utils.signal.SIGSTOP)
         mock_kill.assert_called_once_with(2501, utils.signal.SIGSTOP)
 
     @patch("lshell.builtincmd.os.kill")

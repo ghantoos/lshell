@@ -70,21 +70,20 @@ def _job_returncode(job):
 
 
 def _signal_job(job, signum):
-    """Send a signal to all running members of a job."""
-    running_members = [member for member in _job_members(job) if member.poll() is None]
-    if not running_members:
-        return
+    """Send a signal to all running members of a job.
 
-    if os.name == "posix":
-        job_pgid = getattr(job, "lshell_pgid", None)
-        if job_pgid is not None:
+    Members of a detached job each lead their own process group.
+    """
+    detached = getattr(job, "lshell_detached", False)
+    for member in _job_members(job):
+        if member.poll() is not None:
+            continue
+        if detached:
             try:
-                os.killpg(job_pgid, signum)
-                return
+                os.killpg(member.pid, signum)
+                continue
             except OSError:
                 pass
-
-    for member in running_members:
         try:
             os.kill(member.pid, signum)
         except OSError:

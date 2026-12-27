@@ -590,3 +590,19 @@ class TestAttackSurface(unittest.TestCase):
             popen_kwargs,
             msg="su should run in the current foreground session to keep tty access",
         )
+
+    @patch("lshell.utils.signal.getsignal", return_value=None)
+    @patch("lshell.utils.signal.signal")
+    @patch("lshell.utils.subprocess.Popen")
+    def test_exec_cmd_sudo_in_later_stage_keeps_foreground_terminal(
+        self, mock_popen, _mock_signal, _mock_getsignal
+    ):
+        """sudo must be able to ask for a password in any pipeline stage."""
+        mock_popen.return_value.poll.return_value = 0
+        mock_popen.return_value.returncode = 0
+
+        self.assertEqual(utils.exec_cmd("echo hi | sudo tee out.txt"), 0)
+
+        self.assertEqual(mock_popen.call_count, 2)
+        for popen_call in mock_popen.call_args_list:
+            self.assertNotIn("preexec_fn", popen_call.kwargs)

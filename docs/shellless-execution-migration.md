@@ -12,8 +12,8 @@ runtime executor mode switch:
 | --- | --- | --- | --- | --- |
 | Quoting (`'...'`, `"..."`, escapes) | Parsed by `shlex` and engine splitters | Supported | Supported | Quoting is parsed by lshell in shellless; delegated to bash in compat mode. |
 | Variable expansion (`$VAR`, `${...}` subset) | Authorized through expansion inspector checks | Supported for lshell-supported forms via `expand_vars_quoted` | Supported by bash | Unsupported/unsafe forms remain fail-closed in policy path. |
-| Globbing (`*`, `?`, `[]`) and `{a,b}` lists | Path ACL checks expand wildcard/brace forms for authorization | Supported in arguments when unquoted; matches are re-checked against path and file-extension policy | Bash globbing semantics | Not expanded in `shellless`: the command word, `sudo`/`su` arguments, `{1..3}` ranges and `[[:class:]]` patterns. |
-| Tilde (`~`, `~user`) | Expanded for path ACL checks | Supported at the start of an unquoted argument | Supported by bash | Not expanded for `sudo`/`su` arguments in `shellless`. |
+| Globbing (`*`, `?`, `[]`), `{a,b}` lists and `{1..3}` ranges | Path ACL checks expand wildcard/brace forms for authorization | Supported in arguments when unquoted; matches are re-checked against path and file-extension policy | Bash globbing semantics | Not expanded in `shellless`: the command word, `sudo`/`su` arguments, and `[[:class:]]` patterns other than `alnum`, `alpha`, `digit`, `lower`, `upper` and `xdigit` (ASCII only). |
+| Tilde (`~`, `~user`) | Expanded for path ACL checks | Supported at the start of an unquoted argument, and in the value of `NAME=value` words | Supported by bash | Not expanded for `sudo`/`su` arguments in `shellless`. |
 | Scripts without a `#!` line | Allowed command check applies | Rejected with exit code 126 | Run by bash | Add an interpreter line to the script. |
 | Pipelines (`|`) | Parsed by canonical engine | Supported via explicit `Popen` pipe wiring | Supported via bash parser/executor | Runtime containment still applies per execution mode constraints. |
 | `&&`, `||`, `;`, `&` | Canonical engine sequencing/branching logic | Supported | Supported |  |

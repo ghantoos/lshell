@@ -62,9 +62,11 @@ class TestWordExpansion(WordExpansionTestCase):
         self.assertEqual(self.argv("rm [^a].*"), ["rm", "b.txt", "c.log"])
         self.assertEqual(self.argv("rm [!a].*"), ["rm", "b.txt", "c.log"])
 
-    def test_posix_classes_stay_literal(self):
+    def test_unsupported_classes_stay_literal(self):
         """Classes Python's glob would misread are not expanded."""
-        self.assertEqual(self.argv("rm [[:alpha:]].txt"), ["rm", "[[:alpha:]].txt"])
+        for word in ("[[:punct:]].txt", "[[.a.]].txt", "[[:alpha]].txt"):
+            with self.subTest(word=word):
+                self.assertEqual(self.argv(f"rm {word}"), ["rm", word])
 
     def test_quoted_patterns_stay_literal(self):
         """Quotes and backslashes disable expansion."""
@@ -107,6 +109,10 @@ class TestWordExpansion(WordExpansionTestCase):
             "{a,b", "a{,.txt}", "{~,x}", "${V}", '"${V}"', "x${V}y", "${G}", '"${G}"',
             "${B}", "${T}", "${Q}", '"\\${V}"', "\\${V}", '"a\\b"', '"a\\"b"',
             "${E}", '"${E}"', "x${E}", "${V:-z}", "${E:-z}", "--opt=*.txt",
+            "[[:lower:]].txt", "[![:upper:]]*", "[_[:digit:]]*", "[:lower:]", "[:upper:]",
+            "f{1..3}", "{3..1}", "{01..10..3}", "{-1..1}", "{a..e..2}", "{c..a}", "{2..2}",
+            "{a,{1..2}}", "'{1..3}'", "{1..a}", "{1..}", '{1.."3"}', "{09..11}",
+            "a=~/x", "a=x:~/y:~", 'a="~"', "a=x~", "a-b=~", '"a"=~', "a=b=~", "--o=~/x",
         ]  # fmt: skip
         values = {
             "V": "one  two", "G": "*.txt", "B": "{a,b}", "T": "~", "Q": "a'b\"c", "E": "",

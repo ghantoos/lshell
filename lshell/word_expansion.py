@@ -23,6 +23,19 @@ _NO_FANOUT_COMMANDS = {"sudo", "su"}
 _FIELD_BREAK = "\0"
 _EMPTY_QUOTES = "\ufdd0"
 
+_BRACE_RANGE_RE = re.compile(
+    r"\{(?:(-?\d+)\.\.(-?\d+)|([A-Za-z])\.\.([A-Za-z]))(?:\.\.(-?\d+))?\}"
+)
+# ASCII ranges, as Python's glob has no character classes.
+_CHARACTER_CLASSES = {
+    "alnum": "A-Za-z0-9",
+    "alpha": "A-Za-z",
+    "digit": "0-9",
+    "lower": "a-z",
+    "upper": "A-Z",
+    "xdigit": "0-9A-Fa-f",
+}
+
 
 class ExpandedStage(NamedTuple):
     """One pipeline stage, ready to be executed without a shell."""
@@ -130,12 +143,38 @@ def _literal_text(tokens):
     return "".join(char for char, _literal in tokens if char != _EMPTY_QUOTES)
 
 
+def _expand_range(match):
+    """Turn a {1..3} or {a..c} match into the equivalent {1,2,3} list."""
+    first, last, first_char, last_char, step = match.groups()
+    if first is None:
+        first, last = ord(first_char), ord(last_char)
+        convert = chr
+    else:
+        padded = any(re.match(r"-?0\d", bound) for bound in (first, last))
+        width = max(len(first), len(last)) if padded else 0
+        first, last = int(first), int(last)
+
+        def convert(number):
+            return f"{number:0{width}d}"
+
+    step = abs(int(step or 1)) or 1
+    if abs(last - first) // step >= sec.MAX_BRACE_EXPANSIONS:
+        return match.group(0)
+    if last < first:
+        numbers = range(first, last - 1, -step)
+    else:
+        numbers = range(first, last + 1, step)
+    values = [convert(number) for number in numbers]
+    return values[0] if len(values) == 1 else "{" + ",".join(values) + "}"
+
+
 def _expand_braces(tokens):
     """Expand {a,b} groups, returning one token list per result."""
     if ("{", False) not in tokens:
         return [tokens]
 
     encoded = "".join(f"\\{char}" if literal else char for char, literal in tokens)
+    encoded = _BRACE_RANGE_RE.sub(_expand_range, encoded)
     results = sec._expand_brace_patterns(encoded)
     if results is None:
         return [tokens]
@@ -158,6 +197,23 @@ def _split_fields(tokens):
         else:
             fields[-1].append(token)
     return [field for field in fields if field]
+
+
+def _expand_assignment_tildes(tokens):
+    """Expand ~ after the first = and after each : of a NAME=value word."""
+    name = re.match(r"[A-Za-z_]\w*=", "".join(char for char, _literal in tokens))
+    if not name or any(literal for _char, literal in tokens[: name.end()]):
+        return tokens
+
+    result = tokens[: name.end()]
+    part = []
+    for token in tokens[name.end() :] + [None]:
+        if token in ((":", False), None):
+            result += _expand_tilde(part) + ([token] if token else [])
+            part = []
+        else:
+            part.append(token)
+    return result
 
 
 def _expand_tilde(tokens):
@@ -198,8 +254,15 @@ def _bracket_expression(tokens, start):
             continue
         if literal and char in "]-!^":
             return None, index
+        if char == "[" and tokens[index + 1 : index + 2] == [(":", False)]:
+            text = "".join(token[0] for token in tokens[index : index + 10])
+            name = re.match(r"\[:(\w+):\]", text)
+            if not name or name[1] not in _CHARACTER_CLASSES:
+                return None, index
+            body.append(_CHARACTER_CLASSES[name[1]])
+            index += len(name[0])
+            continue
         if char == "[" and tokens[index + 1 : index + 2] in (
-            [(":", False)],
             [(".", False)],
             [("=", False)],
         ):
@@ -245,7 +308,7 @@ def _expand_argument(raw, fanout):
     results = []
     for candidate in _expand_braces(tokens):
         for field in _split_fields(candidate):
-            field = _expand_tilde(field)
+            field = _expand_assignment_tildes(_expand_tilde(field))
             pattern = _glob_pattern(field)
             matches = sorted(glob.glob(pattern)) if pattern else []
             # As in a shell, a pattern without any match is passed through.
@@ -255,12 +318,9 @@ def _expand_argument(raw, fanout):
 
 def _expand_assignment(raw):
     """Expand NAME=value; the value is never split into several words."""
-    tokens = _tokenize_word(raw, fanout=False)
-    separator = next(i for i, (char, _literal) in enumerate(tokens) if char == "=")
-    return (
-        _literal_text(tokens[:separator]),
-        _literal_text(_expand_tilde(tokens[separator + 1 :])),
-    )
+    tokens = _expand_assignment_tildes(_tokenize_word(raw, fanout=False))
+    name, _separator, value = _literal_text(tokens).partition("=")
+    return name, value
 
 
 def expand_stage(stage_text):
@@ -306,11 +366,10 @@ def policy_violation(stage, conf):
         allowed_roots = sec._split_path_acl_entries(path_acl[0])
         denied_roots = sec._split_path_acl_entries(path_acl[1])
         for arg in stage.expanded_args:
-            if not (sec._looks_like_path_token(arg) or os.path.lexists(arg)):
-                continue
-            resolved = os.path.realpath(arg)
-            if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
-                return "path", sec._format_path_for_message(resolved)
+            for token in sec._argument_path_tokens(arg):
+                resolved = os.path.realpath(token)
+                if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
+                    return "path", sec._format_path_for_message(resolved)
 
     extensions = conf.get("allowed_file_extensions")
     if extensions and sec.should_enforce_file_extensions(stage.argv[0]):

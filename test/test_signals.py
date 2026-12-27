@@ -509,3 +509,14 @@ class TestFunctions(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(self._children_of(child), [])
         self.do_exit(child)
+
+    def test_exit_kills_pipeline_whose_last_stage_already_ended(self):
+        """A second exit must leave even if only an earlier stage still runs."""
+        child = self._spawn_with_pipes()
+        child.sendline("sleep 48 | true &")
+        child.expect(PROMPT)
+        time.sleep(0.5)
+        child.sendline("exit")
+        child.expect("There are stopped jobs")
+        child.expect(PROMPT)
+        self.do_exit(child)

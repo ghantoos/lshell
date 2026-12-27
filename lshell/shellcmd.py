@@ -609,18 +609,14 @@ class ShellCmd(cmd.Cmd, object):
         # Check for background jobs
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
-            active_jobs = []
-            for job_id, job in enumerate(builtincmd.BACKGROUND_JOBS, start=1):
-                if job.poll() is None:
-                    active_jobs.append((job_id, job))
+            active_jobs = [
+                job for job in builtincmd.BACKGROUND_JOBS if builtincmd._job_is_running(job)
+            ]
 
             if active_jobs and self.kill_jobs_at_exit:
-                for job_id, job in active_jobs:
-                    try:
-                        os.killpg(os.getpgid(job.pid), signal.SIGKILL)
-                        builtincmd.BACKGROUND_JOBS.pop(job_id - 1)
-                    except Exception as exception:
-                        print(f"Failed to stop job [{job.pid}]: {exception}")
+                for job in active_jobs:
+                    builtincmd._signal_job(job, signal.SIGKILL)
+                    builtincmd.BACKGROUND_JOBS.remove(job)
             else:
                 # Warn the user and list the stopped jobs
                 print(

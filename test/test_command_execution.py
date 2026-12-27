@@ -6,6 +6,8 @@ import unittest
 from getpass import getuser
 import pexpect
 
+from lshell import variables
+
 TOPDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIG = f"{TOPDIR}/test/testfiles/test.conf"
 LSHELL = f"{TOPDIR}/bin/lshell"
@@ -503,3 +505,29 @@ class TestFunctions(unittest.TestCase):
         finally:
             if child.isalive():
                 child.close()
+
+    @unittest.skipUnless(
+        any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES),
+        "sudo_noexec.so is not installed",
+    )
+    def test_bash_compat_applies_noexec_to_commands_only(self):
+        """bash_compat must run commands, and still stop them from running others."""
+        child = pexpect.spawn(
+            f"{LSHELL} --config {CONFIG} --strict 0 --forbidden \"[]\" "
+            "--allowed \"+['cat','env','unset']\" "
+            "--runtime_executor bash_compat"
+        )
+        child.expect(PROMPT)
+        child.sendline("echo COMMANDS_RUN | cat | cat")
+        child.expect(PROMPT)
+        self.assertIn("\r\nCOMMANDS_RUN", child.before.decode("utf8"))
+
+        for command in (
+            "env echo ESCAPED",
+            "env -u LD_PRELOAD echo ESCAPED",
+            "cat <(unset LD_PRELOAD; env echo ESCAPED)",
+        ):
+            child.sendline(command)
+            child.expect(PROMPT)
+            self.assertNotIn("\r\nESCAPED", child.before.decode("utf8"), command)
+        self.do_exit(child)

@@ -671,12 +671,16 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                 "lshell: runtime_executor=bash_compat requires a trusted absolute bash path\n"
             )
             return 126
-        stage_specs = [
-            {
-                "argv": [bash_path, "-c", cmd],
-                "env": dict(exec_env),
-            }
-        ]
+        bash_env = dict(exec_env)
+        script = cmd
+        noexec_library = bash_env.pop("LD_PRELOAD", None)
+        if noexec_library:
+            # Bash itself must be able to start the authorized commands, so only
+            # preload the noexec library in the programs it runs.
+            script = (
+                f"declare -rx LD_PRELOAD={shlex.quote(noexec_library)}\n{script}"
+            )
+        stage_specs = [{"argv": [bash_path, "-c", script], "env": bash_env}]
     else:
         stage_texts = _split_pipeline_for_execution(cmd)
         if stage_texts is None or not stage_texts:

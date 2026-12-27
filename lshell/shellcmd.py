@@ -555,7 +555,9 @@ class ShellCmd(cmd.Cmd, object):
             func = getattr(self, "do_" + cmd)
         except AttributeError:
             return self.default(line)
-        return func(arg)
+        # The return value is an exit status: only do_exit() ends the session.
+        self.retcode = func(arg) or 0
+        return None
 
     def emptyline(self):
         """This method overrides the original emptyline method, so it doesn't

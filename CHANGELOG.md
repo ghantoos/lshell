@@ -29,6 +29,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
 - Security: Operators and quotes in the value of a variable are plain text in both executor modes: `X='a|id'; echo $X` prints `a|id`.
 - Security: A `path_noexec` file that does not stop commands from running others is reported in the log as unusable.
+- Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Options given on the command line stay in force when the configuration file is reloaded.
 - Security: Control characters are escaped in the text log, so a command can no longer add lines to it.
 - Security: Paths attached to grouped short options (`-xzfNAME`) are checked against the path policy, and existing files without an extension against `allowed_file_extensions`.

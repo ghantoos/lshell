@@ -184,13 +184,11 @@ class TestSessionInteractionFunctional(unittest.TestCase):
             self._safe_exit(child)
             child.close(force=True)
 
-    def test_lshow_denied_command_prints_decision_and_ends_session(self):
-        """Denied `lshow <command>` should print decision and terminate session."""
+    def test_lshow_denied_command_prints_decision_and_keeps_session(self):
+        """Denied `lshow <command>` should print decision and leave the session open."""
         child = self._spawn_shell('--forbidden "[]" --strict 0')
         try:
-            child.sendline("lshow id")
-            child.expect(pexpect.EOF)
-            output = child.before
+            output = self._run_command(child, "lshow id")
             self.assertIn("Command       : id", output)
             self.assertIn("Decision      :", output)
             self.assertIn("DENY", output)

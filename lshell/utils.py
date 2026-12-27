@@ -512,7 +512,7 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     if executable == "help":
         shell_context.do_help(executable)
     elif executable == "lshow":
-        shell_context.do_lshow(argument)
+        retcode = shell_context.do_lshow(argument)
     elif executable == "exit":
         shell_context.do_exit(full_command)
     elif executable == "history":

@@ -89,6 +89,40 @@ class TestExitStatus(LshellTestCase):
         child.expect_exact("\r\nreached\r\n")
 
 
+class TestDisabledExitWithoutTerminal(LshellTestCase):
+    """disable_exit must not make lshell loop at the end of its input."""
+
+    def session(self, commands):
+        """Run commands that a pipe provides."""
+        config = self.config(disable_exit="1", allowed="['echo', 'false', 'sleep']")
+        return self.run_lshell(commands, config=config, timeout=10)
+
+    def test_end_of_input(self):
+        """The session ends once, with the status of the last command."""
+        for commands, status in (("echo reached", 0), ("echo reached\nfalse", 1)):
+            with self.subTest(commands=commands):
+                result = self.session(commands)
+                self.assertIn("$ reached\n", result.stdout)
+                self.assertEqual(result.returncode, status)
+
+    def test_commands_cannot_end_the_session(self):
+        """Only the end of the input does."""
+        result = self.session("exit\nquit\nEOF\necho reached")
+        self.assertIn("$ reached\n", result.stdout)
+
+    def test_background_job(self):
+        """A running job does not bring the loop back."""
+        result = self.session("sleep 43.5 &")
+        self.assertEqual(result.stdout.count("There are stopped jobs"), 1)
+        self.assertEqual(result.returncode, 0)
+
+    def test_unfinished_line(self):
+        """The last line may lack its end."""
+        for line in ("echo 'open", "echo reached \\"):
+            with self.subTest(line=line):
+                self.session(line)
+
+
 class TestScriptStatus(LshellTestCase):
     """A script returns a status like the scripts of other shells."""
 

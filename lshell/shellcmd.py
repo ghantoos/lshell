@@ -52,6 +52,7 @@ class ShellCmd(cmd.Cmd, object):
         self.conf = userconf
         self.log = self.conf["logpath"]
         self.kill_jobs_at_exit = False
+        self.input_ended = False
 
         # Set timer
         if self.conf["timer"] > 0:
@@ -396,6 +397,8 @@ class ShellCmd(cmd.Cmd, object):
                             else:
                                 # chop \n
                                 line = line[:-1]
+                        # Only a terminal can give more input after Ctrl+D.
+                        self.input_ended = end_of_input and not self.stdin.isatty()
                         if end_of_input and partial_line:
                             # Nothing can complete the line any more.
                             line = partial_line
@@ -651,7 +654,7 @@ class ShellCmd(cmd.Cmd, object):
         if self.current_command == "EOF":
             self.stdout.write("\n")
 
-        if self.conf["disable_exit"] != 1:
+        if self.conf["disable_exit"] != 1 or self.input_ended:
             sys.exit(status)
         return self.retcode
 

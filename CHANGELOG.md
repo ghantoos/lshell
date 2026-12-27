@@ -36,6 +36,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.
 - Runtime: `.lsh` scripts can be started with arguments. They were ignored and an interactive session started instead.
+- Runtime: With `disable_exit`, a session that reads its commands from a pipe or a file ends with its input. It used to loop forever.
 - Runtime: `Ctrl+\` ends the running command, no longer the session.
 - Runtime: `fg` returns the exit status of the command.
 - Runtime: Lines that start with `!` give an error instead of ending the session.

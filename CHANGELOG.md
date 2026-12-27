@@ -6,6 +6,11 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 ### v0.12.0 (UNRELEASED)
 - Packaging/CI: Raised minimum supported Python version to 3.10 (`requires-python >=3.10`), removed EOL Python versions from CI, and aligned docs/package metadata with the new baseline; CI/classifiers now track active CPython release branches 3.10-3.14 (Python 3.6 reached EOL on 23/12/2021).
 - Security: Removed regex-driven shell parsing from the authorization flow.
+- Security: `LSHELL_ARGS` is no longer read, so users cannot replace the policy of an `lshell` started from their session.
+- Security: Users can no longer set variables that change how `lshell` behaves or runs code, including `HOME`, `USER`, `LOGNAME`, `SHELL`, `SSH_CLIENT` and `PYTHON*`. This applies to assignments, `export`, `source` and `env_vars_files`.
+- Security: Arguments that name an existing file or directory are checked against the path policy, so bare symlink and subdirectory names can no longer bypass it.
+- Breaking: `$SHELL -c` escapes only work with the default configuration file. Sessions started with another `--config` get `SHELL=/usr/bin/false`.
+- Thanks to Mahdi Amirimatin (@amirimatin), who reported and proposed fixes for the `LSHELL_ARGS`, environment variable and bareword path issues in #286.
 - Engine: Migrated security parsing to a deterministic scanner.
 - Refactor: Removed legacy `lshell.parser` compatibility wrapper; runtime and diagnostics now rely on canonical `lshell.engine.*` parsing paths only.
 - Refactor: Reorganized configuration code into `lshell/config/` with focused modules (`runtime.py`, `diagnostics.py`, `resolve.py`, `schema.py`) and updated imports accordingly.

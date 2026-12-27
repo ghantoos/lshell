@@ -497,6 +497,31 @@ def _looks_like_path_token(token):
     return False
 
 
+def _argument_path_tokens(argument):
+    """Return the parts of a command argument that must pass the path policy.
+
+    Besides path-looking text, any name that exists on disk is checked: a bare name
+    can be a symlink, or a denied subdirectory.
+    """
+    values = []
+    if "=" in argument:  # --file=NAME, if=NAME
+        values.append(argument.split("=", 1)[1])
+    if argument.startswith("-") and not argument.startswith("--"):  # -fNAME
+        values.append(argument[2:])
+    # A lone "/" attached to an option is a delimiter, as in `cut -d/`.
+    values = [value for value in values if value != "/"]
+
+    tokens = [argument] if _looks_like_path_token(argument) else []
+    if not argument.startswith("-"):
+        values.append(argument)
+    return tokens + [
+        value
+        for value in values
+        if value not in tokens
+        and (_looks_like_path_token(value) or os.path.lexists(value))
+    ]
+
+
 def _grep_implicit_pattern_index(args):
     """Return the grep implicit PATTERN arg index, or None when explicit patterns are used."""
     has_explicit_pattern = False
@@ -573,11 +598,9 @@ def _path_tokens_from_line(line):
                 if implicit_pattern_index is not None:
                     skip_indices.add(implicit_pattern_index)
 
-            path_tokens.extend(
-                token
-                for idx, token in enumerate(args)
-                if idx not in skip_indices and _looks_like_path_token(token)
-            )
+            for idx, argument in enumerate(args):
+                if idx not in skip_indices:
+                    path_tokens.extend(_argument_path_tokens(argument))
             continue
 
         # Single token mode (used by completion/policy path checks):

@@ -141,7 +141,40 @@ FORBIDDEN_ENVIRON = (
     "LD_AUDIT",
     "NIS_PATH",
     "PATH",
+    # Shell startup and parsing
+    "BASHOPTS",
+    "BASH_ENV",
+    "CDPATH",
+    "ENV",
+    "GLOBIGNORE",
+    "IFS",
+    "PROMPT_COMMAND",
+    "PS4",
+    "SHELL",
+    "SHELLOPTS",
+    # Identity and session: a child lshell reads these to select its policy
+    "HOME",
+    "LNAME",
+    "LOGNAME",
+    "LSHELL_ARGS",
+    "LSHELL_SESSION_DIR",
+    "LSHELL_SESSION_ID",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_ORIGINAL_COMMAND",
+    "SSH_TTY",
+    "USER",
+    "USERNAME",
 )
+
+# lshell is a Python program, so PYTHON* variables can inject code into it.
+FORBIDDEN_ENVIRON_PREFIXES = ("BASH_FUNC_", "PYTHON")
+
+
+def is_forbidden_environment_variable(name):
+    """Return True when users must not be able to set this variable."""
+    return name in FORBIDDEN_ENVIRON or name.startswith(FORBIDDEN_ENVIRON_PREFIXES)
+
 
 # Single source of truth for trusted SFTP protocol executables.
 TRUSTED_SFTP_PROTOCOL_BINARIES = (

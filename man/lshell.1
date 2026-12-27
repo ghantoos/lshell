@@ -297,6 +297,10 @@ allow or forbid the use of sftp connection - set to 1 or 0.
 
 WARNING: This option will not work if you are using OpenSSH's \
 internal-sftp service (e.g. when configured in chroot)
+
+WARNING: \fIpath\fR restrictions do not apply to SFTP file operations. To \
+confine SFTP users, set \fBChrootDirectory\fR and \fBForceCommand \
+internal-sftp\fR in sshd_config.
 .TP
 .I scpforce
 force files sent through scp to a specific directory
@@ -351,6 +355,10 @@ set environment variables (optional)
 .TP
 .I env_vars_files
 specify a list of files containing environment variables (optional)
+
+Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
+HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
+\fBexport\fR and assignments.
 .TP
 .I umask
 set process umask for the lshell session. Value must be octal (0000 to 0777),

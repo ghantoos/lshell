@@ -199,6 +199,7 @@ class CheckConfig:
             self.stderr.write("lshell: config file missing [global] section\n")
             sys.exit(1)
 
+        # check_log() is not ready yet to report the unknown ones.
         for item in self.config.items("global"):
             if item[0] not in self.conf:
                 self.conf[item[0]] = item[1]
@@ -347,6 +348,7 @@ class CheckConfig:
         self.user = getuser()
 
         self.conf_raw = {}
+        self._warn_unknown_options("global")
 
         # get 'default' configuration if any
         self.get_config_sub("default")
@@ -380,6 +382,7 @@ class CheckConfig:
                 conf.append((key, self.conf[key]))
 
         if self.config.has_section(section):
+            self._warn_unknown_options(section)
             conf = list(self.config.items(section)) + conf
             resolve.merge_section(
                 conf_raw=self.conf_raw,
@@ -390,6 +393,13 @@ class CheckConfig:
                 on_error=self._merge_error,
                 on_missing_remove=self._on_minusplus_remove_missing,
             )
+
+    def _warn_unknown_options(self, section):
+        """Log the options of a section that lshell does not know."""
+        for key in self.config.options(section):
+            warning = schema.unknown_option_warning(section, key)
+            if warning:
+                self.log.error(f"lshell: config: {warning}")
 
     def _merge_error(self, message):
         """Handle merge-time errors with legacy runtime fatal behavior."""
@@ -740,6 +750,9 @@ class CheckConfig:
     def set_noexec(self):
         """This method checks the existence of the sudo_noexec library."""
 
+        # These commands are allowed whether the library is used or not.
+        self.conf["allowed"] += self.conf["allowed_shell_escape"]
+
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:
             if not str(self.conf_raw["path_noexec"]).strip():
@@ -787,8 +800,6 @@ class CheckConfig:
             # if sudo_noexec.so file is not found,  write error in log file,
             # but don't exit tp  prevent strict dependency on sudo noexec lib
             self.log.error("lshell: noexec library not found")
-
-        self.conf["allowed"] += self.conf["allowed_shell_escape"]
 
     def get_config_mtime(self, configfile):
         """get configuration file modification time, and store in the

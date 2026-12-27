@@ -229,8 +229,14 @@ def resolve_policy(configfile, username, groups):
                 f"Missing parameter '{required_key}' in [{username}] or [default]"
             )
 
+    warnings = [
+        schema.unknown_option_warning(section, key)
+        for section in ["global", *applied_sections]
+        for key in parser.options(section)
+    ]
     policy = _build_runtime_policy(conf_raw, username)
     return {
+        "warnings": [warning for warning in warnings if warning],
         "configfile": configfile,
         "include_files": include_files,
         "precedence_chain": precedence_chain,
@@ -604,6 +610,9 @@ def main(argv):
     except (OSError, ValueError) as exception:
         sys.stderr.write(f"lshell: {exception}\n")
         return 1
+
+    for warning in result["warnings"]:
+        sys.stderr.write(f"lshell: warning: {warning}\n")
 
     if args.json:
         payload = {

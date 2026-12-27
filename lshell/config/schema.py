@@ -5,6 +5,7 @@ and user-facing validation messages for both runtime and diagnostics paths.
 """
 
 import ast
+import difflib
 
 from lshell import messages
 
@@ -63,6 +64,14 @@ STRING_VALUE_KEYS = {
     "syslogname",
     "runtime_executor",
 }
+SUPPORTED_KEYS = (
+    LIST_VALUE_KEYS
+    | INT_VALUE_KEYS
+    | DICT_VALUE_KEYS
+    | STRING_VALUE_KEYS
+    | {"include_dir", "login_script", "logpath", "prompt_short", "umask"}
+)
+
 # Values that the system stores in 32 bits.
 BOUNDED_INT_KEYS = {"timer", "history_size", "max_processes"}
 MAX_BOUNDED_INT = 2**31 - 1
@@ -82,6 +91,15 @@ RUNTIME_EXECUTOR_VALUES = {
     RUNTIME_EXECUTOR_SHELLLESS,
     RUNTIME_EXECUTOR_BASH_COMPAT,
 }
+
+
+def unknown_option_warning(section, key):
+    """Return a message when lshell has no such option, or None."""
+    if key in SUPPORTED_KEYS:
+        return None
+    message = f"unknown option '{key}' in [{section}] is ignored"
+    similar = difflib.get_close_matches(key, sorted(SUPPORTED_KEYS), n=1)
+    return f"{message}, did you mean '{similar[0]}'?" if similar else message
 
 
 def is_all_literal(raw_value):

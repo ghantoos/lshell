@@ -5,13 +5,15 @@ must not end in a Python traceback.
 """
 
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
 import unittest
 
-from test.support import LSHELL, LshellTestCase
+from test.support import LSHELL, TOPDIR, LshellTestCase
 
+from lshell import variables
 from lshell.config import schema
 
 TYPED_KEYS = {
@@ -204,6 +206,86 @@ class TestSessions(LshellTestCase):
                     self.assertIsNone(
                         re.search("Traceback|Exception", result.stdout), result.stdout
                     )
+
+
+class TestUnknownOptions(LshellTestCase):
+    """A misspelled option is not lost silently."""
+
+    def configuration(self):
+        """Write a file with misspelled options, one of them for another user."""
+        return self.config(
+            "[someone-else]\npromt : 'x'",
+            global_options="sylogname : x",
+            forbiden="[';']",
+            zzz="1",
+        )
+
+    def test_log(self):
+        """The session starts, and the log has a line for each option."""
+        output = self.run_lshell("echo reached", config=self.configuration()).stdout
+        self.assertIn("$ reached\n", output)
+        self.assertNotIn("unknown option", output)
+        (name,) = (name for name in os.listdir(self.tempdir) if name.endswith(".log"))
+        with open(os.path.join(self.tempdir, name), encoding="utf-8") as handle:
+            log = handle.read()
+        self.assertIn(
+            "unknown option 'sylogname' in [global] is ignored, did you mean 'syslogname'?",
+            log,
+        )
+        self.assertIn(
+            "unknown option 'forbiden' in [default] is ignored, did you mean 'forbidden'?",
+            log,
+        )
+        self.assertIn("unknown option 'zzz' in [default] is ignored\n", log)
+        self.assertEqual(log.count("unknown option"), 3, log)
+
+    def test_policy_show(self):
+        """The diagnostics print them apart from the JSON document."""
+        result = subprocess.run(
+            [LSHELL, "policy-show", "--json", "--config", self.configuration()],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.count("lshell: warning: unknown option"), 3)
+        self.assertEqual(len(json.loads(result.stdout)["resolution"]["warnings"]), 3)
+
+    def test_known_options(self):
+        """Every option of the command line and of the sample file is known."""
+        with open(f"{TOPDIR}/etc/lshell.conf", encoding="utf-8") as handle:
+            names = set(re.findall(r"^#?([a-z_]+)\s*:", handle.read(), re.MULTILINE))
+        self.assertGreater(len(names), 30)
+        names |= {name.rstrip("=") for name in variables.configparams}
+        names -= {"config", "help", "log", "version"}
+        self.assertEqual(names - schema.SUPPORTED_KEYS, set())
+
+
+class TestLimitsAndEscapes(LshellTestCase):
+    """Options that depend on the system."""
+
+    def test_shell_escape_without_the_library(self):
+        """allowed_shell_escape allows its commands in both cases."""
+        for library in ("''", None):
+            with self.subTest(library=library):
+                config = self.config(
+                    allowed="['true']", allowed_shell_escape="['echo']", path_noexec=library
+                )
+                output = self.run_lshell("echo reached", config=config).stdout
+                self.assertIn("$ reached\n", output)
+
+    def test_large_process_limit(self):
+        """A limit above the one of the system does not stop the commands."""
+        config = self.config(max_processes=str(2**31 - 1))
+        output = self.run_lshell("echo reached", config=config).stdout
+        self.assertIn("$ reached\n", output)
+        self.assertIn("'max_processes'", self.error_line("9" * 20))
+
+    def error_line(self, value):
+        """Return what a session prints with this process limit."""
+        config = self.config(max_processes=value)
+        return self.run_lshell("echo reached", config=config).stdout
 
 
 class TestIncludedFiles(LshellTestCase):

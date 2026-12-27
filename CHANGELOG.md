@@ -35,6 +35,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
 - Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
+- Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.
@@ -45,6 +46,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
+- Config: Unknown options are reported in the log and by `policy-show`, with the closest known name.
 - Config: `warning_counter : -1` only warns the user, as documented. It ended the session at the first violation.
 - Config: Options given on the command line stay in force when the configuration file is reloaded.
 - Security: Control characters are escaped in the text log, so a command can no longer add lines to it.

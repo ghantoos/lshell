@@ -857,11 +857,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         #     return ret, conf
 
         # Check if the full command (with arguments) or just the command is allowed
-        if (
-            full_command not in conf["allowed"]
-            and command not in conf["allowed"]
-            and command
-        ):
+        if command and not utils._is_allowed_command(command, full_command, conf):
             if strict:
                 ret, conf = warn_count("command", command, conf, strict=strict, ssh=ssh)
             else:

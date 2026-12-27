@@ -5,6 +5,7 @@ import re
 from typing import NamedTuple
 
 from lshell import sec
+from lshell import utils
 from lshell.engine import normalizer
 from lshell.engine import parser as engine_parser
 from lshell.engine import reasons
@@ -226,10 +227,8 @@ def authorize(
                     missing_target=False,
                 )
 
-        if (
-            full_command not in allowed_commands
-            and command not in allowed_commands
-            and command
+        if command and not utils._is_allowed_command(
+            command, full_command, {"allowed": allowed_commands}
         ):
             if policy.get("strict"):
                 return _deny(

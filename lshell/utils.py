@@ -91,6 +91,11 @@ def _replace_unquoted(pattern, replace, line):
     return "".join(result) + line[end:]
 
 
+def _collapse_spaces(line):
+    """Replace every run of unquoted spaces by one space."""
+    return _replace_unquoted(" +", lambda _match: " ", line)
+
+
 def get_aliases(line, aliases):
     """Replace the aliases that are used as command names in the line."""
     for name, value in aliases.items():
@@ -522,8 +527,16 @@ def _parse_command(command):
 
 
 def _is_allowed_command(executable, command, conf):
-    """Check command authorization from lshell config."""
-    return executable in conf["allowed"] or command in conf["allowed"]
+    """Check command authorization from lshell config.
+
+    allowed has names of commands, and whole commands with their arguments. The spaces
+    between the words of the latter do not matter.
+    """
+    allowed = conf["allowed"]
+    if executable in allowed or command in allowed:
+        return True
+    command = _collapse_spaces(command)
+    return any(" " in entry and _collapse_spaces(entry) == command for entry in allowed)
 
 
 def _command_exists(executable):

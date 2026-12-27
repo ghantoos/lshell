@@ -559,6 +559,8 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     elif executable == "jobs":
         retcode = builtincmd.cmd_jobs()
 
+    # The next command writes to the same output, without this buffer.
+    sys.stdout.flush()
     return retcode, conf
 
 

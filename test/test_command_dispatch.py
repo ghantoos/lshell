@@ -34,6 +34,46 @@ class TestExclamationMark(LshellTestCase):
         child.expect_exact("\r\nreached\r\n")
 
 
+class TestHelpWithOtherCommands(LshellTestCase):
+    """help is a command like the others in a longer line."""
+
+    def test_following_commands_run(self):
+        """Nothing is dropped after an operator."""
+        for line in (
+            "help && echo reached",
+            "help; echo reached",
+            "help;echo reached",
+            "help || true; echo reached",
+            "help | cat && echo reached",
+            "? && echo reached",
+        ):
+            with self.subTest(line=line):
+                output = self.run_lshell(line).stdout
+                self.assertIn("lshow  source  true\nreached\n", output)
+
+    def test_following_commands_are_checked(self):
+        """The policy applies to the whole line."""
+        result = self.run_lshell("help && id", "--strict", "1")
+        self.assertIn('forbidden command: "id"', result.stdout)
+        config = self.config(forbidden="[';']")
+        output = self.run_lshell("help; echo reached", config=config).stdout
+        self.assertIn('forbidden character: ";"', output)
+        self.assertNotIn("reached\n", output.splitlines(True))
+
+    def test_help_alone(self):
+        """The list of commands is printed once."""
+        for line in ("help", "?", "help echo", "help # comment"):
+            with self.subTest(line=line):
+                result = self.run_lshell(line)
+                self.assertEqual(result.stdout.count("lshow"), 1, result.stdout)
+                self.assertEqual(result.returncode, 0)
+
+    def test_lshow_keeps_its_command_line(self):
+        """lshow explains a whole command line."""
+        output = self.run_lshell("lshow echo a && echo reached").stdout
+        self.assertNotIn("reached\n", output.splitlines(True))
+
+
 class TestCompletionRunsNothing(LshellTestCase):
     """Completing a word must not run or log a command."""
 

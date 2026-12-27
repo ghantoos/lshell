@@ -544,11 +544,11 @@ class ShellCmd(cmd.Cmd, object):
         self.lastcmd = line
         if cmd == "quit" and arg:
             cmd, line = "exit", f"exit {arg}"
-        # The engine expands the status in "exit $?".
-        has_status = cmd == "exit" and arg
-        # A pipeline: do not hand "| grep x" to do_help() as its argument.
-        is_pipeline = cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|")
-        if hasattr(self, f"do_{cmd}") and not is_pipeline and not has_status:
+        # The engine runs the rest of "help && ls" and expands "exit $?". The
+        # argument of lshow is a command line, unless its output is piped.
+        needs_engine = arg and cmd in ("exit", "help")
+        needs_engine = needs_engine or (cmd == "lshow" and arg.startswith("|"))
+        if hasattr(self, f"do_{cmd}") and not needs_engine:
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
         else:

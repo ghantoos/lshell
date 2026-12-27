@@ -65,7 +65,7 @@ class TestFunctions(unittest.TestCase):
         open(file2, "w").close()
 
         # test dir list
-        command = "find . -maxdepth 1 -type d -printf '%f/\n'"
+        command = f"find {home_dir} -mindepth 1 -maxdepth 1 -type d -printf '%f/\n'"
         p_dir_list = subprocess.Popen(
             command,
             shell=True,
@@ -111,7 +111,7 @@ class TestFunctions(unittest.TestCase):
         open(file2, "w").close()
 
         # test file list
-        command = "find . -maxdepth 1 -printf '%P%y\n' | sed 's|d$|/|;s|f$||'"
+        command = f"find {home_dir} -maxdepth 1 -printf '%P%y\n' | sed 's|d$|/|;s|f$||'"
         p_file_list = subprocess.Popen(
             command,
             shell=True,
@@ -157,7 +157,7 @@ class TestFunctions(unittest.TestCase):
         open(file2, "w").close()
 
         # test file list
-        command = "find . -maxdepth 1 -printf '%P%y\n' | sed 's|d$|/|;s|f$||'"
+        command = f"find {home_dir} -maxdepth 1 -printf '%P%y\n' | sed 's|d$|/|;s|f$||'"
         p_file_list = subprocess.Popen(
             command,
             shell=True,

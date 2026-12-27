@@ -157,10 +157,39 @@ def _split_command_for_auth(command_line):
     return command, args, full_command
 
 
+def _count_violation(conf, primary_message):
+    """Report a violation and end the session when no warnings are left.
+
+    A negative warning_counter only warns the user.
+    """
+    log = conf["logpath"]
+    log.critical(primary_message)
+    if conf["warning_counter"] < 0:
+        log.error("lshell: user warned, counter disabled")
+        return
+
+    conf["warning_counter"] -= 1
+    remaining = conf["warning_counter"]
+    if remaining < 0:
+        log.critical(messages.get_message(conf, "session_terminated"))
+        sys.exit(1)
+
+    violation_label = "violation" if remaining == 1 else "violations"
+    sys.stderr.write(
+        messages.get_message(
+            conf,
+            "warning_remaining",
+            remaining=remaining,
+            violation_label=violation_label,
+        )
+        + "\n"
+    )
+    log.error(f"lshell: user warned, counter: {remaining}")
+
+
 def warn_count(messagetype, command, conf, strict=None, ssh=None):
     """Update the warning_counter, log and display a warning to the user"""
 
-    log = conf["logpath"]
     if messagetype == "unknown syntax":
         primary_message = messages.get_message(
             conf, "unknown_syntax", command=command
@@ -174,25 +203,7 @@ def warn_count(messagetype, command, conf, strict=None, ssh=None):
     if ssh:
         return 1, conf
 
-    conf["warning_counter"] -= 1
-    if conf["warning_counter"] < 0:
-        log.critical(primary_message)
-        log.critical(messages.get_message(conf, "session_terminated"))
-        sys.exit(1)
-
-    log.critical(primary_message)
-    remaining = conf["warning_counter"]
-    violation_label = "violation" if remaining == 1 else "violations"
-    sys.stderr.write(
-        messages.get_message(
-            conf,
-            "warning_remaining",
-            remaining=remaining,
-            violation_label=violation_label,
-        )
-        + "\n"
-    )
-    log.error(f"lshell: user warned, counter: {remaining}")
+    _count_violation(conf, primary_message)
 
     # Return 1 to indicate a warning was triggered.
     return 1, conf
@@ -226,25 +237,7 @@ def warn_unsupported_shell_syntax(command, conf, strict=None, ssh=None):
         return 1, conf
 
     if strict:
-        conf["warning_counter"] -= 1
-        if conf["warning_counter"] < 0:
-            log.critical(primary_message)
-            log.critical(messages.get_message(conf, "session_terminated"))
-            sys.exit(1)
-
-        log.critical(primary_message)
-        remaining = conf["warning_counter"]
-        violation_label = "violation" if remaining == 1 else "violations"
-        sys.stderr.write(
-            messages.get_message(
-                conf,
-                "warning_remaining",
-                remaining=remaining,
-                violation_label=violation_label,
-            )
-            + "\n"
-        )
-        log.error(f"lshell: user warned, counter: {remaining}")
+        _count_violation(conf, primary_message)
         return 1, conf
 
     log.warning(f'INFO: unsupported shell syntax -> "{detail}"')

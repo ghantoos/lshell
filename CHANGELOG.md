@@ -36,6 +36,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `fg` returns the exit status of the command.
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
+- Config: `warning_counter : -1` only warns the user, as documented. It ended the session at the first violation.
 - Config: Options given on the command line stay in force when the configuration file is reloaded.
 - Security: Control characters are escaped in the text log, so a command can no longer add lines to it.
 - Security: Paths attached to grouped short options (`-xzfNAME`) are checked against the path policy, and existing files without an extension against `allowed_file_extensions`.

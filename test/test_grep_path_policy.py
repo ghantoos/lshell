@@ -2,8 +2,9 @@
 
 import unittest
 
-from lshell import sec
 from test.support import LshellTestCase
+
+from lshell import sec
 
 
 class TestGrepPatternOperand(unittest.TestCase):

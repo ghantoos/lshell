@@ -310,7 +310,7 @@ class SessionAccountant:
         self._restore_signal_handlers()
 
     def _install_signal_handlers(self):
-        for sig_name in ("SIGHUP", "SIGTERM", "SIGQUIT"):
+        for sig_name in ("SIGHUP", "SIGTERM"):
             signum = getattr(signal, sig_name, None)
             if signum is None:
                 continue

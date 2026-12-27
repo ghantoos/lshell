@@ -11,6 +11,7 @@ from test.support import PROMPT, LshellTestCase
 
 CTRL_C = "\x03"
 CTRL_Z = "\x1a"
+CTRL_BACKSLASH = "\x1c"
 
 PROGRAMS = {
     # Like an interactive interpreter: Ctrl+C gives a new prompt.
@@ -113,6 +114,35 @@ class TestJobControl(LshellTestCase):
                 child.sendline("echo status $?")
                 child.expect_exact("\r\nstatus 130\r\n")
                 child.expect_exact(PROMPT)
+
+    def test_ctrl_backslash_at_the_prompt(self):
+        """It does nothing, also when sessions are counted."""
+        for limit in ("0", "5"):
+            with self.subTest(limit=limit):
+                child = self.session(max_sessions_per_user=limit)
+                child.send(CTRL_BACKSLASH)
+                self.assert_usable(child)
+                child.send("echo ty")
+                child.expect_exact("echo ty")
+                child.send(CTRL_BACKSLASH)
+                time.sleep(0.2)
+                child.send("ped\r")
+                child.expect_exact("\r\ntyped\r\n")
+
+    def test_ctrl_backslash_ends_the_command(self):
+        """The command gets the signal with its default action."""
+        for executor in ("shellless", "bash_compat"):
+            with self.subTest(executor=executor):
+                child = self.session(executor)
+                child.sendline("sleep 42.5")
+                child.expect_exact("sleep 42.5\r\n")
+                time.sleep(0.5)
+                child.send(CTRL_BACKSLASH)
+                child.expect_exact(PROMPT)
+                child.sendline("echo status=$?")
+                child.expect_exact("\r\nstatus=131\r\n")
+                result = subprocess.run(["pgrep", "-f", "sleep 42.5"], check=False)
+                self.assertEqual(result.returncode, 1, "the command still runs")
 
     def test_signal_sent_to_lshell_only(self):
         """lshell passes SIGINT on, and waits for the program."""

@@ -46,6 +46,12 @@ class TestPackageVersion(unittest.TestCase):
         self.assertIn("%config(noreplace) %{_sysconfdir}/lshell.conf", files)
         self.assertNotIn("%{_prefix}/etc", files)
 
+    def test_deb_version_uses_the_same_form(self):
+        """The version in debian/changelog is replaced when the package is built."""
+        script = read("debian", "scripts", "debian-deb-build.sh")
+        self.assertIn("python3 scripts/package_version.py", script)
+        self.assertNotIn("__version__", script)
+
 
 if __name__ == "__main__":
     unittest.main()

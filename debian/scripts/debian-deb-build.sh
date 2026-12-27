@@ -28,9 +28,10 @@ if [ ! -f CHANGES ] && [ -f CHANGELOG.md ]; then
   cp CHANGELOG.md CHANGES
 fi
 
-PY_VERSION="$(python3 -c 'import lshell.variables as v; print(v.__version__)')"
+# A tilde sorts 0.12.0~rc2 before 0.12.0, so that the release replaces it.
+PACKAGE_VERSION="$(python3 scripts/package_version.py)"
 DEB_REVISION="${DEB_REVISION:-1}"
-DEB_VERSION="${PY_VERSION}-${DEB_REVISION}"
+DEB_VERSION="${PACKAGE_VERSION}-${DEB_REVISION}"
 CURRENT_CHANGELOG_VERSION="$(dpkg-parsechangelog -S Version)"
 
 if [ "${CURRENT_CHANGELOG_VERSION}" != "${DEB_VERSION}" ]; then

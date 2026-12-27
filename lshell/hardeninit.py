@@ -8,6 +8,7 @@ import sys
 from datetime import datetime, timezone
 
 from lshell import configschema
+from lshell import variables
 
 
 SAFE_FORBIDDEN_OPERATORS = [";", "&", "|", "`", ">", "<", "$(", "${"]
@@ -92,7 +93,7 @@ PROFILE_DEFINITIONS = {
             "security_audit_json": 1,
         },
         "default": {
-            "allowed": ["rsync", "pwd"],
+            "allowed": ["pwd"],
             "allowed_shell_escape": [],
             "forbidden": list(SAFE_FORBIDDEN_OPERATORS),
             "warning_counter": 2,
@@ -109,7 +110,7 @@ PROFILE_DEFINITIONS = {
         },
         "explain": [
             "Designed for backup endpoints that need rsync and little else.",
-            "over-SSH commands are narrowed to rsync only.",
+            "over-SSH commands are narrowed to rsync only; login sessions cannot run it.",
             "Strict mode enforces warning counter decrement on unknown syntax.",
         ],
     },
@@ -130,8 +131,6 @@ PROFILE_DEFINITIONS = {
                 "mkdir",
                 "mv",
                 "pwd",
-                "rsync",
-                "scp",
                 "tail",
                 "touch",
             ],
@@ -294,8 +293,6 @@ def validate_profile(profile_name, profile_data):
         if default.get("overssh"):
             errors.append("sftp-only profile must keep overssh empty")
     elif profile_name == "rsync-backup":
-        if "rsync" not in default.get("allowed", []):
-            errors.append("rsync-backup profile must allow rsync")
         if default.get("overssh") != ["rsync"]:
             errors.append("rsync-backup profile must set overssh to ['rsync']")
     elif profile_name == "readonly-support":
@@ -423,6 +420,7 @@ def _default_output_path(profile_name):
 
 
 def _run_wizard():
+    _warn_missing_noexec()
     print("lshell harden-init wizard")
     print("Select a hardened profile:")
     rows = list_templates()
@@ -532,6 +530,16 @@ def _validate_target_names(label, values):
     return errors
 
 
+def _warn_missing_noexec():
+    if not any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES):
+        print(
+            "lshell harden-init: warning: sudo_noexec.so not found on this system. "
+            "Without it, allowed commands can start other programs. "
+            "Install sudo, or set path_noexec.",
+            file=sys.stderr,
+        )
+
+
 def main(argv=None):
     """Entry point for `lshell harden-init`."""
     parser = build_parser()
@@ -554,6 +562,7 @@ def main(argv=None):
     if not args.output and not args.stdout and not args.dry_run:
         args.output = _default_output_path(args.profile)
 
+    _warn_missing_noexec()
     profile_name = args.profile
     profile_data = get_profile(profile_name)
     target_errors = []

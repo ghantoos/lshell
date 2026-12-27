@@ -151,3 +151,19 @@ TRUSTED_SFTP_PROTOCOL_BINARIES = (
     "/usr/lib/openssh/sftp-server",
     "/usr/libexec/openssh/sftp-server",
 )
+
+# Standard locations of the sudo_noexec.so library.
+NOEXEC_LIBRARIES = (
+    "/lib/sudo_noexec.so",
+    "/usr/lib/sudo_noexec.so",
+    "/usr/lib/sudo/sudo_noexec.so",
+    "/usr/libexec/sudo_noexec.so",
+    "/usr/libexec/sudo/sudo_noexec.so",
+    "/usr/local/lib/sudo_noexec.so",
+    "/usr/local/lib/sudo/sudo_noexec.so",
+    "/usr/local/libexec/sudo_noexec.so",
+    "/usr/local/libexec/sudo/sudo_noexec.so",
+    "/usr/pkg/libexec/sudo_noexec.so",
+    "/lib64/sudo_noexec.so",
+    "/usr/lib64/sudo/sudo_noexec.so",
+)

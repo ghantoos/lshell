@@ -3,6 +3,13 @@
 Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)  
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
+### v0.11.2 (UNRELEASED)
+- Security: Users allowed to run `scp` or `rsync` could use their options to run other programs as their own account, bypassing lshell's restrictions, when `sudo_noexec.so` was missing or disabled. Over SSH, only the commands sent by transfer clients are now accepted (`scp -t`, `scp -f`, `rsync --server`), with or without a terminal. Thanks to Dickson Wu (SEAL & CertiK) for the report.
+- Security: `scp_upload`, `scp_download` and `scpforce` now apply however the `scp` flags are written.
+- Breaking: Other `rsync` commands over SSH, such as `ssh host rsync --version`, must be listed in full in `overssh`.
+- Hardening: The `rsync-backup` and `deploy-minimal` profiles no longer allow `scp`/`rsync` in login sessions; transfers over SSH are unchanged. Existing configurations are not modified.
+- Hardening: `harden-init` warns when `sudo_noexec.so` is not found.
+
 ### v0.11.1 21/03/2026
 - Feature: Added `lshell setup-system` to provision logging paths/permissions and user/group wiring for deployments.
 - Feature: Added `lshell harden-init` with hardened templates (`sftp-only`, `rsync-backup`, `deploy-minimal`, `readonly-support`) plus `--dry-run`, scoped `[grp:*]`/`[user:*]`, and validation checks.

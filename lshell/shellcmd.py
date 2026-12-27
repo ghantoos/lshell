@@ -8,6 +8,7 @@ import cmd
 import sys
 import os
 import re
+import shlex
 import signal
 import readline
 
@@ -17,6 +18,7 @@ from lshell import utils
 from lshell import builtincmd
 from lshell import messages
 from lshell import sec
+from lshell import transfer
 from lshell import completion
 from lshell import variables
 from lshell import policy as policy_mode
@@ -165,6 +167,40 @@ class ShellCmd(cmd.Cmd, object):
                 aliases.pop("ls", None)
             return aliases
 
+        def _enforce_transfer_policy(allowlist):
+            """Refuse scp/rsync commands that no transfer client would send."""
+            command = self.conf["ssh"]
+            try:
+                requests = transfer.check_transfer_commands(command, allowlist)
+            except transfer.TransferError as exception:
+                self.log.error(f"lshell: {exception}")
+                self.ssh_warn("transfer command over SSH", command)
+
+            for request in requests:
+                if not self.conf[f"scp_{request.direction}"]:
+                    self.log.error(f'SCP: {request.direction} forbidden: "{command}"')
+                    audit.log_command_event(
+                        self.conf,
+                        command,
+                        allowed=False,
+                        reason=f"forbidden SCP {request.direction}",
+                    )
+                    sys.exit(1)
+
+            uploads = [item for item in requests if item.direction == "upload"]
+            if uploads and "scpforce" in self.conf:
+                if len(utils.split_commands(command)) != 1:
+                    self.ssh_warn("transfer command over SSH", command)
+                words = uploads[0].words
+                scppath = os.path.realpath(words[-1])
+                forcedpath = os.path.realpath(self.conf["scpforce"])
+                if scppath != forcedpath:
+                    self.log.error(f"SCP: forced SCP directory: {scppath}")
+                    self.conf["ssh"] = " ".join(
+                        shlex.quote(word) for word in words[:-1] + [forcedpath]
+                    )
+            return requests
+
         if "ssh" in self.conf:
             if "SSH_CLIENT" in os.environ and "SSH_TTY" not in os.environ:
                 # Apply aliases consistently for all SSH command paths.
@@ -195,54 +231,18 @@ class ShellCmd(cmd.Cmd, object):
                         )
                         sys.exit(1)
 
+                scp_requests = _enforce_transfer_policy(self.conf["overssh"])
+
                 # check if scp is requested and allowed
-                if self.conf["ssh"].startswith("scp "):
+                if (
+                    scp_requests
+                    and scp_requests[0].position == 0
+                    and scp_requests[0].words[0] == "scp"
+                ):
                     if self.conf["scp"] == 1 or "scp" in self.conf["overssh"]:
                         _with_protocol_in_overssh(["scp"])
-
-                        if " -f " in self.conf["ssh"]:
-                            # case scp download is allowed
-                            if self.conf["scp_download"]:
-                                self.log.error(f'SCP: GET "{self.conf["ssh"]}"')
-                            # case scp download is forbidden
-                            else:
-                                self.log.error(
-                                    f'SCP: download forbidden: "{self.conf["ssh"]}"'
-                                )
-                                audit.log_command_event(
-                                    self.conf,
-                                    self.conf["ssh"],
-                                    allowed=False,
-                                    reason="forbidden SCP download",
-                                )
-                                sys.exit(1)
-                        elif " -t " in self.conf["ssh"]:
-                            # case scp upload is allowed
-                            if self.conf["scp_upload"]:
-                                if "scpforce" in self.conf:
-                                    cmdsplit = self.conf["ssh"].split(" ")
-                                    scppath = os.path.realpath(cmdsplit[-1])
-                                    forcedpath = os.path.realpath(self.conf["scpforce"])
-                                    if scppath != forcedpath:
-                                        self.log.error(
-                                            f"SCP: forced SCP directory: {scppath}"
-                                        )
-                                        cmdsplit.pop(-1)
-                                        cmdsplit.append(forcedpath)
-                                        self.conf["ssh"] = " ".join(cmdsplit)
-                                self.log.error(f'SCP: PUT "{self.conf["ssh"]}"')
-                            # case scp upload is forbidden
-                            else:
-                                self.log.error(
-                                    f'SCP: upload forbidden: "{self.conf["ssh"]}"'
-                                )
-                                audit.log_command_event(
-                                    self.conf,
-                                    self.conf["ssh"],
-                                    allowed=False,
-                                    reason="forbidden SCP upload",
-                                )
-                                sys.exit(1)
+                        action = "GET" if scp_requests[0].direction == "download" else "PUT"
+                        self.log.error(f'SCP: {action} "{self.conf["ssh"]}"')
                         _validate_ssh_command()
                         retcode = _execute_trusted_ssh_protocol(trusted_protocol=False)
                         self.log.error("SCP disconnect")
@@ -274,6 +274,9 @@ class ShellCmd(cmd.Cmd, object):
                 self.conf["ssh"] = utils.get_aliases(
                     self.conf["ssh"], _aliases_for_ssh_command()
                 )
+                # "ssh -t" requests a terminal, and also ends up here.
+                if "SSH_CLIENT" in os.environ:
+                    _enforce_transfer_policy(self.conf["allowed"])
                 ret_check_secure, self.conf = sec.check_secure(
                     self.conf["ssh"],
                     self.conf,

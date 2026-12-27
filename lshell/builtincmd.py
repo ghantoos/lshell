@@ -441,7 +441,10 @@ def cmd_bg_fg(job_type, job_id):
                     _wait_job_members(job)
                     # Remove the job from the list if it has completed
                     if not _job_is_running(job):
+                        _cancel_job_timeout(job)
                         BACKGROUND_JOBS.pop(job_id - 1)
+                    if getattr(job, "lshell_timeout_triggered", False):
+                        return 124
                     return 0
                 except CtrlZForeground:
                     return 0

@@ -167,8 +167,8 @@ max_processes         : 64
 Operational notes:
 
 - `max_sessions_per_user` is tracked with lock-protected session records; stale entries are cleaned automatically.
-- `max_background_jobs` denies new `&` jobs once the configured active count is reached.
-- `command_timeout` enforces a per-command wall-clock timeout (foreground and background commands).
+- `max_background_jobs` denies new `&` jobs, and ignores Ctrl+Z, once the configured active count is reached.
+- `command_timeout` enforces a per-command wall-clock timeout (foreground, background and stopped commands).
 - `max_processes` is applied via POSIX `RLIMIT_NPROC` on spawned command processes.
 - Best practice: keep `command_timeout` enabled whenever `max_processes` is strict (especially `1`).
 

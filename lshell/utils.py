@@ -850,6 +850,19 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
     def handle_sigtstp(signum, frame):
         """Handle SIGTSTP (Ctrl+Z) by sending the process to the background."""
         if proc and _running_pipeline_members(proc):  # Ensure process is running
+            maximum = runtime_limits.max_background_jobs
+            if (
+                maximum > 0
+                and proc not in builtincmd.BACKGROUND_JOBS
+                and len(builtincmd.jobs()) >= maximum
+            ):
+                sys.stderr.write(
+                    "\nlshell: cannot stop this command: "
+                    f"max_background_jobs={maximum} reached\n"
+                )
+                # A command that shares the terminal session got the signal too.
+                builtincmd._signal_job(proc, signal.SIGCONT)
+                return
             builtincmd._signal_job(proc, signal.SIGSTOP)
             # Keep one job entry per process to avoid duplicates on repeated suspend/resume.
             if proc in builtincmd.BACKGROUND_JOBS:
@@ -869,6 +882,19 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
     def _kill_process_group(target):
         if target:
             builtincmd._signal_job(target, signal.SIGKILL)
+
+    def _start_timeout_timer(remaining):
+        """Enforce command_timeout on a job that nothing waits for."""
+
+        def _expire():
+            if _running_pipeline_members(proc):
+                proc.lshell_timeout_triggered = True
+                _kill_process_group(proc)
+                _report_timeout(cmd, command_timeout, conf, log)
+
+        proc.lshell_timeout_timer = threading.Timer(max(remaining, 0), _expire)
+        proc.lshell_timeout_timer.daemon = True
+        proc.lshell_timeout_timer.start()
 
     def _wait_process(target, timeout=None):
         """Wait for a subprocess using wait(), with communicate() compatibility fallback."""
@@ -995,6 +1021,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
             if devnull_in is not None:
                 devnull_in.close()
 
+        deadline = monotonic() + command_timeout if command_timeout > 0 else None
         proc = pipeline_processes[-1]
         proc.lshell_cmd = cmd
         proc.lshell_pipeline = tuple(pipeline_processes)
@@ -1003,24 +1030,13 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
 
         if background:
             if command_timeout > 0:
-
-                def _background_timeout():
-                    if proc and _running_pipeline_members(proc):
-                        proc.lshell_timeout_triggered = True
-                        _kill_process_group(proc)
-                        _report_timeout(cmd, command_timeout, conf, log)
-
-                timeout_timer = threading.Timer(command_timeout, _background_timeout)
-                timeout_timer.daemon = True
-                timeout_timer.start()
-                proc.lshell_timeout_timer = timeout_timer
+                _start_timeout_timer(command_timeout)
             # add to background jobs and return
             builtincmd.BACKGROUND_JOBS.append(proc)
             job_id = len(builtincmd.BACKGROUND_JOBS)
             print(f"[{job_id}] {cmd} (pid: {proc.pid})")
             retcode = 0
         else:
-            deadline = monotonic() + command_timeout if command_timeout > 0 else None
             if command_timeout > 0:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
@@ -1085,6 +1101,9 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
             sys.stderr.write("lshell: scripts must start with a '#!' interpreter line\n")
         retcode = 126
     except CtrlZException:  # Handle Ctrl+Z
+        if command_timeout > 0:
+            # Stopping a command does not extend its time.
+            _start_timeout_timer(deadline - monotonic())
         retcode = 0
     except KeyboardInterrupt:  # Handle Ctrl+C
         if proc and _running_pipeline_members(proc):

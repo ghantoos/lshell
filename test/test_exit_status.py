@@ -72,7 +72,7 @@ class TestExitStatus(LshellTestCase):
         child.sendline("false")
         child.expect_exact(PROMPT)
         child.sendline("exit")
-        child.expect_exact("There are stopped jobs")
+        child.expect_exact("There are running jobs")
         child.expect_exact(PROMPT)
         child.sendline("exit")
         child.expect_exact("exit\r\n")
@@ -113,7 +113,7 @@ class TestDisabledExitWithoutTerminal(LshellTestCase):
     def test_background_job(self):
         """A running job does not bring the loop back."""
         result = self.session("sleep 43.5 &")
-        self.assertEqual(result.stdout.count("There are stopped jobs"), 1)
+        self.assertEqual(result.stdout.count("There are running jobs"), 1)
         self.assertEqual(result.returncode, 0)
 
     def test_unfinished_line(self):

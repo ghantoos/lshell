@@ -111,6 +111,7 @@ def _signal_job(job, signum):
 
 def suspend_job(job):
     """Add a stopped job to the list, or keep its entry, and tell the user."""
+    job.lshell_stopped = True
     if job not in BACKGROUND_JOBS:
         BACKGROUND_JOBS.append(job)
     job_id = BACKGROUND_JOBS.index(job) + 1
@@ -354,7 +355,7 @@ def get_job_status(job):
     if getattr(job, "lshell_timeout_triggered", False):
         return "Timed Out"
     if _job_is_running(job):
-        status = "Stopped"
+        status = "Stopped" if jobcontrol.is_stopped(job) else "Running"
     elif _job_returncode(job) == 0:
         status = "Completed"  # Process completed successfully
     else:
@@ -448,6 +449,7 @@ def _resume_in_foreground(job):
         if terminal:
             terminal.lend(job)
         _signal_job(job, signal.SIGCONT)
+        job.lshell_stopped = False
         stopped = _wait_foreground_job(job)
     except CtrlZForeground:
         stopped = _job_is_running(job)

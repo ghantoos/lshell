@@ -247,6 +247,55 @@ class TestJobControl(LshellTestCase):
         child.expect_exact(PROMPT)
         self.assertNotIn("sleep", child.before)
 
+    def test_job_status(self):
+        """jobs tells which jobs run, whoever stopped or continued them."""
+        child = self.session()
+
+        def assert_status(status):
+            child.sendline("jobs")
+            child.expect_exact(f"[1]+  {status}        sleep 46.5")
+            child.expect_exact(PROMPT)
+
+        child.sendline("sleep 46.5 &")
+        child.expect_exact(PROMPT)
+        assert_status("Running")
+        for signame, status in (("STOP", "Stopped"), ("CONT", "Running")):
+            subprocess.run(["pkill", f"-{signame}", "-f", "^sleep 46.5"], check=True)
+            time.sleep(0.2)
+            assert_status(status)
+        child.sendline("fg")
+        child.expect_exact("fg\r\nsleep 46.5\r\n")
+        time.sleep(0.2)
+        child.send(CTRL_Z)
+        child.expect_exact(PROMPT)
+        assert_status("Stopped")
+        child.sendline("exit")
+        child.expect_exact("There are stopped jobs.")
+
+    def test_exit_with_a_running_job(self):
+        """The warning does not say that it is stopped."""
+        child = self.session()
+        child.sendline("sleep 47.5 &")
+        child.expect_exact(PROMPT)
+        child.sendline("exit")
+        child.expect_exact("There are running jobs.")
+
+    def test_background_job_that_reads_the_terminal(self):
+        """The system stops it, and fg lets it read."""
+        child = self.session()
+        child.sendline("./askpass &")
+        child.expect_exact("Password: ")
+        time.sleep(0.3)
+        child.sendline("jobs")
+        child.expect_exact("[1]+  Stopped        ./askpass")
+        child.expect_exact(PROMPT)
+        child.sendline("fg")
+        child.expect_exact("fg\r\n./askpass\r\n")
+        time.sleep(0.2)
+        child.sendline("hunter2")
+        child.expect_exact("SECRET IS hunter2\r\n")
+        self.assert_usable(child)
+
     def test_missing_program_gives_the_terminal_back(self):
         """A failed start must leave a usable prompt."""
         self.write("broken", "#!/nonexistent/interpreter\n", 0o755)

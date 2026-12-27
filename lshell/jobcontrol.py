@@ -81,6 +81,22 @@ class ForegroundTerminal:
             sys.stdout.flush()
 
 
+def is_stopped(job):
+    """Return True when a running job is suspended.
+
+    Another process may stop or continue a job, and the terminal stops background
+    jobs that read from it, so ask the system what changed since the last time.
+    """
+    # Not available on every system, where only Ctrl+Z is noticed.
+    if hasattr(os, "waitid"):
+        options = os.WSTOPPED | os.WCONTINUED | os.WNOHANG
+        for member in getattr(job, "lshell_pipeline", None) or [job]:
+            with contextlib.suppress(OSError):
+                while change := os.waitid(os.P_PID, member.pid, options):
+                    job.lshell_stopped = change.si_code != os.CLD_CONTINUED
+    return getattr(job, "lshell_stopped", False)
+
+
 def wait(job, timeout=None):
     """Wait until a job ends or stops, and return True when it stopped.
 

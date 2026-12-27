@@ -16,6 +16,7 @@ import readline
 from lshell.config.runtime import CheckConfig
 from lshell import utils
 from lshell import builtincmd
+from lshell import jobcontrol
 from lshell import messages
 from lshell import sec
 from lshell import transfer
@@ -641,9 +642,11 @@ class ShellCmd(cmd.Cmd, object):
                     builtincmd._signal_job(job, signal.SIGKILL)
                     builtincmd.BACKGROUND_JOBS.remove(job)
             else:
-                # Warn the user and list the stopped jobs
+                # Warn the user
+                stopped = any(map(jobcontrol.is_stopped, active_jobs))
                 print(
-                    "There are stopped jobs. Use 'jobs' to list them or 'exit' "
+                    f"There are {'stopped' if stopped else 'running'} jobs. "
+                    "Use 'jobs' to list them or 'exit' "
                     "to stop them and exit shell."
                 )
                 self.kill_jobs_at_exit = True

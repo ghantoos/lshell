@@ -372,6 +372,8 @@ def execute(decisions, runtime):
             )
             if not decision.allowed:
                 retcode = _deny_with_reason(shell_context, full_command, decision)
+                if decision.reason.code == reasons.FORBIDDEN_PATH:
+                    builtincmd.leave_forbidden_directory(shell_context.conf)
                 if (
                     decision.reason.code == reasons.FORBIDDEN_PATH
                     and shell_context.conf.get("winscp")

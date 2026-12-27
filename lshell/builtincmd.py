@@ -106,18 +106,28 @@ def _wait_job_members(job):
             wait_method()
 
 
+def _path_allowed(path, conf):
+    """Return True when the path policy allows a resolved path."""
+    allow, deny = conf.get("path") or ("", "")
+    return sec_policy._is_path_allowed(
+        path,
+        sec_policy._split_path_acl_entries(allow),
+        sec_policy._split_path_acl_entries(deny),
+    )
+
+
+def leave_forbidden_directory(conf):
+    """Go back to the home directory when the current one is not allowed."""
+    if _path_allowed(os.path.realpath(os.getcwd()), conf):
+        return
+    os.chdir(conf["home_path"])
+    conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
+
+
 def cmd_lpath(conf):
     """Show path policy in a concise, readable format."""
     current_dir = os.path.realpath(os.getcwd())
-    path_acl = conf.get("path", ["", ""])
-    allow = path_acl[0] if len(path_acl) > 0 else ""
-    deny = path_acl[1] if len(path_acl) > 1 else ""
-    allowed_roots = sec_policy._split_path_acl_entries(allow)
-    denied_roots = sec_policy._split_path_acl_entries(deny)
-    current_allowed = sec_policy._is_path_allowed(
-        current_dir, allowed_roots, denied_roots
-    )
-    current_status = "allowed" if current_allowed else "denied"
+    current_status = "allowed" if _path_allowed(current_dir, conf) else "denied"
 
     sys.stdout.write("Path Policy\n")
     sys.stdout.write("-----------\n")
@@ -220,7 +230,6 @@ def cmd_umask(mask):
 
 def cmd_source(envfile):
     """Source a file in the current shell context"""
-    envfile = envfile.strip().strip("'").strip('"')
     envfile = os.path.expanduser(os.path.expandvars(envfile))
     retcode = 0
     try:
@@ -243,12 +252,12 @@ def cmd_source(envfile):
 
 
 def cmd_cd(directory, conf):
-    """implementation of the "cd" command"""
+    """implementation of the "cd" command
+
+    The caller has already removed quotes: any quote left belongs to the name.
+    """
     # expand user's ~
     directory = os.path.expanduser(directory)
-
-    # remove quotes if present
-    directory = directory.strip("'").strip('"')
 
     if len(directory) >= 1:
         # add wildcard completion support to cd
@@ -269,13 +278,21 @@ def cmd_cd(directory, conf):
         if directory == "-":
             directory = conf["oldpwd"]
 
+        # Check the directory that is really entered, whatever was typed.
+        target = os.path.realpath(directory)
+        if not _path_allowed(target, conf):
+            _, conf = sec_policy.warn_count(
+                "path", sec_policy._format_path_for_message(target), conf
+            )
+            return 126, conf
+
         # store current directory in oldpwd variable
         conf["oldpwd"] = os.getcwd()
         os.environ["OLDPWD"] = conf["oldpwd"]
 
         # change directory
         try:
-            os.chdir(os.path.realpath(directory))
+            os.chdir(target)
             conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
         except OSError as excp:
             sys.stdout.write(f"lshell: {directory}: {excp.strerror}\n")

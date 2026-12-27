@@ -155,21 +155,20 @@ def _needs_bash(raw):
 class _Renderer:
     """Rewrite one command line for bash."""
 
-    def __init__(self, conf, bash_path, environment, preamble):
+    def __init__(self, conf, bash_path, environment, noexec_library):
         self.conf = conf or {}
         self.bash_path = bash_path
         self.environment = environment
-        self.preamble = preamble
+        self.noexec_library = noexec_library
         self.limits = containment.get_runtime_limits(self.conf)
         self.evaluating_builtins = set()
 
     def script(self, text):
         """Add what must run before the command line."""
-        lines = [self.preamble] if self.preamble else []
         if self.evaluating_builtins:
             names = " ".join(sorted(self.evaluating_builtins))
-            lines.append(f"enable -n {names}")
-        return "\n".join([*lines, text])
+            return f"enable -n {names}\n{text}"
+        return text
 
     def sequence(self, text, evaluate=True, inherit_stdin=False):
         """Rewrite a command list, such as the body of a substitution.
@@ -228,6 +227,12 @@ class _Renderer:
                 operands.extend(map(shlex.quote, words))
 
         self._check_words(argv, targets)
+        if (
+            argv
+            and self.noexec_library
+            and argv[0] not in self.conf.get("allowed_shell_escape", [])
+        ):
+            assignments.append(f"LD_PRELOAD={shlex.quote(self.noexec_library)}")
         command = [shlex.quote(argv[0])] if argv else []
         return " ".join(assignments + command + operands + redirections)
 
@@ -368,11 +373,14 @@ class _Renderer:
             raise PolicyViolation(*violation)
 
 
-def build_script(command, conf, bash_path, environment, preamble="", stdin=True):
+def build_script(
+    command, conf, bash_path, environment, noexec_library=None, stdin=True
+):
     """Return the text bash must run for an authorized pipeline.
 
-    Substitutions run now, with the given environment. stdin tells whether they may
-    read the standard input of the session.
+    Substitutions run now, with the given environment. noexec_library is preloaded in
+    every command that is not in allowed_shell_escape. stdin tells whether substitutions
+    may read the standard input of the session.
     """
-    renderer = _Renderer(conf, bash_path, environment, preamble)
+    renderer = _Renderer(conf, bash_path, environment, noexec_library)
     return renderer.script(renderer.sequence(command, inherit_stdin=stdin))

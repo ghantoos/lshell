@@ -438,12 +438,9 @@ def execute(decisions, runtime):
 
             extra_env = None
             allowed_shell_escape = set(shell_context.conf.get("allowed_shell_escape", []))
-            uses_shell_escape = any(
-                executable_name in allowed_shell_escape
-                for (executable_name, _, _, _) in parsed_parts
-                if executable_name
-            )
-            if "path_noexec" in shell_context.conf and not uses_shell_escape:
+            # exec_cmd leaves it out for the commands in allowed_shell_escape.
+            needs_noexec = not utils.command_names(full_command) <= allowed_shell_escape
+            if "path_noexec" in shell_context.conf and needs_noexec:
                 extra_env = {"LD_PRELOAD": shell_context.conf["path_noexec"]}
 
             audit.log_command_event(

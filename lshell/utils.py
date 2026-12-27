@@ -653,18 +653,19 @@ def unsupported_parameter_reason(command):
     return None
 
 
+def command_names(command):
+    """Return the commands run by all stages and nested substitutions."""
+    names = {_parse_command(part)[0] for part in split_commands(command)}
+    for expansion in expansion_inspector.inspect_shell_expansions(
+        command
+    ).executable_expansions:
+        names |= command_names(expansion.body)
+    return names
+
+
 def _runs_sudo(command):
     """Return True when sudo/su runs in any stage or nested substitution."""
-    for part in split_command_sequence(command) or []:
-        if _parse_command(part)[0] in ("sudo", "su"):
-            return True
-
-    return any(
-        _runs_sudo(expansion.body)
-        for expansion in expansion_inspector.inspect_shell_expansions(
-            command
-        ).executable_expansions
-    )
+    return not command_names(command).isdisjoint(("sudo", "su"))
 
 
 def _split_pipeline_for_execution(command):
@@ -771,19 +772,16 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
             )
             return 126
         bash_env = dict(exec_env)
-        preamble = ""
+        # Bash itself must be able to start the authorized commands, so only
+        # preload the noexec library in the programs it runs.
         noexec_library = bash_env.pop("LD_PRELOAD", None)
-        if noexec_library:
-            # Bash itself must be able to start the authorized commands, so only
-            # preload the noexec library in the programs it runs.
-            preamble = f"declare -rx LD_PRELOAD={shlex.quote(noexec_library)}"
         try:
             script = bash_compat.build_script(
                 cmd,
                 conf,
                 bash_path,
                 bash_env,
-                preamble=preamble,
+                noexec_library=noexec_library,
                 stdin=stdin is None and not background,
             )
         except bash_compat.PolicyViolation as violation:
@@ -828,6 +826,8 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
 
             stage_env = dict(exec_env)
             stage_env.update(stage.assignments)
+            if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
+                stage_env.pop("LD_PRELOAD", None)
             stage_specs.append({"argv": stage.argv, "env": stage_env})
 
         # sudo and su need the terminal to ask for a password, in any stage.

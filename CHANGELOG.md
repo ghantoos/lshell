@@ -24,6 +24,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
 - Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.
+- Security: Control characters are escaped in the text log, so a command can no longer add lines to it.
 - Security: Paths attached to grouped short options (`-xzfNAME`) are checked against the path policy, and existing files without an extension against `allowed_file_extensions`.
 - Security: The sample configuration no longer allows `sudo more`, because `sudo` removes the noexec library and `more` can run other programs. Use the `NOEXEC:` tag in sudoers for commands of this kind.
 - Security: `allowed_shell_escape` only lifts the noexec restriction for the commands it lists, not for the other commands of the same pipeline.

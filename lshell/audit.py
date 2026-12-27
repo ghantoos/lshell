@@ -35,6 +35,22 @@ def enabled(conf):
     return bool(conf.get("security_audit_json") and conf.get("logpath"))
 
 
+def escape_control_characters(text):
+    """Make control characters visible, so that one event stays on one line."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+class TextFormatter(logging.Formatter):
+    """Format log records as single lines of plain text."""
+
+    def formatMessage(self, record):
+        """Users choose part of the message: keep them from adding log lines."""
+        return escape_control_characters(super().formatMessage(record))
+
+
 class EcsJsonFormatter(logging.Formatter):
     """Format log records as ECS-aligned JSON lines."""
 

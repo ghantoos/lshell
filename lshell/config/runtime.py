@@ -253,8 +253,8 @@ class CheckConfig:
             formatter = audit.EcsJsonFormatter()
             syslogformatter = audit.EcsJsonFormatter()
         else:
-            formatter = logging.Formatter(f"%(asctime)s ({getuser()}): %(message)s")
-            syslogformatter = logging.Formatter(
+            formatter = audit.TextFormatter(f"%(asctime)s ({getuser()}): %(message)s")
+            syslogformatter = audit.TextFormatter(
                 f"{logname}[{os.getpid()}]: {getuser()}: %(message)s"
             )
 

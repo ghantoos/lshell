@@ -27,6 +27,13 @@ class TestFunctions(unittest.TestCase):
     def tearDown(self):
         self.child.close()
 
+    def _create_home_file(self, name):
+        """Create a file where lshell sessions start."""
+        path = os.path.join(os.path.expanduser("~"), name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"{name} content")
+        self.addCleanup(os.remove, path)
+
     def do_exit(self, child):
         """Exit the shell"""
         child.sendline("exit")
@@ -145,8 +152,7 @@ class TestFunctions(unittest.TestCase):
 
         # Start a long-running command
         for file in ["file1", "file2", "file3"]:
-            with open(file, "w") as f:
-                f.write(f"{file} content")
+            self._create_home_file(file)
             child.sendline(f"tail -f {file}")
             time.sleep(1)
             child.sendcontrol("z")
@@ -338,6 +344,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
 
         # Start and stop a foreground command
+        self._create_home_file("file1")
         child.sendline("tail -f file1")
         time.sleep(1)
         child.sendcontrol("z")

@@ -54,35 +54,51 @@ def random_string(length):
     return randstring
 
 
+def _mask_quoted(line):
+    """Return the line with every quoted or escaped character replaced.
+
+    The result has the same length, so that positions are valid in both.
+    """
+    masked = []
+    quote = ""
+    escaped = False
+    for char in line:
+        plain = False
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        else:
+            plain = True
+        masked.append(char if plain else "\0")
+    return "".join(masked)
+
+
+def _replace_unquoted(pattern, replace, line):
+    """Replace the matches of a pattern that contain no quoted character.
+
+    replace is a function that returns the new text for a match.
+    """
+    result = []
+    end = 0
+    for match in re.finditer(pattern, _mask_quoted(line)):
+        result += [line[end : match.start()], replace(match)]
+        end = match.end()
+    return "".join(result) + line[end:]
+
+
 def get_aliases(line, aliases):
-    """Replace all configured aliases in the line"""
+    """Replace the aliases that are used as command names in the line."""
+    for name, value in aliases.items():
+        pattern = rf"(^|;|&&|\|\||\|)\s*{re.escape(name)}(?=[ ;&|]|$)"
+        line = _replace_unquoted(pattern, lambda match, v=value: f"{match[1]} {v}", line)
 
-    for item in aliases.keys():
-        escaped_item = re.escape(item)
-        reg1 = rf"(^|;|&&|\|\||\|)\s*{escaped_item}([ ;&\|]+|$)(.*)"
-        reg2 = rf"(^|;|&&|\|\||\|)\s*{escaped_item}([ ;&\|]+|$)"
-
-        # in case alias begins with the same command
-        # (this is until i find a proper regex solution..)
-        aliaskey = random_string(10)
-
-        while re.findall(reg1, line):
-            (before, after, rest) = re.findall(reg1, line)[0]
-            linesave = line
-
-            line = re.sub(reg2, f"{before} {aliaskey}{after}", line, count=1)
-
-            # if line does not change after sub, exit loop
-            if linesave == line:
-                break
-
-        # replace the key by the actual alias
-        line = line.replace(aliaskey, aliases[item])
-
-    for char in [";"]:
-        # remove all remaining double char
-        line = line.replace(f"{char}{char}", f"{char}")
-    return line
+    # Two separators in a row count as one.
+    return _replace_unquoted(";;", lambda _match: ";", line)
 
 
 def split_commands(line):

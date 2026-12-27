@@ -39,8 +39,8 @@ def main():
 
     userconf["session_id"] = os.environ.get("LSHELL_SESSION_ID", uuid.uuid4().hex)
     os.environ["LSHELL_SESSION_ID"] = userconf["session_id"]
-    session_accountant = containment.SessionAccountant(userconf)
     try:
+        session_accountant = containment.SessionAccountant(userconf)
         session_accountant.acquire()
     except containment.ContainmentViolation as exception:
         logger = userconf.get("logpath")

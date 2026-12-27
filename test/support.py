@@ -58,8 +58,16 @@ class LshellTestCase(unittest.TestCase):
         return path
 
     def environment(self, **variables):
-        """Return the environment of a session."""
-        return {**os.environ, "HOME": self.home, "TERM": "dumb", **variables}
+        """Return the environment of a session.
+
+        It does not depend on how the tests are started, nor on other tests.
+        """
+        inherited = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith(("SSH_", "LSHELL_"))
+        }
+        return {**inherited, "HOME": self.home, "TERM": "dumb", **variables}
 
     def run_lshell(self, commands, *arguments, config=None, timeout=20, env=None):
         """Run command lines through standard input and return the result.
@@ -75,6 +83,21 @@ class LshellTestCase(unittest.TestCase):
             timeout=timeout,
             cwd=self.home,
             env=self.environment(**(env or {})),
+            check=False,
+        )
+
+    def run_lshell_script(self, content, *arguments, config=None, timeout=20):
+        """Run a .lsh script from the home directory and return the result."""
+        self.write("script.lsh", f"#!{LSHELL}\n{content}\n")
+        return subprocess.run(
+            [LSHELL, "--config", config or self.config(), "./script.lsh", *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=timeout,
+            cwd=self.home,
+            env=self.environment(),
             check=False,
         )
 

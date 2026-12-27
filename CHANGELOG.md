@@ -34,6 +34,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Commands run in the foreground of the terminal, as in other shells. `ssh` can ask for a password, editors follow window size changes, Ctrl+C goes to the running program only, and the terminal is usable after Ctrl+Z.
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
+- Runtime: `.lsh` scripts can be started with arguments. They were ignored and an interactive session started instead.
 - Runtime: `fg` returns the exit status of the command.
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.

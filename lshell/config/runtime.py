@@ -114,8 +114,14 @@ class CheckConfig:
 
     def check_script(self):
         """Check if lshell is invoked with the correct binary and script extension"""
-        if sys.argv[0].endswith("bin/lshell") and sys.argv[-1].endswith(".lsh"):
-            script_path = os.path.realpath(sys.argv[-1])
+        # A relative path may not be valid any more when the configuration is
+        # reloaded, and the script is already running.
+        if self.refresh or not self.arguments:
+            return
+        # The script comes first, before its own arguments.
+        script = self.arguments[0]
+        if sys.argv[0].endswith("bin/lshell") and script.endswith(".lsh"):
+            script_path = os.path.realpath(script)
             self.log.debug(f"Detected script mode: {script_path}")
             if not os.path.isfile(script_path):
                 self.log.error(f"Script file not found: {script_path}")

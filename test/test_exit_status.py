@@ -1,8 +1,6 @@
 """Tests for the status that a session or a script returns."""
 
-import subprocess
-
-from test.support import LSHELL, PROMPT, LshellTestCase
+from test.support import PROMPT, LshellTestCase
 
 
 class TestExitStatus(LshellTestCase):
@@ -96,19 +94,8 @@ class TestScriptStatus(LshellTestCase):
 
     def run_script(self, content):
         """Run a script and return the result."""
-        script = self.write("script.lsh", f"#!{LSHELL}\n{content}\n")
         config = self.config(allowed="['echo', 'false', 'true']")
-        return subprocess.run(
-            [LSHELL, "--config", config, script],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=20,
-            cwd=self.home,
-            env=self.environment(),
-            check=False,
-        )
+        return self.run_lshell_script(content, config=config)
 
     def test_status(self):
         """The last command or exit decides."""

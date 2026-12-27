@@ -164,13 +164,12 @@ class ShellCmd(cmd.Cmd, object):
             for request in requests:
                 if not self.conf[f"scp_{request.direction}"]:
                     self.log.error(f'SCP: {request.direction} forbidden: "{command}"')
-                    audit.log_command_event(
-                        self.conf,
+                    self.ssh_warn(
+                        f"SCP {request.direction}",
                         command,
-                        allowed=False,
+                        "scp",
                         reason=f"forbidden SCP {request.direction}",
                     )
-                    sys.exit(1)
 
             uploads = [item for item in requests if item.direction == "upload"]
             if uploads and "scpforce" in self.conf:
@@ -287,13 +286,13 @@ class ShellCmd(cmd.Cmd, object):
                 sys.exit(retcode)
             return retcode
 
-    def ssh_warn(self, message, command="", key=""):
+    def ssh_warn(self, message, command="", key="", reason=None):
         """log and warn if forbidden action over SSH"""
         audit.log_command_event(
             self.conf,
             command,
             allowed=False,
-            reason=f"forbidden over SSH: {message}",
+            reason=reason or f"forbidden over SSH: {message}",
         )
         if key == "scp":
             self.log.critical(

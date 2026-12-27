@@ -37,6 +37,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
 - Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.
+- Runtime: Transfers refused by `scp_upload : 0` or `scp_download : 0` tell the user why.
 - Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.

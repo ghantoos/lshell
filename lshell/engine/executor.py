@@ -1,5 +1,6 @@
 """Runtime execution path for v2 parse/authorize pipeline."""
 
+import contextlib
 import os
 import re
 import sys
@@ -270,6 +271,7 @@ def execute(decisions, runtime):
 
         pipeline_parts = [utils.replace_exit_code(part, retcode) for part in pipeline_parts]
         typed_parts = pipeline_parts
+        utils.sync_working_directory()
         pipeline_parts = [
             utils.expand_vars_quoted(part, support_advanced_braced=False)
             for part in pipeline_parts
@@ -381,7 +383,14 @@ def execute(decisions, runtime):
                     audit_reason=reasons.to_audit_reason(decision.reason),
                 )
 
-        if len(pipeline_parts) == 1 and executable in builtincmd.builtins_list and not background:
+        if (
+            len(pipeline_parts) == 1
+            and (
+                executable in builtincmd.builtins_list
+                or executable in builtincmd.OPTIONAL_BUILTINS
+            )
+            and not background
+        ):
             audit.log_command_event(
                 shell_context.conf,
                 full_command,
@@ -441,13 +450,21 @@ def execute(decisions, runtime):
                 allowed=True,
                 reason="allowed by command and path policy",
             )
-            retcode = utils.exec_cmd(
-                full_command,
-                background=background,
-                extra_env=extra_env,
-                conf=shell_context.conf,
-                log=shell_context.log,
-            )
+            builtin_output = None
+            if len(pipeline_parts) > 1 and executable in builtincmd.OUTPUT_BUILTINS:
+                builtin_output = utils.capture_builtin_output(
+                    pipeline_parts[0], executable, argument, shell_context
+                )
+                full_command = " | ".join(pipeline_parts[1:])
+            with builtin_output or contextlib.nullcontext():
+                retcode = utils.exec_cmd(
+                    full_command,
+                    background=background,
+                    extra_env=extra_env,
+                    conf=shell_context.conf,
+                    log=shell_context.log,
+                    stdin=builtin_output,
+                )
         else:
             retcode = _unknown_syntax_retcode(shell_context, full_command)
             return ExecutionResult(retcode=retcode, audit_reason="unknown syntax")

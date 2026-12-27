@@ -895,6 +895,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
             extra_env=unittest.mock.ANY,
             conf=unittest.mock.ANY,
             log=unittest.mock.ANY,
+            stdin=None,
         )
 
     @patch("lshell.utils.exec_cmd", side_effect=[1, 0])

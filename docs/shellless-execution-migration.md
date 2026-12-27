@@ -28,6 +28,14 @@ runtime executor mode switch:
 | `shellless` | Hardened mode: command/process substitution denied at runtime. |
 | `bash_compat` | Compatibility mode: command/process substitution allowed (historic behavior). |
 
+### Shell builtins
+
+Commands that only exist inside bash are no longer available, in both modes, even
+when listed in `allowed`: for example `eval`, `exec`, `set` and `wait`. lshell provides
+`umask` (display only), `unset` and `unalias` itself when they are allowed.
+
+`help`, `history`, `jobs` and `lshow` can start a pipeline, as in `history | grep ssh`.
+
 ## Security Outcome
 
 - Default mode (`shellless`) keeps fail-closed behavior with no external shell parser.

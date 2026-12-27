@@ -17,6 +17,10 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Config: Unified runtime (`CheckConfig`) and diagnostics (`policy-show`) merge logic into a shared resolver to keep section precedence, include overlays, +/- list operations, `all` expansion, and glob-path handling aligned.
 - Runtime/Security: Added explicit `runtime_executor` mode selection (`shellless` default, `bash_compat` opt-in), trusted absolute bash resolution (no PATH lookup), and retained env hardening (`BASH_ENV`/`ENV`/`BASH_FUNC_*` scrubbing).
 - Runtime: `shellless` expands unquoted wildcards (`*`, `?`, `[...]`), `{a,b}` lists and leading `~`, including for `scp` paths. `sudo`/`su` arguments are never split or wildcard-expanded, and commands using `sudo`/`su` always run without bash, even with `bash_compat`.
+- Runtime: `$?` is expanded inside double quotes and other text, unquoted `#` comments are ignored, and commands killed by a signal return 128 + N.
+- Runtime: `help`, `history`, `jobs` and `lshow` can be piped to a command.
+- Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
+- Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: The `sudo_noexec.so` library is now checked without a shell and applies to every command, in both executor modes. Allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.

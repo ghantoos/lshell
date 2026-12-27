@@ -31,6 +31,12 @@ builtins_list = [
     "source",
 ]
 
+# Shell builtins without an executable, available when listed in 'allowed'.
+OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
+
+# Builtins whose output can be piped to a command.
+OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
+
 
 def _cancel_job_timeout(job):
     """Cancel a watchdog timer attached to a background job, if any."""
@@ -189,6 +195,29 @@ def cmd_export(args):
     return 0, None
 
 
+def cmd_unset(names):
+    """Remove environment variables, except those users cannot set."""
+    retcode = 0
+    for name in names.split():
+        if variables.is_forbidden_environment_variable(name):
+            sys.stderr.write(f"lshell: forbidden environment variable: {name}\n")
+            retcode = 1
+        else:
+            os.environ.pop(name, None)
+    return retcode
+
+
+def cmd_umask(mask):
+    """Show the umask. Only the lshell configuration can change it."""
+    if mask:
+        sys.stderr.write("lshell: umask: changing the umask is not supported\n")
+        return 1
+    current = os.umask(0o077)
+    os.umask(current)
+    sys.stdout.write(f"{current:04o}\n")
+    return 0
+
+
 def cmd_source(envfile):
     """Source a file in the current shell context"""
     envfile = envfile.strip().strip("'").strip('"')
@@ -242,6 +271,7 @@ def cmd_cd(directory, conf):
 
         # store current directory in oldpwd variable
         conf["oldpwd"] = os.getcwd()
+        os.environ["OLDPWD"] = conf["oldpwd"]
 
         # change directory
         try:

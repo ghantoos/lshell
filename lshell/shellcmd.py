@@ -549,6 +549,9 @@ class ShellCmd(cmd.Cmd, object):
                     pass
             return self.default(line)
         self.lastcmd = line
+        if cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|"):
+            # A pipeline: do not hand "| grep x" to do_help() as its argument.
+            cmd = "__lshell_dispatch"
         try:
             func = getattr(self, "do_" + cmd)
         except AttributeError:

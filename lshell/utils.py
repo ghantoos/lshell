@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-lines
 
+import contextlib
 import errno
 import re
 import subprocess
@@ -11,6 +12,7 @@ import random
 import string
 import shlex
 import shutil
+import tempfile
 import threading
 from getpass import getuser
 from time import strftime, gmtime, monotonic
@@ -508,6 +510,10 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
         retcode, var = builtincmd.cmd_export(full_command)
         if retcode == 1:
             shell_context.log.critical(f"lshell: forbidden environment variable: {var}")
+    elif executable == "unset":
+        retcode = builtincmd.cmd_unset(argument)
+    elif executable == "umask":
+        retcode = builtincmd.cmd_umask(argument)
     elif executable == "source":
         retcode = builtincmd.cmd_source(argument)
     elif executable == "fg":
@@ -518,6 +524,29 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
         retcode = builtincmd.cmd_jobs()
 
     return retcode, conf
+
+
+def capture_builtin_output(full_command, executable, argument, shell_context):
+    """Run a built-in command and return its output as an open file."""
+    # The caller passes it to a process, which needs a real file.
+    output = tempfile.TemporaryFile(  # pylint: disable=consider-using-with
+        "w+", encoding="utf-8", errors="surrogateescape"
+    )
+    session_stdout = shell_context.stdout
+    shell_context.stdout = output
+    try:
+        with contextlib.redirect_stdout(output):
+            handle_builtin_command(full_command, executable, argument, shell_context)
+    finally:
+        shell_context.stdout = session_stdout
+    output.seek(0)
+    return output
+
+
+def sync_working_directory():
+    """Keep $PWD on the current directory, as commands rely on it."""
+    with contextlib.suppress(OSError):
+        os.environ["PWD"] = os.getcwd()
 
 
 def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
@@ -667,7 +696,7 @@ def _split_pipeline_for_execution(command):
     return stages
 
 
-def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
+def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=None):
     """Execute command(s) with shell=False, including manual pipeline wiring."""
     proc = None
     pipeline_processes = []
@@ -909,7 +938,9 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                 for index, stage in enumerate(stage_specs):
                     popen_kwargs = {"env": stage["env"]}
                     if index == 0:
-                        if background and devnull_in is not None:
+                        if stdin is not None:
+                            popen_kwargs["stdin"] = stdin
+                        elif background and devnull_in is not None:
                             popen_kwargs["stdin"] = devnull_in
                     else:
                         popen_kwargs["stdin"] = previous_stdout

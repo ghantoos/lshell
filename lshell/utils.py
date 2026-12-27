@@ -25,6 +25,7 @@ from lshell import audit
 from lshell import bash_compat
 from lshell import containment
 from lshell import expansion_inspector
+from lshell import jobcontrol
 from lshell import sec
 from lshell import word_expansion
 from lshell.config import schema
@@ -772,6 +773,9 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
     proc = None
     pipeline_processes = []
     detached_session = True
+    job_control = jobcontrol.controls_terminal()
+    terminal = None
+    stopped = False
     exec_env = dict(os.environ)
     runtime_limits = containment.get_runtime_limits(conf or {})
     command_timeout = runtime_limits.command_timeout
@@ -888,31 +892,29 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
     def _running_pipeline_members(target):
         return [member for member in _pipeline_members(target) if member.poll() is None]
 
+    def _may_stop():
+        """Return False, and tell why, when the command cannot become a job."""
+        maximum = runtime_limits.max_background_jobs
+        if (
+            maximum <= 0
+            or proc in builtincmd.BACKGROUND_JOBS
+            or len(builtincmd.jobs()) < maximum
+        ):
+            return True
+        sys.stderr.write(
+            "\nlshell: cannot stop this command: "
+            f"max_background_jobs={maximum} reached\n"
+        )
+        return False
+
     def handle_sigtstp(signum, frame):
         """Handle SIGTSTP (Ctrl+Z) by sending the process to the background."""
         if proc and _running_pipeline_members(proc):  # Ensure process is running
-            maximum = runtime_limits.max_background_jobs
-            if (
-                maximum > 0
-                and proc not in builtincmd.BACKGROUND_JOBS
-                and len(builtincmd.jobs()) >= maximum
-            ):
-                sys.stderr.write(
-                    "\nlshell: cannot stop this command: "
-                    f"max_background_jobs={maximum} reached\n"
-                )
+            if not _may_stop():
                 # A command that shares the terminal session got the signal too.
                 builtincmd._signal_job(proc, signal.SIGCONT)
                 return
             builtincmd._signal_job(proc, signal.SIGSTOP)
-            # Keep one job entry per process to avoid duplicates on repeated suspend/resume.
-            if proc in builtincmd.BACKGROUND_JOBS:
-                job_id = builtincmd.BACKGROUND_JOBS.index(proc) + 1
-            else:
-                builtincmd.BACKGROUND_JOBS.append(proc)
-                job_id = len(builtincmd.BACKGROUND_JOBS)
-            sys.stdout.write(f"\n[{job_id}]+  Stopped        {cmd}\n")
-            sys.stdout.flush()
             raise CtrlZException()  # Raise custom exception for SIGTSTP handling
 
     def handle_sigcont(signum, frame):
@@ -958,13 +960,34 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
 
         raise AttributeError("process object has no wait() or communicate() method")
 
+    def _wait_pipeline():
+        """Wait for all stages, and return True when the command was stopped."""
+        if job_control:
+            while True:
+                remaining = None if deadline is None else max(deadline - monotonic(), 0)
+                if not jobcontrol.wait(proc, timeout=remaining):
+                    return False
+                if _may_stop():
+                    return True
+                builtincmd._signal_job(proc, signal.SIGCONT)
+
+        for member in (proc, *pipeline_processes[:-1]):
+            if deadline is None:
+                _wait_process(member)
+                continue
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(member.args, command_timeout)
+            _wait_process(member, timeout=remaining)
+        return False
+
     def _terminate_pipeline_members(members):
         """Force-stop and reap any already-started pipeline members."""
         for member in members:
             if member.poll() is not None:
                 continue
             try:
-                if os.name == "posix" and detached_session:
+                if os.name == "posix" and (detached_session or job_control):
                     os.killpg(os.getpgid(member.pid), signal.SIGKILL)
                 else:
                     os.kill(member.pid, signal.SIGKILL)
@@ -1017,10 +1040,22 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
 
         needs_resource_limits = runtime_limits.max_processes > 0
         preexec_fn = None
-        if os.name == "posix" and (detached_session or needs_resource_limits):
-            # Each stage leads its own session: a background process group of our
-            # own session would be stopped as soon as it uses the terminal.
-            preexec_fn = containment.build_preexec_fn(detached_session, runtime_limits)
+
+        def _enter_group():
+            leader = pipeline_processes[0].pid if pipeline_processes else None
+            jobcontrol.enter_process_group(leader, foreground=not background)
+
+        if job_control and not background:
+            terminal = jobcontrol.ForegroundTerminal()
+        if os.name == "posix" and (
+            job_control or detached_session or needs_resource_limits
+        ):
+            # Without job control, each stage leads its own session: a background
+            # process group of our own session would be stopped as soon as it uses
+            # the terminal.
+            preexec_fn = containment.build_preexec_fn(
+                detached_session, runtime_limits, _enter_group if job_control else None
+            )
         previous_stdout = None
         devnull_in = open(os.devnull, "r", encoding="utf-8") if background else None
 
@@ -1053,7 +1088,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                     previous_stdout = (
                         stage_proc.stdout if index < len(stage_specs) - 1 else None
                     )
-            except Exception:
+            except BaseException:
                 _terminate_pipeline_members(pipeline_processes)
                 raise
         finally:
@@ -1068,6 +1103,10 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
         proc.lshell_pipeline = tuple(pipeline_processes)
         proc.lshell_timeout_timer = None
         proc.lshell_detached = detached_session and os.name == "posix"
+        proc.lshell_process_group = None
+        if job_control:
+            proc.lshell_detached = False
+            proc.lshell_process_group = pipeline_processes[0].pid
 
         if background:
             if command_timeout > 0:
@@ -1078,22 +1117,15 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
             print(f"[{job_id}] {cmd} (pid: {proc.pid})")
             retcode = 0
         else:
-            if command_timeout > 0:
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(proc.args, command_timeout)
-                _wait_process(proc, timeout=remaining)
-            else:
-                _wait_process(proc)
-
-            for member in pipeline_processes[:-1]:
-                if command_timeout > 0:
-                    remaining = deadline - monotonic()
-                    if remaining <= 0:
-                        raise subprocess.TimeoutExpired(member.args, command_timeout)
-                    _wait_process(member, timeout=remaining)
-                else:
-                    _wait_process(member)
+            while True:
+                try:
+                    if _wait_pipeline():
+                        raise CtrlZException()
+                    break
+                except KeyboardInterrupt:
+                    # The program decides what Ctrl+C does: keep waiting for it.
+                    if not builtincmd._signal_job(proc, signal.SIGINT):
+                        raise
             retcode = proc.returncode if proc.returncode is not None else 0
 
     except FileNotFoundError as exception:
@@ -1145,12 +1177,15 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
         if command_timeout > 0:
             # Stopping a command does not extend its time.
             _start_timeout_timer(deadline - monotonic())
+        stopped = True
         retcode = 0
     except KeyboardInterrupt:  # Handle Ctrl+C
-        if proc and _running_pipeline_members(proc):
-            builtincmd._signal_job(proc, signal.SIGINT)
         retcode = 130
     finally:
+        if terminal:
+            terminal.take_back(proc, stopped)
+        if stopped:
+            builtincmd.suspend_job(proc)
         if (
             proc is not None
             and getattr(proc, "lshell_timeout_timer", None) is not None

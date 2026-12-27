@@ -1,0 +1,250 @@
+"""Tests for sharing the terminal between lshell and its commands."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+import unittest
+
+from test.support import PROMPT, LshellTestCase
+
+CTRL_C = "\x03"
+CTRL_Z = "\x1a"
+
+PROGRAMS = {
+    # Like an interactive interpreter: Ctrl+C gives a new prompt.
+    "repl": """
+        print("READY")
+        while True:
+            try:
+                line = input()
+            except KeyboardInterrupt:
+                print("INTERRUPTED")
+                continue
+            if line == "quit":
+                break
+            print("GOT", line)
+        """,
+    # Like ssh: the password is read from the terminal, not from standard input.
+    "askpass": """
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            tty.write(b"Password: ")
+            print("SECRET IS", tty.readline().decode().strip())
+        """,
+    # Like vim: raw mode, resize events, and Ctrl+Z handled by the program itself.
+    "editor": """
+        import os, signal, sys, termios, tty
+        size = lambda *_: print("SIZE", os.get_terminal_size().columns, end="\\r\\n", flush=True)
+        signal.signal(signal.SIGWINCH, size)
+        tty.setraw(0)
+        size()
+        while True:
+            key = os.read(0, 1)
+            if key == b"\\x1a":
+                os.killpg(0, signal.SIGTSTP)
+                tty.setraw(0)
+                size()
+            elif key == b"q":
+                break
+        """,
+}
+
+
+class TestJobControl(LshellTestCase):
+    """Commands must use the terminal like under other shells."""
+
+    def setUp(self):
+        super().setUp()
+        for name, source in PROGRAMS.items():
+            path = self.write(name, source)
+            with open(path, encoding="utf-8") as handle:
+                body = handle.read()
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(f"#!{sys.executable}\n{body}")
+            os.chmod(path, 0o755)
+
+    def session(self, executor="shellless", **options):
+        """Start a session that can run the programs above."""
+        allowed = "['cat', 'echo', 'false', 'sleep', 'stty', 'true', './repl',"
+        allowed += " './askpass', './editor', './daemon']"
+        values = {
+            "allowed": allowed,
+            "path_noexec": "''",
+            "runtime_executor": executor,
+            **options,
+        }
+        return self.spawn_lshell(config=self.config(**values))
+
+    def assert_usable(self, child):
+        """The prompt must read whole lines and show what is typed."""
+        child.sendline("echo usable")
+        child.expect_exact("echo usable\r\nusable\r\n")
+        child.expect_exact(PROMPT)
+
+    def test_program_decides_what_ctrl_c_does(self):
+        """A program that handles Ctrl+C must keep the keyboard."""
+        for executor in ("shellless", "bash_compat"):
+            for line in ("./repl", "./repl | cat", "true && ./repl"):
+                with self.subTest(executor=executor, line=line):
+                    child = self.session(executor)
+                    child.sendline(line)
+                    if "cat" not in line:
+                        child.expect_exact("READY\r\n")
+                        for number in range(5):
+                            child.send(CTRL_C)
+                            child.expect_exact("INTERRUPTED\r\n")
+                            child.sendline(f"line {number}")
+                            child.expect_exact(f"GOT line {number}\r\n")
+                    child.sendline("quit")
+                    child.expect_exact(PROMPT)
+                    self.assert_usable(child)
+
+    def test_ctrl_c_ends_other_programs(self):
+        """The status tells which signal ended the command."""
+        child = self.session()
+        for line in ("sleep 30", "sleep 30 | cat", "cat | cat"):
+            with self.subTest(line=line):
+                child.sendline(line)
+                child.expect_exact(f"{line}\r\n")
+                time.sleep(0.3)
+                child.send(CTRL_C)
+                child.expect_exact(PROMPT)
+                child.sendline("echo status $?")
+                child.expect_exact("\r\nstatus 130\r\n")
+                child.expect_exact(PROMPT)
+
+    def test_signal_sent_to_lshell_only(self):
+        """lshell passes SIGINT on, and waits for the program."""
+        child = self.session()
+        child.sendline("./repl")
+        child.expect_exact("READY\r\n")
+        os.kill(child.pid, signal.SIGINT)
+        child.expect_exact("INTERRUPTED\r\n")
+        child.sendline("quit")
+        child.expect_exact(PROMPT)
+        self.assert_usable(child)
+
+    def test_programs_can_open_the_terminal(self):
+        """ssh and others ask for a password through /dev/tty."""
+        for executor in ("shellless", "bash_compat"):
+            for line in ("./askpass", "echo x | ./askpass", "./askpass | cat"):
+                with self.subTest(executor=executor, line=line):
+                    child = self.session(executor)
+                    child.sendline(line)
+                    child.expect_exact("Password: ")
+                    child.sendline("hunter2")
+                    child.expect_exact("SECRET IS hunter2\r\n")
+                    child.expect_exact(PROMPT)
+                    self.assert_usable(child)
+
+    def test_window_size_changes_reach_programs(self):
+        """A full-screen program must redraw after a resize."""
+        child = self.session()
+        child.setwinsize(24, 80)
+        child.sendline("./editor")
+        child.expect_exact("SIZE 80")
+        child.setwinsize(24, 132)
+        child.expect_exact("SIZE 132")
+        child.send("q")
+        child.expect_exact(PROMPT)
+
+    def test_raw_mode_program_stops_and_resumes(self):
+        """Ctrl+Z in an editor gives a prompt that shows what is typed."""
+        child = self.session()
+        child.sendline("./editor")
+        child.expect_exact("SIZE")
+        for _attempt in range(2):
+            child.send(CTRL_Z)
+            child.expect_exact("Stopped        ./editor")
+            child.expect_exact(PROMPT)
+            self.assert_usable(child)
+            child.sendline("fg")
+            child.expect_exact("SIZE")
+        child.send("q")
+        child.sendline("")
+        child.expect_exact(PROMPT)
+        child.sendline("jobs")
+        child.expect_exact(PROMPT)
+        self.assertNotIn("editor", child.before)
+
+    def test_killed_raw_mode_program(self):
+        """The terminal must be usable after a program was killed."""
+        child = self.session(command_timeout="1")
+        child.sendline("./editor")
+        child.expect_exact("timed out")
+        child.expect_exact(PROMPT)
+        self.assert_usable(child)
+
+    def test_stty_changes_are_kept(self):
+        """A command that ends normally may change the terminal on purpose."""
+        child = self.session()
+        child.sendline("stty intr ^G")
+        child.expect_exact(PROMPT)
+        child.sendline("stty -a")
+        child.expect_exact("intr = ^G")
+        child.expect_exact(PROMPT)
+
+    def test_background_jobs_do_not_get_ctrl_c(self):
+        """Ctrl+C is for the foreground only."""
+        child = self.session()
+        child.sendline("sleep 30 &")
+        child.expect_exact(PROMPT)
+        child.sendline("sleep 31")
+        child.expect_exact("sleep 31\r\n")
+        time.sleep(0.3)
+        child.send(CTRL_C)
+        child.expect_exact(PROMPT)
+        child.sendline("jobs")
+        child.expect_exact(PROMPT)
+        self.assertIn("sleep 30", child.before)
+        self.assertNotIn("sleep 31", child.before)
+
+    def test_background_job_can_come_to_the_foreground(self):
+        """fg gives it the keyboard signals."""
+        child = self.session()
+        child.sendline("sleep 30 &")
+        child.expect_exact(PROMPT)
+        child.sendline("fg")
+        child.expect_exact("fg\r\nsleep 30\r\n")
+        time.sleep(0.3)
+        child.send(CTRL_C)
+        child.expect_exact(PROMPT)
+        child.sendline("echo status $?")
+        child.expect_exact("\r\nstatus 130\r\n")
+        child.expect_exact(PROMPT)
+        child.sendline("jobs")
+        child.expect_exact(PROMPT)
+        self.assertNotIn("sleep", child.before)
+
+    def test_missing_program_gives_the_terminal_back(self):
+        """A failed start must leave a usable prompt."""
+        self.write("broken", "#!/nonexistent/interpreter\n", 0o755)
+        child = self.session(allowed="['echo', './broken']")
+        child.sendline("./broken")
+        child.expect_exact(PROMPT)
+        self.assert_usable(child)
+
+    def test_without_a_terminal(self):
+        """Piped sessions keep working, with pipelines and background jobs."""
+        output = self.run_lshell(
+            "echo a | cat\nsleep 0.1 &\necho b",
+            config=self.config(allowed="['cat', 'echo', 'sleep']"),
+        ).stdout
+        self.assertIn("$ a\n", output)
+        self.assertIn("$ b\n", output)
+
+    def test_daemons_survive_the_session(self):
+        """A server started from a session must go on after logout (#14)."""
+        self.write("daemon", "#!/bin/sh\nsleep 41.5 >/dev/null 2>&1 &\n", 0o755)
+        child = self.session()
+        child.sendline("./daemon")
+        child.expect_exact(PROMPT)
+        child.close()
+        time.sleep(0.5)
+        result = subprocess.run(["pkill", "-f", "sleep 41.5"], check=False)
+        self.assertEqual(result.returncode, 0, "the daemon ended with the session")
+
+
+if __name__ == "__main__":
+    unittest.main()

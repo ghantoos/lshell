@@ -541,15 +541,13 @@ class ShellCmd(cmd.Cmd, object):
                 self.run_line(line)
             return None
         self.lastcmd = line
-        method = getattr(self, f"do_{cmd}", None)
-        if not callable(method) or (
-            cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|")
-        ):
-            # A pipeline: do not hand "| grep x" to do_help() as its argument.
-            self.run_line(line)
-        else:
+        # A pipeline: do not hand "| grep x" to do_help() as its argument.
+        is_pipeline = cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|")
+        if hasattr(self, f"do_{cmd}") and not is_pipeline:
             # The return value is an exit status: only do_exit() ends the session.
-            self.retcode = method(arg) or 0
+            self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
+        else:
+            self.run_line(line)
         return None
 
     def emptyline(self):

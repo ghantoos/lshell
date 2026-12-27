@@ -380,11 +380,16 @@ def unsupported_rlimits(limits, resource_module=None):
     return unsupported
 
 
-def build_preexec_fn(detached_session, limits):
-    """Build subprocess pre-exec hook to apply process/session limits."""
+def build_preexec_fn(detached_session, limits, enter_group=None):
+    """Build subprocess pre-exec hook to apply process/session limits.
+
+    enter_group is called to join a process group, when lshell does job control.
+    """
 
     def _preexec():
-        if detached_session:
+        if enter_group is not None:
+            enter_group()
+        elif detached_session:
             os.setsid()
         apply_rlimits(limits)
 

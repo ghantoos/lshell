@@ -1,5 +1,6 @@
 """ This module contains the built-in commands of lshell """
 
+import contextlib
 import glob
 import sys
 import os
@@ -8,6 +9,7 @@ import readline
 import signal
 
 # import lshell specifics
+from lshell import jobcontrol
 from lshell import variables
 from lshell import utils
 from lshell import sec as sec_policy
@@ -78,22 +80,42 @@ def _job_returncode(job):
 def _signal_job(job, signum):
     """Send a signal to all running members of a job.
 
-    Members of a detached job each lead their own process group.
+    Members of a detached job each lead their own process group. With job control, all
+    members share one. Return False when nothing received the signal.
     """
     detached = getattr(job, "lshell_detached", False)
+    process_group = getattr(job, "lshell_process_group", None)
+    if process_group and _job_is_running(job):
+        with contextlib.suppress(OSError):
+            os.killpg(process_group, signum)
+            return True
+
+    delivered = False
     for member in _job_members(job):
         if member.poll() is not None:
             continue
         if detached:
             try:
                 os.killpg(member.pid, signum)
+                delivered = True
                 continue
             except OSError:
                 pass
         try:
             os.kill(member.pid, signum)
+            delivered = True
         except OSError:
             continue
+    return delivered
+
+
+def suspend_job(job):
+    """Add a stopped job to the list, or keep its entry, and tell the user."""
+    if job not in BACKGROUND_JOBS:
+        BACKGROUND_JOBS.append(job)
+    job_id = BACKGROUND_JOBS.index(job) + 1
+    sys.stdout.write(f"\n[{job_id}]+  Stopped        {_job_command(job)}\n")
+    sys.stdout.flush()
 
 
 def _wait_job_members(job):
@@ -387,6 +409,69 @@ def cmd_jobs():
     return 0
 
 
+def _wait_foreground_job(job):
+    """Wait for a resumed job, and return True when it stopped again."""
+    while True:
+        try:
+            if getattr(job, "lshell_process_group", None):
+                return jobcontrol.wait(job)
+            _wait_job_members(job)
+            return False
+        except KeyboardInterrupt:
+            # The program decides what Ctrl+C does.
+            if not _signal_job(job, signal.SIGINT):
+                raise
+
+
+def _resume_in_foreground(job):
+    """Continue a job, wait for it, and return its exit status."""
+
+    class CtrlZForeground(Exception):
+        """Raised when the foreground job is suspended with Ctrl+Z."""
+
+    def handle_sigtstp(signum, frame):
+        """Suspend the foreground job."""
+        if _job_is_running(job):
+            _signal_job(job, signal.SIGSTOP)
+        raise CtrlZForeground()
+
+    terminal = None
+    if getattr(job, "lshell_process_group", None) and jobcontrol.controls_terminal():
+        terminal = jobcontrol.ForegroundTerminal()
+
+    stopped = False
+    previous_sigtstp_handler = signal.getsignal(signal.SIGTSTP)
+    try:
+        signal.signal(signal.SIGTSTP, handle_sigtstp)
+        print(_job_command(job))
+        # Bring it to the foreground and wait
+        if terminal:
+            terminal.lend(job)
+        _signal_job(job, signal.SIGCONT)
+        stopped = _wait_foreground_job(job)
+    except CtrlZForeground:
+        stopped = _job_is_running(job)
+    except KeyboardInterrupt:
+        if job in BACKGROUND_JOBS:
+            BACKGROUND_JOBS.remove(job)
+        return 130
+    finally:
+        signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
+        if terminal:
+            terminal.take_back(job, stopped)
+
+    if stopped:
+        suspend_job(job)
+        return 0
+    _cancel_job_timeout(job)
+    if job in BACKGROUND_JOBS:
+        BACKGROUND_JOBS.remove(job)
+    if getattr(job, "lshell_timeout_triggered", False):
+        return 124
+    returncode = _job_returncode(job) or 0
+    return 128 - returncode if returncode < 0 else returncode
+
+
 def cmd_bg_fg(job_type, job_id):
     """Resume a backgrounded job."""
     if job_type == "bg":
@@ -412,48 +497,7 @@ def cmd_bg_fg(job_type, job_id):
         job = BACKGROUND_JOBS[job_id - 1]
         if _job_is_running(job):
             if job_type == "fg":
-                class CtrlZForeground(Exception):
-                    """Raised when the foreground job is suspended with Ctrl+Z."""
-
-                    pass
-
-                def handle_sigtstp(signum, frame):
-                    """Suspend the foreground job and keep/update its jobs list entry."""
-                    if _job_is_running(job):
-                        _signal_job(job, signal.SIGSTOP)
-                        if job in BACKGROUND_JOBS:
-                            current_job_id = BACKGROUND_JOBS.index(job) + 1
-                        else:
-                            BACKGROUND_JOBS.append(job)
-                            current_job_id = len(BACKGROUND_JOBS)
-                        sys.stdout.write(
-                            f"\n[{current_job_id}]+  Stopped        {_job_command(job)}\n"
-                        )
-                        sys.stdout.flush()
-                    raise CtrlZForeground()
-
-                previous_sigtstp_handler = signal.getsignal(signal.SIGTSTP)
-                try:
-                    signal.signal(signal.SIGTSTP, handle_sigtstp)
-                    print(_job_command(job))
-                    # Bring it to the foreground and wait
-                    _signal_job(job, signal.SIGCONT)
-                    _wait_job_members(job)
-                    # Remove the job from the list if it has completed
-                    if not _job_is_running(job):
-                        _cancel_job_timeout(job)
-                        BACKGROUND_JOBS.pop(job_id - 1)
-                    if getattr(job, "lshell_timeout_triggered", False):
-                        return 124
-                    return 0
-                except CtrlZForeground:
-                    return 0
-                except KeyboardInterrupt:
-                    _signal_job(job, signal.SIGINT)
-                    BACKGROUND_JOBS.pop(job_id - 1)
-                    return 130
-                finally:
-                    signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
+                return _resume_in_foreground(job)
             # bg not supported at the moment
             # elif job_type == "bg":
             #     print(f"lshell: bg not supported")

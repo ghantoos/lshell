@@ -30,6 +30,9 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: Operators and quotes in the value of a variable are plain text in both executor modes: `X='a|id'; echo $X` prints `a|id`.
 - Security: A `path_noexec` file that does not stop commands from running others is reported in the log as unusable.
 - Runtime: Quotes inside other quotes, escaped quotes and comments no longer open a second prompt (`echo "it's"`), and input that ends inside quotes gives an error.
+- Runtime: Commands run in the foreground of the terminal, as in other shells. `ssh` can ask for a password, editors follow window size changes, Ctrl+C goes to the running program only, and the terminal is usable after Ctrl+Z.
+- Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
+- Runtime: `fg` returns the exit status of the command.
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Options given on the command line stay in force when the configuration file is reloaded.

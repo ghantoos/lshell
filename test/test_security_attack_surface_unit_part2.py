@@ -61,6 +61,28 @@ class DummySSHWarnContext:
         self.log = DummyLog()
 
 
+class InterruptedProcess:
+    """A foreground process that ends when Ctrl+C is passed on to it."""
+
+    def __init__(self, pid):
+        self.returncode = None
+        self.pid = pid
+        self.args = ["command"]
+        self.interrupted = False
+
+    def wait(self, timeout=None):  # pylint: disable=unused-argument
+        """Get interrupted once, then report the end of the process."""
+        if not self.interrupted:
+            self.interrupted = True
+            raise KeyboardInterrupt
+        self.returncode = -utils.signal.SIGINT
+        return self.returncode
+
+    def poll(self):
+        """Report whether the process still runs."""
+        return self.returncode
+
+
 class TestAttackSurfacePart2(unittest.TestCase):
     """Continuation tests for parser/auth attack-surface scenarios."""
 
@@ -81,24 +103,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
     ):
         """On Ctrl+C, sudo command should receive SIGINT directly by PID."""
 
-        class FakeProc:
-            """Simulate a running foreground process interrupted by Ctrl+C."""
-
-            def __init__(self):
-                self.returncode = None
-                self.pid = 4242
-                self.args = ["sudo", "ls"]
-                self.lshell_cmd = ""
-
-            def wait(self, timeout=None):  # pylint: disable=unused-argument
-                """Raise keyboard interrupt while waiting for process I/O."""
-                raise KeyboardInterrupt
-
-            def poll(self):
-                """Report process still running to trigger signal handling."""
-                return None
-
-        mock_popen.return_value = FakeProc()
+        mock_popen.return_value = InterruptedProcess(4242)
 
         ret = utils.exec_cmd("sudo ls")
 
@@ -121,24 +126,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
     ):
         """On Ctrl+C, regular commands should receive SIGINT at process-group level."""
 
-        class FakeProc:
-            """Simulate a detached foreground process interrupted by Ctrl+C."""
-
-            def __init__(self):
-                self.returncode = None
-                self.pid = 5252
-                self.args = ["sleep", "60"]
-                self.lshell_cmd = ""
-
-            def wait(self, timeout=None):  # pylint: disable=unused-argument
-                """Raise keyboard interrupt while waiting for process I/O."""
-                raise KeyboardInterrupt
-
-            def poll(self):
-                """Report process still running to trigger signal handling."""
-                return None
-
-        mock_popen.return_value = FakeProc()
+        mock_popen.return_value = InterruptedProcess(5252)
 
         ret = utils.exec_cmd("sleep 60")
 

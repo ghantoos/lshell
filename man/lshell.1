@@ -645,8 +645,8 @@ bring job to foreground
 .I bg
 resume job in background (not currently supported)
 .TP
-.I exit, quit
-exit lshell
+.I exit [status], quit [status]
+exit lshell with the given status, or with the status of the last command
 
 .SH EXAMPLES
 .TP
@@ -710,6 +710,8 @@ echo "Hello World!"
 Ensure the script has a \fB.lsh\fR extension to indicate it is intended for lshell.
 
 This allows for limited shell commands to be executed within the script while maintaining restrictions.
+
+The script returns the status of its last command, or the one given to \fBexit\fR.
 .RE
 
 .SH USE CASE

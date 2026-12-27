@@ -130,7 +130,7 @@ class TestSecurityHardeningFunctional(unittest.TestCase):
                 extra_shell_args="--forbidden \"[]\" --allowed \"+['id']\"",
             )
 
-            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.returncode, 126)
             self.assertNotIn(
                 "PWNED_PATH_HIJACK",
                 result.stdout,

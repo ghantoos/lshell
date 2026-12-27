@@ -50,9 +50,9 @@ class TestIncludeDirectory(LshellTestCase):
         os.mkdir(os.path.join(self.include_dir, "old.conf"))
         os.symlink("missing", os.path.join(self.include_dir, "gone.conf"))
         result = self.session()
-        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("P:~$ ", result.stdout)
         self.assertNotIn("$ reached\n", result.stdout)
+        self.assertEqual(result.returncode, 1, "echo is refused")
 
     def test_missing_directory_is_ignored(self):
         """The sample configuration names a directory that may not exist."""

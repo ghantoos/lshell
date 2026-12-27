@@ -322,6 +322,7 @@ class ShellCmd(cmd.Cmd, object):
                     stop = self.postcmd(stop, line)
                     if stop:
                         sys.exit(1)
+        sys.exit(self.retcode)
 
     def cmdloop(self, intro=None):
         """Repeatedly issue a prompt, accept input, parse an initial prefix
@@ -541,9 +542,13 @@ class ShellCmd(cmd.Cmd, object):
                 self.run_line(line)
             return None
         self.lastcmd = line
+        if cmd == "quit" and arg:
+            cmd, line = "exit", f"exit {arg}"
+        # The engine expands the status in "exit $?".
+        has_status = cmd == "exit" and arg
         # A pipeline: do not hand "| grep x" to do_help() as its argument.
         is_pipeline = cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|")
-        if hasattr(self, f"do_{cmd}") and not is_pipeline:
+        if hasattr(self, f"do_{cmd}") and not is_pipeline and not has_status:
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
         else:
@@ -596,8 +601,31 @@ class ShellCmd(cmd.Cmd, object):
             return 0
         return 0 if decision["allowed"] else 2
 
+    def exit_status(self, arg):
+        """Return the status given to exit, or the one of the last command.
+
+        Return None when there are too many arguments.
+        """
+        try:
+            words = shlex.split(arg or "")
+        except ValueError:
+            words = [arg]
+        if not words:
+            return self.retcode
+        if not re.fullmatch(r"[+-]?[0-9]+", words[0]):
+            self.stderr.write(f"lshell: exit: {words[0]}: numeric argument required\n")
+            return 2
+        if len(words) > 1:
+            self.stderr.write("lshell: exit: too many arguments\n")
+            return None
+        return int(words[0]) & 255
+
     def do_exit(self, arg=None):
-        """This method overrides the original do_exit method."""
+        """End the session, and return a status when it goes on."""
+        status = self.exit_status(arg)
+        if status is None:
+            return 1
+
         # Check for background jobs
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
@@ -616,14 +644,16 @@ class ShellCmd(cmd.Cmd, object):
                     "to stop them and exit shell."
                 )
                 self.kill_jobs_at_exit = True
-                return  # Return to the shell prompt instead of exiting
+                # Return to the shell prompt instead of exiting
+                return self.retcode
 
         # Proceed with exit if no active jobs or after stopping them
         if self.current_command == "EOF":
             self.stdout.write("\n")
 
         if self.conf["disable_exit"] != 1:
-            sys.exit(0)
+            sys.exit(status)
+        return self.retcode
 
     def mytimer(self, timeout):
         """This function is kicks you out the the lshell after

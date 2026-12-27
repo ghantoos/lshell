@@ -535,7 +535,7 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     elif executable == "lshow":
         retcode = shell_context.do_lshow(argument)
     elif executable == "exit":
-        shell_context.do_exit(full_command)
+        retcode = shell_context.do_exit(argument)
     elif executable == "history":
         retcode = builtincmd.cmd_history(shell_context.conf, shell_context.log)
     elif executable == "cd":

@@ -401,6 +401,8 @@ def execute(decisions, runtime):
                 allowed=True,
                 reason="allowed builtin command",
             )
+            # exit returns the status of the last command.
+            shell_context.retcode = retcode
             retcode, shell_context.conf = utils.handle_builtin_command(
                 full_command,
                 executable,

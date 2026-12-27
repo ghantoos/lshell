@@ -40,6 +40,12 @@ class TestPackageVersion(unittest.TestCase):
             spec_version, PACKAGE_VERSION["package_version"](variables.__version__)
         )
 
+    def test_rpm_installs_the_configuration_where_lshell_reads_it(self):
+        """lshell cannot start without /etc/lshell.conf."""
+        files = read("rpm", "lshell.spec").partition("%files")[2]
+        self.assertIn("%config(noreplace) %{_sysconfdir}/lshell.conf", files)
+        self.assertNotIn("%{_prefix}/etc", files)
+
 
 if __name__ == "__main__":
     unittest.main()

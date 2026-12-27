@@ -36,6 +36,10 @@ restrictions, and more.
 %install
 rm -rf %{buildroot}
 %pyproject_install
+# setuptools installs data files below the prefix, but lshell reads /etc/lshell.conf.
+mkdir -p %{buildroot}%{_sysconfdir}
+mv %{buildroot}%{_prefix}/etc/* %{buildroot}%{_sysconfdir}/
+rmdir %{buildroot}%{_prefix}/etc
 
 %pre -f %{SOURCE1}
 
@@ -47,8 +51,8 @@ rm -rf %{buildroot}
 %license COPYING
 %doc %{_datadir}/doc/lshell/*
 %{_bindir}/lshell
-%config(noreplace) %{_prefix}/etc/lshell.conf
-%config(noreplace) %{_prefix}/etc/logrotate.d/lshell
+%config(noreplace) %{_sysconfdir}/lshell.conf
+%config(noreplace) %{_sysconfdir}/logrotate.d/lshell
 %{_datadir}/bash-completion/completions/lshell
 %{python3_sitelib}/lshell/
 %{python3_sitelib}/limited_shell-*.dist-info
@@ -57,6 +61,7 @@ rm -rf %{buildroot}
 %changelog
 * Sun Dec 27 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc2-1
 - Use the version of lshell for the package
+- Install the configuration files in /etc
 
 * Wed Mar 11 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.11.0-1
 - Refresh spec for Python 3 packaging and current project metadata

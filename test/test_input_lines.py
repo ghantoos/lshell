@@ -77,6 +77,15 @@ class TestInputLines(LshellTestCase):
         self.assertIn("unexpected end of input", result.stdout)
         self.assertNotIn("openEOF", result.stdout)
 
+    def test_input_ends_after_a_backslash(self):
+        """The unfinished line runs as it is."""
+        for line in ("echo last \\", "echo la\\\nst \\"):
+            with self.subTest(line=line):
+                result = self.run_lshell(line)
+                self.assertIn("> last\n", result.stdout)
+                self.assertNotIn("EOF", result.stdout)
+                self.assertEqual(result.returncode, 0)
+
     def test_ctrl_d_and_ctrl_c_leave_the_second_prompt(self):
         """In a terminal, both give the normal prompt back."""
         child = self.spawn_lshell()

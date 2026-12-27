@@ -213,18 +213,26 @@ def cmd_history(conf, log):
 
 
 def cmd_export(args):
-    """export environment variables"""
+    """Export environment variables.
+
+    Return the status, and the name of the variable that users cannot set, if any.
+    """
     try:
         tokens = shlex.split(args, posix=True)
     except ValueError:
         return 0, None
 
-    if len(tokens) >= 2 and "=" in tokens[1]:
-        var, value = tokens[1].split("=", 1)
-        # disallow dangerous variable
+    # Every variable of the session is exported already, so names alone change nothing.
+    words = tokens[tokens.index("export") + 1 :] if "export" in tokens else []
+    assignments = [word.split("=", 1) for word in words if "=" in word]
+    # Check all of them before setting any.
+    for var, _value in assignments:
         if variables.is_forbidden_environment_variable(var):
             return 1, var
-        os.environ.update({var: value})
+    if any(not var for var, _value in assignments):
+        sys.stderr.write("lshell: export: a variable has no name\n")
+        return 1, None
+    os.environ.update(assignments)
     return 0, None
 
 
@@ -279,6 +287,10 @@ def cmd_cd(directory, conf):
 
     The caller has already removed quotes: any quote left belongs to the name.
     """
+    # "--" ends the options, unless it is the start of a name with a space.
+    if directory.split(" ", 1)[0] == "--" and not os.path.isdir(directory):
+        directory = directory[2:].lstrip(" ")
+
     # expand user's ~
     directory = os.path.expanduser(directory)
 
@@ -321,7 +333,9 @@ def cmd_cd(directory, conf):
             sys.stdout.write(f"lshell: {directory}: {excp.strerror}\n")
             return excp.errno, conf
     else:
+        previous = os.getcwd()
         os.chdir(conf["home_path"])
+        conf["oldpwd"] = os.environ["OLDPWD"] = previous
         conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
 
     return 0, conf

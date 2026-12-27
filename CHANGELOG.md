@@ -34,6 +34,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Commands run in the foreground of the terminal, as in other shells. `ssh` can ask for a password, editors follow window size changes, Ctrl+C goes to the running program only, and the terminal is usable after Ctrl+Z.
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
+- Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
 - Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.

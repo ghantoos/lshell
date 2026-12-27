@@ -663,7 +663,8 @@ def _path_tokens_from_line(line):
 
         if command == "cd" and args:
             # `cd var` style operands are path targets even without slashes.
-            path_tokens.append(args[0])
+            position = 1 if args[0] == "--" and len(args) > 1 else 0
+            path_tokens.append(args[position])
             continue
 
         if args:

@@ -560,7 +560,7 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
         retcode = exec_cmd(full_command, conf=shell_context.conf, log=shell_context.log)
     elif executable == "export":
         retcode, var = builtincmd.cmd_export(full_command)
-        if retcode == 1:
+        if var:
             shell_context.log.critical(f"lshell: forbidden environment variable: {var}")
     elif executable == "unset":
         retcode = builtincmd.cmd_unset(argument)

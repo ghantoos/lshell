@@ -22,6 +22,7 @@ import signal
 from lshell import variables
 from lshell import builtincmd
 from lshell import audit
+from lshell import bash_compat
 from lshell import containment
 from lshell import expansion_inspector
 from lshell import sec
@@ -696,6 +697,41 @@ def _split_pipeline_for_execution(command):
     return stages
 
 
+def _deny_expanded_command(cmd, violation_type, violation_item, conf):
+    """Refuse a command because of what its words expand to."""
+    sec.warn_count(violation_type, violation_item, conf)
+    audit.log_command_event(
+        conf,
+        cmd,
+        allowed=False,
+        reason=audit.pop_decision_reason(
+            conf, f"forbidden {violation_type}: {violation_item}"
+        ),
+        level="warning",
+    )
+    return 126
+
+
+def _report_timeout(cmd, command_timeout, conf, log):
+    """Tell the user and the logs that a command ran for too long."""
+    if conf:
+        audit.log_command_event(
+            conf,
+            cmd,
+            allowed=False,
+            reason=containment.reason_with_details(
+                "runtime_limit.command_timeout_exceeded", timeout=command_timeout
+            ),
+            level="warning",
+        )
+    if log:
+        log.warning(
+            "lshell: runtime containment timed out command: "
+            f'timeout={command_timeout}s, command="{cmd}"'
+        )
+    sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
+
+
 def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=None):
     """Execute command(s) with shell=False, including manual pipeline wiring."""
     proc = None
@@ -735,14 +771,35 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
             )
             return 126
         bash_env = dict(exec_env)
-        script = cmd
+        preamble = ""
         noexec_library = bash_env.pop("LD_PRELOAD", None)
         if noexec_library:
             # Bash itself must be able to start the authorized commands, so only
             # preload the noexec library in the programs it runs.
-            script = (
-                f"declare -rx LD_PRELOAD={shlex.quote(noexec_library)}\n{script}"
+            preamble = f"declare -rx LD_PRELOAD={shlex.quote(noexec_library)}"
+        try:
+            script = bash_compat.build_script(
+                cmd,
+                conf,
+                bash_path,
+                bash_env,
+                preamble=preamble,
+                stdin=stdin is None and not background,
             )
+        except bash_compat.PolicyViolation as violation:
+            return _deny_expanded_command(cmd, violation.kind, violation.item, conf)
+        except bash_compat.UnsupportedSyntax as exception:
+            sys.stderr.write(
+                f"lshell: unsupported shell syntax in command execution: {exception}\n"
+            )
+            return 126
+        except bash_compat.ExpansionFailed as exception:
+            return exception.returncode
+        except subprocess.TimeoutExpired:
+            _report_timeout(cmd, command_timeout, conf, log)
+            return 124
+        except KeyboardInterrupt:
+            return 130
         stage_specs = [{"argv": [bash_path, "-c", script], "env": bash_env}]
     else:
         stage_texts = _split_pipeline_for_execution(cmd)
@@ -767,18 +824,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
 
             violation = word_expansion.policy_violation(stage, conf)
             if violation:
-                violation_type, violation_item = violation
-                sec.warn_count(violation_type, violation_item, conf)
-                audit.log_command_event(
-                    conf,
-                    cmd,
-                    allowed=False,
-                    reason=audit.pop_decision_reason(
-                        conf, f"forbidden {violation_type}: {violation_item}"
-                    ),
-                    level="warning",
-                )
-                return 126
+                return _deny_expanded_command(cmd, *violation, conf)
 
             stage_env = dict(exec_env)
             stage_env.update(stage.assignments)
@@ -823,28 +869,6 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
     def _kill_process_group(target):
         if target:
             builtincmd._signal_job(target, signal.SIGKILL)
-
-    def _timeout_reason():
-        return containment.reason_with_details(
-            "runtime_limit.command_timeout_exceeded",
-            timeout=command_timeout,
-        )
-
-    def _emit_timeout_event():
-        if conf:
-            audit.log_command_event(
-                conf,
-                cmd,
-                allowed=False,
-                reason=_timeout_reason(),
-                level="warning",
-            )
-        if log:
-            log.warning(
-                "lshell: runtime containment timed out command: "
-                f'timeout={command_timeout}s, command="{cmd}"'
-            )
-        sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
 
     def _wait_process(target, timeout=None):
         """Wait for a subprocess using wait(), with communicate() compatibility fallback."""
@@ -984,7 +1008,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                     if proc and _running_pipeline_members(proc):
                         proc.lshell_timeout_triggered = True
                         _kill_process_group(proc)
-                        _emit_timeout_event()
+                        _report_timeout(cmd, command_timeout, conf, log)
 
                 timeout_timer = threading.Timer(command_timeout, _background_timeout)
                 timeout_timer.daemon = True
@@ -1030,7 +1054,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                 _wait_process(member, timeout=1)
             except (subprocess.TimeoutExpired, OSError, AttributeError):
                 continue
-        _emit_timeout_event()
+        _report_timeout(cmd, command_timeout, conf, log)
         retcode = 124
     except subprocess.SubprocessError as exception:
         reason = containment.reason_with_details(

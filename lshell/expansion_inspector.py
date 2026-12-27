@@ -265,6 +265,15 @@ def _read_arithmetic_expansion(line, start):
     return None, None
 
 
+def _hides_substitution(body):
+    """Return True when quotes in a ${...} or $((...)) body may hide a command.
+
+    Whether a shell honors these quotes depends on the text around the expansion:
+    it runs the command in "${NAME:-'$(command)'}".
+    """
+    return ("'" in body or "\\" in body) and ("$(" in body or "`" in body)
+
+
 def active_characters(line):
     """Yield (index, char, in_double_quotes) for characters special to a shell.
 
@@ -483,6 +492,9 @@ def inspect_shell_expansions(line, max_parameter_depth=MAX_EXPANSION_RECURSION):
 
             if expansion.kind == "arithmetic_expansion":
                 body = expansion.body.strip()
+                if _hides_substitution(body):
+                    malformed = True
+                    continue
                 if body:
                     _walk(
                         body,
@@ -496,7 +508,7 @@ def inspect_shell_expansions(line, max_parameter_depth=MAX_EXPANSION_RECURSION):
                 continue
 
             supported, probe = _analyze_parameter_expansion(expansion.body)
-            if not supported:
+            if not supported or _hides_substitution(expansion.body):
                 malformed = True
                 continue
 

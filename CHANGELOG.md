@@ -23,6 +23,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
+- Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: The `sudo_noexec.so` library is now checked without a shell and applies to every command, in both executor modes. Allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.

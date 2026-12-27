@@ -1,4 +1,4 @@
-"""Quote-aware word expansion for the shellless runtime executor.
+"""Quote-aware word expansion for the runtime executors.
 
 Authorization happens on the unexpanded command line, so expansion must never
 change which program runs. The command word is therefore kept literal, values
@@ -356,27 +356,39 @@ def expand_stage(stage_text):
     return ExpandedStage(argv, assignments, expanded_args)
 
 
+def path_violation(paths, conf):
+    """Check literal paths, returning (message type, item) or None."""
+    path_acl = conf.get("path")
+    if not path_acl:
+        return None
+
+    allowed_roots = sec._split_path_acl_entries(path_acl[0])
+    denied_roots = sec._split_path_acl_entries(path_acl[1])
+    for path in paths:
+        resolved = os.path.realpath(path)
+        if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
+            return "path", sec._format_path_for_message(resolved)
+    return None
+
+
+def extension_violation(argv, conf):
+    """Check the file extensions in argv, returning (message type, item) or None."""
+    extensions = conf.get("allowed_file_extensions")
+    if extensions and sec.should_enforce_file_extensions(argv[0]):
+        allowed, disallowed = sec.check_allowed_file_extensions(
+            shlex.join(argv), extensions
+        )
+        if not allowed:
+            return f"file extension {disallowed}", " ".join(argv)
+    return None
+
+
 def policy_violation(stage, conf):
     """Re-check expanded arguments, returning (message type, item) or None."""
     if not conf or not stage.expanded_args:
         return None
 
-    path_acl = conf.get("path")
-    if path_acl:
-        allowed_roots = sec._split_path_acl_entries(path_acl[0])
-        denied_roots = sec._split_path_acl_entries(path_acl[1])
-        for arg in stage.expanded_args:
-            for token in sec._argument_path_tokens(arg):
-                resolved = os.path.realpath(token)
-                if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
-                    return "path", sec._format_path_for_message(resolved)
-
-    extensions = conf.get("allowed_file_extensions")
-    if extensions and sec.should_enforce_file_extensions(stage.argv[0]):
-        allowed, disallowed = sec.check_allowed_file_extensions(
-            shlex.join(stage.argv), extensions
-        )
-        if not allowed:
-            return f"file extension {disallowed}", " ".join(stage.argv)
-
-    return None
+    paths = [
+        path for arg in stage.expanded_args for path in sec._argument_path_tokens(arg)
+    ]
+    return path_violation(paths, conf) or extension_violation(stage.argv, conf)

@@ -11,15 +11,15 @@ runtime executor mode switch:
 | Feature | Policy/Parser Handling | `shellless` Runtime | `bash_compat` Runtime | Notes |
 | --- | --- | --- | --- | --- |
 | Quoting (`'...'`, `"..."`, escapes) | Parsed by `shlex` and engine splitters | Supported | Supported | Quoting is parsed by lshell in shellless; delegated to bash in compat mode. |
-| Variable expansion (`$VAR`, `${...}` subset) | Authorized through expansion inspector checks | Supported for lshell-supported forms via `expand_vars_quoted` | Supported by bash | Unsupported/unsafe forms remain fail-closed in policy path. |
-| Globbing (`*`, `?`, `[]`), `{a,b}` lists and `{1..3}` ranges | Path ACL checks expand wildcard/brace forms for authorization | Supported in arguments when unquoted; matches are re-checked against path and file-extension policy | Bash globbing semantics | Not expanded in `shellless`: the command word, `sudo`/`su` arguments, and `[[:class:]]` patterns other than `alnum`, `alpha`, `digit`, `lower`, `upper` and `xdigit` (ASCII only). |
-| Tilde (`~`, `~user`) | Expanded for path ACL checks | Supported at the start of an unquoted argument, and in the value of `NAME=value` words | Supported by bash | Not expanded for `sudo`/`su` arguments in `shellless`. |
+| Variable expansion (`$VAR`, `${...}` subset) | Authorized through expansion inspector checks | Supported for lshell-supported forms via `expand_vars_quoted` | Supported; bash expands the forms lshell does not | Unsupported/unsafe forms remain fail-closed in policy path. |
+| Globbing (`*`, `?`, `[]`), `{a,b}` lists and `{1..3}` ranges | Path ACL checks expand wildcard/brace forms for authorization | Supported in arguments when unquoted; matches are re-checked against path and file-extension policy | Same as `shellless` | Not expanded: the command word, `sudo`/`su` arguments, and `[[:class:]]` patterns other than `alnum`, `alpha`, `digit`, `lower`, `upper` and `xdigit` (ASCII only). |
+| Tilde (`~`, `~user`) | Expanded for path ACL checks | Supported at the start of an unquoted argument, and in the value of `NAME=value` words | Same as `shellless` | Not expanded: `sudo`/`su` arguments, `~+` and `~-`. |
 | Scripts without a `#!` line | Allowed command check applies | Rejected with exit code 126 | Run by bash | Add an interpreter line to the script. |
 | Pipelines (`|`) | Parsed by canonical engine | Supported via explicit `Popen` pipe wiring | Supported via bash parser/executor | Runtime containment still applies per execution mode constraints. |
 | `&&`, `||`, `;`, `&` | Canonical engine sequencing/branching logic | Supported | Supported |  |
 | Command substitution (`$(...)`, `` `...` ``) | Nested commands still recursively authorized (allowlist/path) | Unsupported at runtime (fail-closed) | Allowed (historic behavior) | |
 | Process substitution (`<(...)`, `>(...)`) | Nested commands still recursively authorized (allowlist/path) | Unsupported at runtime (fail-closed) | Allowed (historic behavior) | |
-| Redirections (`>`, `<`, `>>`, `2>&1`, here-doc/here-string forms) | Existing checks continue to classify malformed forms | Unsupported at runtime (fail-closed) | Supported by bash syntax, still subject to policy checks | Forbidden-character config can still block metacharacters. |
+| Redirections (`>`, `<`, `>>`, `2>&1`, here-doc/here-string forms) | Existing checks continue to classify malformed forms | Unsupported at runtime (fail-closed) | Supported by bash; targets are checked against the path policy, except `/dev/null`, `/dev/stdout` and `/dev/stderr` | Forbidden-character config can still block metacharacters. |
 
 ### Runtime Executor Matrix
 
@@ -27,6 +27,21 @@ runtime executor mode switch:
 | --- | --- |
 | `shellless` | Hardened mode: command/process substitution denied at runtime. |
 | `bash_compat` | Compatibility mode: command/process substitution allowed (historic behavior). |
+
+### How `bash_compat` checks expanded words
+
+Every word is expanded before the command starts, and the result is checked against
+the path and file-extension policies. Bash then only receives literal words, so it
+cannot turn an accepted word into another path or another command. As a consequence:
+
+- Substitutions used as arguments run before the command that uses them, even in a
+  pipeline or in a background job. After the first `|`, they cannot read the output
+  of the previous command.
+- Inside a substitution, a nested substitution is rejected after `;`, `&`, `&&` or `||`,
+  because bash might not run it. `cd`, `export`, `source` and `unset` are rejected too.
+- Variables that users cannot set, such as `PATH`, cannot be set in a substitution or a
+  pipeline either.
+- `$[...]` is rejected. Use `$((...))`.
 
 ### Shell builtins
 

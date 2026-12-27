@@ -216,7 +216,8 @@ and scripts must start with a #! line.
 .RS
 \fBbash_compat\fR -> compatibility mode for legacy behavior. Use only with a
 trusted absolute bash path; this mode enables shell features such as command
-and process substitution and increases escape risk. Commands that use sudo or
+and process substitution and increases escape risk. Words are expanded and checked
+against the path policy before bash receives them. Commands that use sudo or
 su still run in shellless mode.
 .RE
 .TP

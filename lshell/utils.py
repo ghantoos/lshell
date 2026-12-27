@@ -296,6 +296,26 @@ def strip_comment(line):
     return line
 
 
+def continuation(line):
+    """Return "quote" or "backslash" when a line goes on, or None when it is complete."""
+    line = strip_comment(line)
+    quote = None
+    escaped = False
+    for char in line:
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+    if escaped:
+        return "backslash"
+    return "quote" if quote else None
+
+
 _ENV_VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TRUSTED_BASH_CANDIDATES = (
     "/usr/bin/bash",

@@ -380,6 +380,7 @@ class ShellCmd(cmd.Cmd, object):
                 try:
                     # Check background jobs after each command
                     builtincmd.check_background_jobs()
+                    end_of_input = False
                     if self.cmdqueue:
                         line = self.cmdqueue.pop(0)
                     else:
@@ -388,6 +389,7 @@ class ShellCmd(cmd.Cmd, object):
                                 line = input(self.conf["promptprint"])
                             except EOFError:
                                 line = "EOF"
+                                end_of_input = True
                             except KeyboardInterrupt:
                                 self.stdout.write("\n")
                                 if partial_line:
@@ -402,27 +404,30 @@ class ShellCmd(cmd.Cmd, object):
                             line = self.stdin.readline()
                             if not line:
                                 line = "EOF"
+                                end_of_input = True
                             else:
                                 # chop \n
                                 line = line[:-1]
-                        if len(line) > 1 and line.startswith("\\"):
-                            # implying previous partial line
-                            line = line[:1].replace("\\", "", 1)
-                        if partial_line:
+                        if end_of_input and partial_line:
+                            # Nothing can complete the line any more.
+                            line = partial_line
+                            if utils.continuation(line):
+                                self.stderr.write(
+                                    "lshell: unexpected end of input: missing quote\n"
+                                )
+                                self.retcode = 2
+                                line = ""
+                        else:
                             line = partial_line + line
-                        if line.endswith("\\"):
-                            # continuation character. First partial line.
-                            # We shall expect the command to continue in
-                            # a new line. Change to bash like PS2 prompt to
-                            # indicate this continuation to the user
-                            partial_line = line.strip("\\")
-                            self.conf["promptprint"] = self.prompt2  # switching to PS2
-                            continue
-                        elif line.count('"') % 2 != 0 or line.count("'") % 2 != 0:
-                            # unclosed quotes detected
-                            partial_line = line
-                            self.conf["promptprint"] = self.prompt2  # switching to PS2
-                            continue
+                            reason = utils.continuation(line)
+                            if reason:
+                                # Expect the rest of the command on the next line,
+                                # and show it with a bash like PS2 prompt.
+                                partial_line = (
+                                    line[:-1] if reason == "backslash" else line
+                                )
+                                self.conf["promptprint"] = self.prompt2
+                                continue
                         partial_line = ""
                         self.conf["promptprint"] = utils.updateprompt(
                             os.getcwd(), self.conf

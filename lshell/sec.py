@@ -3,6 +3,7 @@ user. It checks if the command is allowed, if the path is allowed, if the
 command contains forbidden characters, etc.
 """
 
+import getopt
 import sys
 import re
 import os
@@ -25,6 +26,59 @@ _ShellExpansion = expansion_inspector._ShellExpansion
 _scan_shell_expansions = expansion_inspector._scan_shell_expansions
 inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
 rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
+
+# Options of GNU and BSD grep; those followed by ":" or "=" take a value.
+_GREP_SHORT_OPTIONS = "0123456789A:B:C:D:EFGHILOPRSTUVX:abcd:e:f:hilm:nopqrsuvwxyzZ"
+_GREP_LONG_OPTIONS = [
+    "after-context=",
+    "basic-regexp",
+    "before-context=",
+    "binary",
+    "binary-files=",
+    "byte-offset",
+    "color",
+    "colour",
+    "context=",
+    "count",
+    "dereference-recursive",
+    "devices=",
+    "directories=",
+    "exclude=",
+    "exclude-dir=",
+    "exclude-from=",
+    "extended-regexp",
+    "file=",
+    "files-with-matches",
+    "files-without-match",
+    "fixed-strings",
+    "group-separator=",
+    "help",
+    "ignore-case",
+    "include=",
+    "initial-tab",
+    "invert-match",
+    "label=",
+    "line-buffered",
+    "line-number",
+    "line-regexp",
+    "max-count=",
+    "no-filename",
+    "no-group-separator",
+    "no-ignore-case",
+    "no-messages",
+    "null",
+    "null-data",
+    "only-matching",
+    "perl-regexp",
+    "quiet",
+    "recursive",
+    "regexp=",
+    "silent",
+    "text",
+    "version",
+    "with-filename",
+    "word-regexp",
+]
 
 _EXTGLOB_OPENERS = ("@(", "!(", "+(", "*(", "?(")
 
@@ -524,43 +578,30 @@ def _argument_path_tokens(argument):
 
 
 def _grep_implicit_pattern_index(args):
-    """Return the grep implicit PATTERN arg index, or None when explicit patterns are used."""
-    has_explicit_pattern = False
-    index = 0
+    """Return the index of grep's PATTERN operand, or None when every operand is a file.
 
-    while index < len(args):
-        token = args[index]
-
-        if token == "--":
-            if not has_explicit_pattern and index + 1 < len(args):
-                return index + 1
-            return None
-
-        if token in {"-e", "--regexp", "-f", "--file"}:
-            has_explicit_pattern = True
-            index += 2
-            continue
-
-        if token.startswith("--regexp=") or token.startswith("--file="):
-            has_explicit_pattern = True
-            index += 1
-            continue
-
-        # Handle compact short forms like -ePATTERN / -fFILE.
-        if len(token) > 2 and token.startswith("-") and token[1] in {"e", "f"}:
-            has_explicit_pattern = True
-            index += 1
-            continue
-
-        if token.startswith("-") and token != "-":
-            index += 1
-            continue
-
-        if not has_explicit_pattern:
-            return index
+    The first operand is only a pattern when no option gives one, and options may
+    follow operands. Unknown options also return None, so all arguments are checked.
+    """
+    arguments = list(args)
+    for index, arg in enumerate(arguments):
+        if arg == "--":
+            break
+        if arg.startswith(("--color=", "--colour=")):
+            # getopt has no optional values: use an option without one instead.
+            arguments[index] = "--color"
+    try:
+        options, operands = getopt.gnu_getopt(
+            arguments, _GREP_SHORT_OPTIONS, _GREP_LONG_OPTIONS
+        )
+    except getopt.GetoptError:
         return None
 
-    return None
+    if not operands or any(
+        name in {"-e", "-f", "--regexp", "--file"} for name, _value in options
+    ):
+        return None
+    return args.index(operands[0])
 
 
 def _path_tokens_from_line(line):

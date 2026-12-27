@@ -301,6 +301,7 @@ in the \'allowed\' variable.
 .I allowed_file_extensions
 a list of allowed file extensions that can be provided in the command line.
 If a list of allowed extensions is provided, all other file extensions will be disallowed.
+Files without an extension are disallowed too, unless the list contains '<none>'.
 .TP
 .I overssh
 list of command allowed to execute over ssh (e.g. rsync, rdiff-backup, scp, \
@@ -360,6 +361,12 @@ ignored (uses scp(1) from within session)
 .I path
 list of path to restrict the user geographically. It is possible to use \
 wildcards (e.g. '/var/log/ap*').
+
+lshell checks the paths given to a command, not the files that the command opens
+by itself. Do not allow commands that read file names from a script, a list or
+another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
+these directories. Recursive commands can also follow symbolic links (e.g.
+\'grep -R'). File permissions remain the only complete protection.
 .TP
 .I home_path (deprecated)
 set the home folder of your user. If not specified, the home directory is set \

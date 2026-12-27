@@ -175,6 +175,7 @@ Operational notes:
 ### Best practices
 
 - Prefer an explicit `allowed` allow-list instead of `'all'`.
+- `path` checks the paths given to a command, not the files a command opens by itself. Avoid commands that take file names from a script or a list (`sed`, `awk`, `xargs`) or follow links recursively (`grep -R`) for path-restricted users, and rely on file permissions for sensitive files.
 - Keep `sudo_commands` short too. `sudo` removes the noexec library, so a pager or an editor listed there can run any program as root. Use the `NOEXEC:` tag in sudoers for such commands.
 - Keep `allowed_shell_escape` short and audit every entry. Never add tools that execute arbitrary commands (for example `find`, `vim`, `xargs`).
 - Use `allowed_file_extensions` when users are expected to work with a known set of file types.

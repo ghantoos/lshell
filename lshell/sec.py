@@ -28,6 +28,7 @@ inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
 rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
 
 # Options of GNU and BSD grep; those followed by ":" or "=" take a value.
+_GREP_COMMANDS = {"grep", "egrep", "fgrep", "rgrep"}
 _GREP_SHORT_OPTIONS = "0123456789A:B:C:D:EFGHILOPRSTUVX:abcd:e:f:hilm:nopqrsuvwxyzZ"
 _GREP_LONG_OPTIONS = [
     "after-context=",
@@ -552,6 +553,33 @@ def _looks_like_path_token(token):
     return False
 
 
+def _grouped_option_values(argument):
+    """Return the paths that may follow grouped short options, as in -xzfNAME.
+
+    lshell does not know which letters take a value, so only text that can name a
+    file is returned: `sed -es/a/b/` contains no path.
+    """
+    if not argument.startswith("-") or argument.startswith("--"):
+        return []
+    values = []
+    for index in range(3, len(argument)):
+        if not argument[index - 1].isalnum():
+            break
+        value = argument[index:]
+        if not value.strip("/"):
+            continue
+        parent = os.path.dirname(value)
+        may_be_created = (
+            value.startswith(("/", "."))
+            and not value.endswith("/")
+            and parent.strip("/")
+            and os.path.isdir(parent)
+        )
+        if may_be_created or os.path.lexists(value):
+            values.append(value)
+    return values
+
+
 def _argument_path_tokens(argument):
     """Return the parts of a command argument that must pass the path policy.
 
@@ -567,6 +595,7 @@ def _argument_path_tokens(argument):
     values = [value for value in values if value != "/"]
 
     tokens = [argument] if _looks_like_path_token(argument) else []
+    values += _grouped_option_values(argument)
     if not argument.startswith("-"):
         values.append(argument)
     return tokens + [
@@ -635,7 +664,7 @@ def _path_tokens_from_line(line):
 
         if args:
             skip_indices = set()
-            if command in {"grep", "egrep", "fgrep", "rgrep"}:
+            if command in _GREP_COMMANDS:
                 implicit_pattern_index = _grep_implicit_pattern_index(args)
                 if implicit_pattern_index is not None:
                     skip_indices.add(implicit_pattern_index)
@@ -868,17 +897,27 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
     if not tokens:
         return True, None
 
+    pattern_index = None
+    if tokens[0] in _GREP_COMMANDS:
+        pattern_index = _grep_implicit_pattern_index(tokens[1:])
+
     candidates = []
-    for token in tokens[1:]:
+    for index, token in enumerate(tokens[1:]):
         if _is_assignment_word(token):
             continue
 
         # Parse option values such as `--include=*.log` as potential file globs.
         if token.startswith("-"):
-            if "=" not in token:
-                continue
-            _, value = token.split("=", 1)
-            values_to_check = [value] if value else []
+            if "=" in token:
+                value = token.split("=", 1)[1]
+                values_to_check = [value] if value else []
+            else:
+                attached = [] if token.startswith("--") else [token[2:]]
+                values_to_check = [
+                    value
+                    for value in attached + _grouped_option_values(token)
+                    if os.path.isfile(value)
+                ]
         else:
             values_to_check = [token]
 
@@ -900,7 +939,10 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
             has_path_markers = any(
                 char in value for char in ["/", "\\", "*", "?", "[", "]"]
             ) or value.startswith(("~", "."))
-            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename))
+            # A name that exists is a file, unless grep takes it as its pattern.
+            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename)) and (
+                index == pattern_index or not os.path.lexists(value)
+            )
 
             candidates.append(
                 {

@@ -473,10 +473,24 @@ class TestFunctions(unittest.TestCase):
     @staticmethod
     def _children_of(child):
         """Return the running child processes of a session, without zombies."""
-        listing = subprocess.run(
-            ["ps", "-A", "-o", "ppid=,stat=,pid="], capture_output=True, text=True, check=True
-        ).stdout
-        rows = [line.split() for line in listing.splitlines()]
+        rows = []
+        if os.path.isdir("/proc/self"):
+            # Minimal images, such as Fedora's, do not ship ps.
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+                        stat, ppid = handle.read().rpartition(")")[2].split()[:2]
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                rows.append((ppid, stat, pid))
+        else:
+            listing = subprocess.run(
+                ["ps", "-A", "-o", "ppid=,stat=,pid="],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            rows = [line.split() for line in listing.splitlines()]
         return [
             pid for ppid, stat, pid in rows if int(ppid) == child.pid and "Z" not in stat
         ]

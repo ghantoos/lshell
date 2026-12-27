@@ -157,6 +157,39 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
                         self.argv(f"sudo -u {word} ls"), ["sudo", "-u", expected, "ls"]
                     )
 
+    def test_bash_compat_never_hands_sudo_to_bash(self):
+        """bash must not expand sudo operands, in pipelines or when nested."""
+        self.write("root", "")
+        self.write("sh", "")
+        self.write(
+            "sudo", f"#!{sys.executable}\nimport sys\nprint('SUDO', sys.argv[1:])\n", 0o755
+        )
+        conf = {"runtime_executor": "bash_compat"}
+        path = f"{self.workdir}:{os.environ['PATH']}"
+        real_popen = subprocess.Popen
+        lines = {
+            "sudo -u * ls": 0,
+            "A=1 sudo -u * ls": 0,
+            "echo x | sudo -u * ls": 0,
+            "echo $(sudo -u * ls)": 126,
+            'echo "`sudo -u * ls`"': 126,
+            "echo $(echo $(true; sudo -u * ls))": 126,
+            "cat <(sudo -u * ls)": 126,
+            "echo ${X:-$(sudo -u * ls)}": 126,
+        }
+        for line, expected in lines.items():
+            with (
+                self.subTest(line=line),
+                patch.dict(os.environ, {"PATH": path}),
+                patch("lshell.utils.subprocess.Popen", side_effect=real_popen) as popen,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(utils.exec_cmd(line, conf=conf), expected)
+                started = [call.args[0] for call in popen.call_args_list]
+                self.assertFalse([argv for argv in started if "-c" in argv])
+                if expected == 0:
+                    self.assertEqual(started[-1], ["sudo", "-u", "*", "ls"])
+
     def _run(self, line, conf):
         settings = {
             "logpath": MagicMock(),

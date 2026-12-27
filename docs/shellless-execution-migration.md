@@ -41,3 +41,4 @@ runtime executor mode switch:
 1. `bash_compat` is a compatibility mode and broadens runtime shell semantics versus `shellless`.
 2. In `shellless`, shell-only forms (substitution/redirection) are denied explicitly, and scripts need a `#!` line.
 3. In `bash_compat`, runtime containment limits such as pipeline-stage counting apply to the outer bash process, not each shell-internal stage.
+4. Commands that use `sudo` or `su`, including in pipelines and substitutions, always follow the `shellless` rules, even in `bash_compat`.

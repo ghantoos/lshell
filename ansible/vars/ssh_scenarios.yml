@@ -100,12 +100,12 @@ ssh_scenarios:
     expected_rc: 0
     expect_text: "hello from txt"
 
-  - name: shellless runtime_executor keeps tilde literal
+  - name: shellless runtime_executor expands tilde
     command: "echo ~"
     user: "ltestshellless"
     password: "ltestshelllesspass"
     expected_rc: 0
-    expect_text: "~"
+    expect_text: "/home/ltestshellless"
 
   - name: bash_compat runtime_executor expands tilde
     command: "echo ~"

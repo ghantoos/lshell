@@ -589,6 +589,20 @@ def unsupported_runtime_syntax_reason(command):
     return None
 
 
+def _runs_sudo(command):
+    """Return True when sudo/su runs in any stage or nested substitution."""
+    for part in split_command_sequence(command) or []:
+        if _parse_command(part)[0] in ("sudo", "su"):
+            return True
+
+    return any(
+        _runs_sudo(expansion.body)
+        for expansion in expansion_inspector.inspect_shell_expansions(
+            command
+        ).executable_expansions
+    )
+
+
 def _split_pipeline_for_execution(command):
     """Split one execution line into shellless pipeline stages."""
     sequence = split_command_sequence(command)
@@ -649,7 +663,8 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
             exec_env.pop(key, None)
 
     runtime_executor = _runtime_executor_from_conf(conf)
-    if runtime_executor == schema.RUNTIME_EXECUTOR_BASH_COMPAT:
+    # Bash could expand sudo arguments into a different, unauthorized command.
+    if runtime_executor == schema.RUNTIME_EXECUTOR_BASH_COMPAT and not _runs_sudo(cmd):
         bash_path = resolve_trusted_bash_path()
         if not bash_path:
             sys.stderr.write(
@@ -662,9 +677,6 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                 "env": dict(exec_env),
             }
         ]
-        executable, _argument, _split, _assignments = _parse_command(cmd)
-        if executable in ("sudo", "su") and not background:
-            detached_session = False
     else:
         stage_texts = _split_pipeline_for_execution(cmd)
         if stage_texts is None or not stage_texts:

@@ -273,6 +273,33 @@ class TestShelllessSession(WordExpansionTestCase):
         self.assertIn(self.workdir, result.stdout)
         self.assertIn("*.log", result.stdout)
 
+    def test_pipe_after_sudo_is_not_passed_to_the_sudo_command(self):
+        """Issue #287: 'sudo dmesg | less' must pipe sudo's output into less."""
+        self.write(
+            "sudo", f"#!{sys.executable}\nimport sys\nprint('ARGS', sys.argv[1:])\n", 0o755
+        )
+        self.write(
+            "less",
+            f"#!{sys.executable}\nimport sys\nprint('LESS got', sys.stdin.read())\n",
+            0o755,
+        )
+        self.write("dmesg", "#!/bin/sh\n", 0o755)
+        for mode in ("shellless", "bash_compat"):
+            with (
+                self.subTest(mode=mode),
+                patch.dict(os.environ, {"PATH": f"{self.workdir}:{os.environ['PATH']}"}),
+            ):
+                result = self.run_session(
+                    ["sudo  dmesg | less"],
+                    "--allowed",
+                    "+['dmesg','less']",
+                    "--sudo_commands",
+                    "['dmesg']",
+                    "--runtime_executor",
+                    mode,
+                )
+                self.assertIn("LESS got ARGS ['dmesg']", result.stdout)
+
     def test_scp_download_expands_remote_wildcard(self):
         """scp host:*.txt runs 'scp -f *.txt' on the server."""
         self.write(

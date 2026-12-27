@@ -1,5 +1,5 @@
 Name:           lshell
-Version:        0.11.0
+Version:        0.12.0~rc2
 Release:        1%{?dist}
 Summary:        Limited shell implementation in Python
 
@@ -55,6 +55,9 @@ rm -rf %{buildroot}
 %{_mandir}/man1/lshell.1*
 
 %changelog
+* Sun Dec 27 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc2-1
+- Use the version of lshell for the package
+
 * Wed Mar 11 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.11.0-1
 - Refresh spec for Python 3 packaging and current project metadata
 - Use external pre/post install hooks from rpm/

@@ -1,0 +1,45 @@
+"""Checks on the files used to build packages."""
+
+import os
+import re
+import runpy
+import unittest
+
+from test.support import TOPDIR
+
+from lshell import variables
+
+PACKAGE_VERSION = runpy.run_path(os.path.join(TOPDIR, "scripts", "package_version.py"))
+
+
+def read(*names):
+    """Return the content of a file of the repository."""
+    with open(os.path.join(TOPDIR, *names), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class TestPackageVersion(unittest.TestCase):
+    """Upgrades depend on the version of the packages."""
+
+    def test_pre_releases_sort_before_the_release(self):
+        """A tilde makes 0.12.0~rc2 older than 0.12.0."""
+        for version, expected in (
+            ("0.12.0", "0.12.0"),
+            ("0.12.0rc2", "0.12.0~rc2"),
+            ("0.12.0b1", "0.12.0~b1"),
+            ("0.12.0.dev3", "0.12.0~dev3"),
+        ):
+            with self.subTest(version=version):
+                self.assertEqual(PACKAGE_VERSION["package_version"](version), expected)
+
+    def test_rpm_version_is_the_version_of_lshell(self):
+        """An RPM with an old version is never installed as an upgrade."""
+        self.assertEqual(PACKAGE_VERSION["current_version"](), variables.__version__)
+        spec_version = re.search(r"^Version:\s*(\S+)", read("rpm", "lshell.spec"), re.M)[1]
+        self.assertEqual(
+            spec_version, PACKAGE_VERSION["package_version"](variables.__version__)
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

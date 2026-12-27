@@ -19,6 +19,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `shellless` expands unquoted wildcards (`*`, `?`, `[...]`), `{a,b}` lists and leading `~`, including for `scp` paths. `sudo`/`su` arguments are never split or wildcard-expanded, and commands using `sudo`/`su` always run without bash, even with `bash_compat`.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
+- Breaking: The `sudo_noexec.so` library is now checked without a shell and applies to every command, in both executor modes. Allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
 - SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written.
 - Hardening: The `rsync-backup` and `deploy-minimal` profiles offer transfers over SSH only, and `harden-init` warns when `sudo_noexec.so` is not found.

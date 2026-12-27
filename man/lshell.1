@@ -251,6 +251,10 @@ itself. If not available, beware of commands like vim/find/more/etc. that will
 allow users to execute code (e.g. /bin/sh) from within the application,
 thus easily escaping lshell. See variable 'path_noexec' to use an alternative
 path to library.
+
+Allowed commands that need to run other programs then fail with "Permission
+denied". This includes git over SSH, tar with compression, and scripts that call
+other programs. See 'allowed_shell_escape' to permit it for specific commands.
 .TP
 .I forbidden
 a list of forbidden characters or commands
@@ -267,6 +271,17 @@ a list of the allowed commands that are permitted to execute other programs
 (e.g. shell scripts with exec(3)). Setting this variable to 'all' is NOT
 allowed. Warning: do not put here any command that can execute arbitrary
 commands (e.g. find, vim, xargs).
+
+For example, to serve git repositories over SSH:
+.RS
+.nf
+allowed_shell_escape : ['git-upload-pack','git-receive-pack']
+overssh              : ['git-upload-pack','git-receive-pack']
+.fi
+.RE
+
+git-receive-pack runs the hooks of the repository: make sure that users cannot
+write to them.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.

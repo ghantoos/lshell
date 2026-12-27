@@ -278,6 +278,10 @@ If a list of allowed extensions is provided, all other file extensions will be d
 .I overssh
 list of command allowed to execute over ssh (e.g. rsync, rdiff-backup, scp, \
 etc.)
+
+For scp and rsync, only the commands sent by transfer clients are accepted
+(\fBscp -t\fR, \fBscp -f\fR and \fBrsync --server\fR). To allow another rsync
+command, list it in full, e.g. 'rsync --version'.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0

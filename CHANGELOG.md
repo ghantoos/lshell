@@ -15,6 +15,8 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
+- SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written.
+- Hardening: The `rsync-backup` and `deploy-minimal` profiles offer transfers over SSH only, and `harden-init` warns when `sudo_noexec.so` is not found.
 - Breaking: Removed `policy_commands`. The key is ignored in configuration files, so `lshow` is always available, and the `--policy_commands` option is rejected.
 - CLI: Restored split diagnostics naming: `policy-show` as the external subcommand and `lshow` as the in-shell builtin.
 - CLI: Removed legacy/extra diagnostics commands `lpath`, `lsudo`, `policy-path`, and `policy-sudo`.

@@ -727,21 +727,6 @@ class CheckConfig:
 
     def set_noexec(self):
         """This method checks the existence of the sudo_noexec library."""
-        # list of standard sudo_noexec.so file location
-        possible_lib = [
-            "/lib/sudo_noexec.so",
-            "/usr/lib/sudo_noexec.so",
-            "/usr/lib/sudo/sudo_noexec.so",
-            "/usr/libexec/sudo_noexec.so",
-            "/usr/libexec/sudo/sudo_noexec.so",
-            "/usr/local/lib/sudo_noexec.so",
-            "/usr/local/lib/sudo/sudo_noexec.so",
-            "/usr/local/libexec/sudo_noexec.so",
-            "/usr/local/libexec/sudo/sudo_noexec.so",
-            "/usr/pkg/libexec/sudo_noexec.so",
-            "/lib64/sudo_noexec.so",
-            "/usr/lib64/sudo/sudo_noexec.so",
-        ]
 
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:
@@ -760,7 +745,7 @@ class CheckConfig:
                 sys.exit(2)
         else:
             # go through the list of standard lib locations
-            for path_lib in possible_lib:
+            for path_lib in variables.NOEXEC_LIBRARIES:
                 if os.path.exists(path_lib):
                     self.conf["path_noexec"] = path_lib
                     break

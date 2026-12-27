@@ -10,7 +10,6 @@ Unlike runtime loading, diagnostics raises ``ValueError`` on invalid config.
 
 import argparse
 import configparser
-import glob
 import grp
 import json
 import os
@@ -68,7 +67,7 @@ def _read_config_with_sources(configfile, include_dir):
     read_files = [configfile]
     include_files = []
     if include_dir:
-        include_files = glob.glob(f"{include_dir}*")
+        include_files = resolve.include_files(include_dir)
         read_files.extend(include_files)
     parser.read(read_files)
 
@@ -605,7 +604,7 @@ def main(argv):
         decision = None
         if command_line:
             decision = policy_command_decision(command_line, result["policy"])
-    except ValueError as exception:
+    except (OSError, ValueError) as exception:
         sys.stderr.write(f"lshell: {exception}\n")
         return 1
 

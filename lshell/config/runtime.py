@@ -18,7 +18,6 @@ import getopt
 import logging
 import grp
 import time
-import glob
 import subprocess
 from logging.handlers import SysLogHandler
 
@@ -320,7 +319,16 @@ class CheckConfig:
 
         # list the include_dir directory and read configuration files
         if "include_dir" in self.conf:
-            self.conf["include_dir_conf"] = glob.glob(f"{self.conf['include_dir']}*")
+            try:
+                self.conf["include_dir_conf"] = resolve.include_files(
+                    self.conf["include_dir"]
+                )
+            except OSError as exception:
+                self.log.critical(
+                    f"lshell: config: cannot read {exception.filename}: "
+                    f"{exception.strerror}"
+                )
+                sys.exit(1)
             self.config.read(self.conf["include_dir_conf"])
 
         self.user = getuser()

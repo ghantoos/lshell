@@ -10,6 +10,7 @@ It handles:
 The functions are callback-driven so callers control parsing, errors, and logs.
 """
 
+import contextlib
 import glob
 import os
 import re
@@ -27,6 +28,27 @@ MERGE_LIST_KEYS = {
 }
 
 _MERGE_TOKEN_SPLIT = re.compile(r"((?:\+|-)\s*\[[^\]]+\])")
+
+
+def include_files(include_dir):
+    """Return the files selected by include_dir.
+
+    Raise OSError when one of them cannot be read: ConfigParser would skip it, and
+    the restrictions it contains.
+    """
+    directory = os.path.dirname(include_dir)
+    if os.path.isdir(directory):
+        os.listdir(directory)
+
+    files = []
+    for path in glob.glob(f"{include_dir}*"):
+        if os.path.isdir(path):
+            continue
+        with contextlib.suppress(FileNotFoundError):  # a dangling link
+            with open(path, "rb"):
+                files.append(path)
+    return files
+
 
 _SHELL_BUILTINS_FOR_ALL = [
     "bg",

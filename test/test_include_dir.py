@@ -1,0 +1,102 @@
+"""Tests for the files selected by include_dir."""
+
+import os
+import subprocess
+import unittest
+
+from test.support import LSHELL, LshellTestCase
+
+
+class TestIncludeDirectory(LshellTestCase):
+    """Restrictions in an included file must never be lost silently."""
+
+    def setUp(self):
+        super().setUp()
+        self.include_dir = os.path.join(self.tempdir, "lshell.d")
+        os.mkdir(self.include_dir)
+        self.path = self.include("50-users.conf", "[default]\nallowed : ['true']\n")
+        self.settings = self.config(
+            global_options=f"include_dir : {self.include_dir}/*.conf"
+        )
+
+    def include(self, name, content):
+        """Create a file in the include directory."""
+        path = os.path.join(self.include_dir, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def session(self):
+        """Try a command that only the main file allows."""
+        return self.run_lshell("echo reached", config=self.settings)
+
+    def policy_show(self):
+        """Run the diagnostics on the same configuration."""
+        return subprocess.run(
+            [LSHELL, "policy-show", "--config", self.settings, "--user", "nobody"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    def test_readable_files_are_applied(self):
+        """The included restriction replaces the main one."""
+        self.assertNotIn("$ reached\n", self.session().stdout)
+
+    def test_directories_and_dangling_links_are_ignored(self):
+        """They contain no configuration."""
+        os.mkdir(os.path.join(self.include_dir, "old.conf"))
+        os.symlink("missing", os.path.join(self.include_dir, "gone.conf"))
+        result = self.session()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("P:~$ ", result.stdout)
+        self.assertNotIn("$ reached\n", result.stdout)
+
+    def test_missing_directory_is_ignored(self):
+        """The sample configuration names a directory that may not exist."""
+        self.settings = self.config(
+            global_options=f"include_dir : {self.tempdir}/none/*.conf"
+        )
+        self.assertIn("$ reached\n", self.session().stdout)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read every file")
+    def test_unreadable_files_stop_the_session(self):
+        """Neither an unreadable file nor an unreadable directory is skipped."""
+        for path in (self.path, self.include_dir):
+            with self.subTest(path=path):
+                mode = os.stat(path).st_mode
+                os.chmod(path, 0)
+                try:
+                    session = self.session()
+                    policy = self.policy_show()
+                finally:
+                    os.chmod(path, mode)
+                self.assertEqual(session.returncode, 1, session.stdout)
+                self.assertIn(f"cannot read {path}", session.stdout)
+                self.assertNotIn("P:~$ ", session.stdout)
+                self.assertNotEqual(policy.returncode, 0, policy.stdout)
+                self.assertIn(path, policy.stdout)
+                self.assertNotIn("Traceback", session.stdout + policy.stdout)
+
+    def test_harden_init_writes_readable_files(self):
+        """Its output must work even when root uses a strict umask."""
+        output = os.path.join(self.tempdir, "new.d", "profile.conf")
+        previous_umask = os.umask(0o077)
+        try:
+            subprocess.run(
+                [LSHELL, "harden-init", "--profile", "sftp-only", "--output", output],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=20,
+                check=True,
+            )
+        finally:
+            os.umask(previous_umask)
+        self.assertEqual(os.stat(output).st_mode & 0o777, 0o644)
+        self.assertEqual(os.stat(os.path.dirname(output)).st_mode & 0o777, 0o755)
+
+
+if __name__ == "__main__":
+    unittest.main()

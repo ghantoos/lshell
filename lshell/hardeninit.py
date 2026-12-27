@@ -408,11 +408,16 @@ def _print_sanity_checks(details, ok):
 
 
 def _write_output(path, rendered_config):
+    # Users must be able to read their policy, whatever the umask of root is.
     directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
+    if directory and not os.path.isdir(directory):
+        os.makedirs(directory)
+        os.chmod(directory, 0o755)
+    is_new = not os.path.exists(path)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(rendered_config)
+    if is_new:
+        os.chmod(path, 0o644)
 
 
 def _default_output_path(profile_name):

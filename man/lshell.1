@@ -200,6 +200,8 @@ include a directory containing multiple configuration files.
 These files can only contain default/user/group configuration. The
 global configuration will only be loaded from the default configuration
 file. This variable will be expanded (e.g. /path/*.conf).
+Users of lshell must be able to read the directory and these files: a session does
+not start when one of them cannot be read.
 
 .SS [default] and/or [username] and/or [grp:groupname]
 A user section can be named \fB[username]\fR or \fB[user:username]\fR. When both

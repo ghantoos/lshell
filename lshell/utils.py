@@ -387,8 +387,20 @@ def _consume_env_var(text, start, support_advanced_braced=True):
     return None, 1
 
 
-def expand_vars_quoted(line, support_advanced_braced=True):
-    """Expand environment variables while preserving single-quoted literals."""
+def _escape_value(value, in_double_quotes):
+    """Escape what a shell would not interpret in the value of a variable.
+
+    Unquoted whitespace still separates words, and wildcards still match files.
+    """
+    special = r'["\\$`]' if in_double_quotes else r"""[|&;<>()$`"'\\#]"""
+    return re.sub(special, r"\\\g<0>", value)
+
+
+def expand_vars_quoted(line, support_advanced_braced=True, escape_values=False):
+    """Expand environment variables while preserving single-quoted literals.
+
+    Use escape_values when the result is parsed again, so that values stay data.
+    """
     if not line:
         return line
 
@@ -430,6 +442,8 @@ def expand_vars_quoted(line, support_advanced_braced=True):
                 line, i, support_advanced_braced=support_advanced_braced
             )
             if replacement is not None:
+                if escape_values:
+                    replacement = _escape_value(replacement, in_double)
                 expanded.append(replacement)
                 i += consumed
                 continue

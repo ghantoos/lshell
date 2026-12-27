@@ -273,7 +273,9 @@ def execute(decisions, runtime):
         typed_parts = pipeline_parts
         utils.sync_working_directory()
         pipeline_parts = [
-            utils.expand_vars_quoted(part, support_advanced_braced=False)
+            utils.expand_vars_quoted(
+                part, support_advanced_braced=False, escape_values=True
+            )
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)

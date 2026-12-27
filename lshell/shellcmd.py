@@ -94,9 +94,8 @@ class ShellCmd(cmd.Cmd, object):
         # in case the configuration file has been modified, reload it
         if self.conf["config_mtime"] != os.path.getmtime(self.conf["configfile"]):
             session_id = self.conf.get("session_id")
-            self.conf = CheckConfig(
-                ["--config", self.conf["configfile"]], refresh=1
-            ).returnconf()
+            # Command line options stay in force, as they may restrict the session.
+            self.conf = CheckConfig(self.args, refresh=1).returnconf()
             if session_id:
                 self.conf["session_id"] = session_id
             self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)

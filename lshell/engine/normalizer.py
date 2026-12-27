@@ -75,7 +75,7 @@ def normalize(parsed_ast):
         if item in OPERATORS:
             continue
 
-        normalized = re.sub(r"\)$", "", item)
+        normalized = re.sub(r"(?<!\\)\)$", "", item)
         normalized = " ".join(normalized.split())
         parsed = _parse_command_words(normalized)
         if parsed is None:

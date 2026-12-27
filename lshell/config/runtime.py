@@ -35,6 +35,7 @@ class CheckConfig:
     """Load, resolve, validate, and apply runtime config for one session."""
 
     _NOEXEC_PROBE_CANDIDATES = ("/usr/bin/true", "/bin/true")
+    _NOEXEC_PROBE_LAUNCHER = "/usr/bin/env"
 
     def _resolve_noexec_probe_binary(self):
         """Return an absolute probe binary path for noexec validation."""
@@ -53,18 +54,26 @@ class CheckConfig:
         if not probe_binary:
             return False
 
-        try:
-            probe = subprocess.run(
-                [probe_binary],
+        def probe(*command):
+            return subprocess.run(
+                list(command),
                 env=probe_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
-            )
+            ).returncode
+
+        try:
+            if probe(probe_binary) != 0:
+                return False
+            # The dynamic loader ignores a file that is not a library, so make sure
+            # that a command really cannot run another one.
+            launcher = self._NOEXEC_PROBE_LAUNCHER
+            if os.path.isfile(launcher) and os.access(launcher, os.X_OK):
+                return probe(launcher, probe_binary) != 0
         except OSError:
             return False
-
-        return probe.returncode == 0
+        return True
 
     def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
         """Force the calling of the methods below"""

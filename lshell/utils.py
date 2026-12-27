@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-lines
 
+import errno
 import re
 import subprocess
 import os
@@ -21,6 +22,8 @@ from lshell import builtincmd
 from lshell import audit
 from lshell import containment
 from lshell import expansion_inspector
+from lshell import sec
+from lshell import word_expansion
 from lshell.config import schema
 from lshell.engine import executor as engine_executor
 
@@ -670,8 +673,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
 
         stage_specs = []
         for stage_text in stage_texts:
-            expanded_stage = expand_vars_quoted(stage_text, support_advanced_braced=True)
-            unsupported_reason = unsupported_runtime_syntax_reason(expanded_stage)
+            unsupported_reason = unsupported_runtime_syntax_reason(stage_text)
             if unsupported_reason:
                 sys.stderr.write(
                     "lshell: unsupported shell syntax in command execution: "
@@ -679,25 +681,29 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                 )
                 return 126
 
-            executable, _argument, split, assignments = _parse_command(expanded_stage)
-            if executable is None:
+            stage = word_expansion.expand_stage(stage_text)
+            if stage is None:
                 sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
                 return 1
 
-            if not executable:
-                sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
-                return 1
+            violation = word_expansion.policy_violation(stage, conf)
+            if violation:
+                violation_type, violation_item = violation
+                sec.warn_count(violation_type, violation_item, conf)
+                audit.log_command_event(
+                    conf,
+                    cmd,
+                    allowed=False,
+                    reason=audit.pop_decision_reason(
+                        conf, f"forbidden {violation_type}: {violation_item}"
+                    ),
+                    level="warning",
+                )
+                return 126
 
             stage_env = dict(exec_env)
-            for var_name, var_value in assignments:
-                stage_env[var_name] = var_value
-
-            stage_specs.append(
-                {
-                    "argv": split[len(assignments) :],
-                    "env": stage_env,
-                }
-            )
+            stage_env.update(stage.assignments)
+            stage_specs.append({"argv": stage.argv, "env": stage_env})
 
         if stage_specs and stage_specs[0]["argv"] and stage_specs[0]["argv"][0] in (
             "sudo",
@@ -1026,6 +1032,13 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         sys.stderr.write(
             "lshell: command denied: unable to apply runtime containment limits\n"
         )
+        retcode = 126
+    except OSError as exception:
+        # e.g. a script without a "#!" line, or an argument list that is too long
+        target = exception.filename or cmd
+        sys.stderr.write(f'lshell: cannot execute "{target}": {exception.strerror}\n')
+        if exception.errno == errno.ENOEXEC:
+            sys.stderr.write("lshell: scripts must start with a '#!' interpreter line\n")
         retcode = 126
     except CtrlZException:  # Handle Ctrl+Z
         retcode = 0

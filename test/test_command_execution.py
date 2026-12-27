@@ -255,8 +255,10 @@ class TestFunctions(unittest.TestCase):
         child.sendline(f"ls does_not_exist >{output_path} 2>&1")
         child.expect(PROMPT)
         rejected = child.before.decode("utf8")
-        self.assertIn("lshell: unknown syntax:", rejected)
-        self.assertIn("unsupported shell syntax: redirection operators", rejected)
+        self.assertIn(
+            "lshell: unsupported shell syntax: redirection operators", rejected
+        )
+        self.assertNotIn("unknown syntax", rejected)
 
         child.sendline(f"cat {output_path}")
         child.expect(PROMPT)
@@ -364,7 +366,7 @@ class TestFunctions(unittest.TestCase):
             rejected_matrix = [
                 (
                     f"echo one > {temp_file}",
-                    ["lshell: unknown syntax:", "unsupported shell syntax: redirection operators"],
+                    ["lshell: unsupported shell syntax: redirection operators"],
                 ),
                 (
                     "echo $(printf nested_ok)",

@@ -12,7 +12,9 @@ runtime executor mode switch:
 | --- | --- | --- | --- | --- |
 | Quoting (`'...'`, `"..."`, escapes) | Parsed by `shlex` and engine splitters | Supported | Supported | Quoting is parsed by lshell in shellless; delegated to bash in compat mode. |
 | Variable expansion (`$VAR`, `${...}` subset) | Authorized through expansion inspector checks | Supported for lshell-supported forms via `expand_vars_quoted` | Supported by bash | Unsupported/unsafe forms remain fail-closed in policy path. |
-| Globbing (`*`, `?`, `[]`, brace patterns) | Path ACL checks expand wildcard/brace forms for authorization | No implicit shell glob expansion at execution time | Bash globbing semantics | Path ACL checks still run before execution. |
+| Globbing (`*`, `?`, `[]`) and `{a,b}` lists | Path ACL checks expand wildcard/brace forms for authorization | Supported in arguments when unquoted; matches are re-checked against path and file-extension policy | Bash globbing semantics | Not expanded in `shellless`: the command word, `sudo`/`su` arguments, `{1..3}` ranges and `[[:class:]]` patterns. |
+| Tilde (`~`, `~user`) | Expanded for path ACL checks | Supported at the start of an unquoted argument | Supported by bash | Not expanded for `sudo`/`su` arguments in `shellless`. |
+| Scripts without a `#!` line | Allowed command check applies | Rejected with exit code 126 | Run by bash | Add an interpreter line to the script. |
 | Pipelines (`|`) | Parsed by canonical engine | Supported via explicit `Popen` pipe wiring | Supported via bash parser/executor | Runtime containment still applies per execution mode constraints. |
 | `&&`, `||`, `;`, `&` | Canonical engine sequencing/branching logic | Supported | Supported |  |
 | Command substitution (`$(...)`, `` `...` ``) | Nested commands still recursively authorized (allowlist/path) | Unsupported at runtime (fail-closed) | Allowed (historic behavior) | |
@@ -37,5 +39,5 @@ runtime executor mode switch:
 ## Known Compatibility Tradeoffs
 
 1. `bash_compat` is a compatibility mode and broadens runtime shell semantics versus `shellless`.
-2. In `shellless`, shell-only forms (substitution/redirection) are denied explicitly.
+2. In `shellless`, shell-only forms (substitution/redirection) are denied explicitly, and scripts need a `#!` line.
 3. In `bash_compat`, runtime containment limits such as pipeline-stage counting apply to the outer bash process, not each shell-internal stage.

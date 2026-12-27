@@ -41,9 +41,7 @@ def build_decisions(command_line, policy):
 
 
 def _unknown_syntax_retcode(shell_context, command):
-    if command.startswith("unsupported shell syntax:") and (
-        "command substitution" in command or "process substitution" in command
-    ):
+    if command.startswith("unsupported shell syntax:"):
         ret, shell_context.conf = sec.warn_unsupported_shell_syntax(
             command,
             shell_context.conf,

@@ -35,8 +35,6 @@ class ShellCmd(cmd.Cmd, object):
         stdin=None,
         stdout=None,
         stderr=None,
-        g_cmd=None,
-        g_line=None,
     ):
         if stdin is None:
             self.stdin = sys.stdin
@@ -71,8 +69,7 @@ class ShellCmd(cmd.Cmd, object):
         self.conf["oldpwd"] = self.conf["home_path"]
 
         # initialize cli variables
-        self.g_cmd = g_cmd
-        self.g_line = g_line
+        self.current_command = ""
         self.args = args
 
         # initialize return code
@@ -81,15 +78,8 @@ class ShellCmd(cmd.Cmd, object):
         # run overssh, if needed
         self.run_overssh()
 
-    def __getattr__(self, attr):
-        """This method actually takes care of all the called method that are
-        not resolved (i.e not existing methods). It actually will simulate
-        the existence of any method    entered in the 'allowed' variable list.
-
-        e.g. You just have to add 'uname' in list of allowed commands in
-        the 'allowed' variable, and lshell will react as if you had
-        added a do_uname in the ShellCmd class!
-        """
+    def run_line(self, line):
+        """Check a command line against the policy, and run it."""
 
         # in case the configuration file has been modified, reload it
         if self.conf["config_mtime"] != os.path.getmtime(self.conf["configfile"]):
@@ -105,17 +95,14 @@ class ShellCmd(cmd.Cmd, object):
             self.mytimer(0)
 
         if isinstance(self.conf["aliases"], dict):
-            self.g_line = utils.get_aliases(self.g_line, self.conf["aliases"])
+            line = utils.get_aliases(line, self.conf["aliases"])
 
-        self.log.info(f'CMD: "{self.g_line}"')
+        self.log.info(f'CMD: "{line}"')
 
-        self.retcode = utils.cmd_parse_execute(self.g_line, shell_context=self)
-
-        self.g_cmd, self.g_arg, self.g_line = ["", "", ""]
+        self.retcode = utils.cmd_parse_execute(line, shell_context=self)
 
         if self.conf["timer"] > 0:
             self.mytimer(self.conf["timer"])
-        return object.__getattribute__(self, attr)
 
     def run_overssh(self):
         """This method checks if the user is trying to SCP a file onto the
@@ -523,8 +510,7 @@ class ShellCmd(cmd.Cmd, object):
         """This method overrides the original default method.
         It was originally used to warn when an unknown command was entered
         (e.g. *** Unknown syntax: blabla).
-        It has been implemented in the __getattr__ method.
-        So it has no use here. Its output is now empty.
+        run_line() reports it, so its output is now empty.
         """
         self.stdout.write("")
 
@@ -532,36 +518,38 @@ class ShellCmd(cmd.Cmd, object):
         """Override the original completenames method."""
         return completion.completenames(self.conf, text, line, *ignored)
 
+    def parseline(self, line):
+        """Do not give a special meaning to "!", as there is no do_shell()."""
+        if line.strip().startswith("!"):
+            return "", "", line.strip()
+        return super().parseline(line)
+
     def onecmd(self, line):
-        """This method overrides the original onecmd method, to put the cmd,
-        arg and line variables in class global variables: self.g_cmd,
-        self.g_arg and self.g_line.
-        Those variables are then used by the __getattr__ method
+        """Run one command line.
+
+        Lines that only contain a command of the session itself call its do_*()
+        method. The policy engine takes care of all the others.
         """
         cmd, arg, line = self.parseline(line)
-        self.g_cmd, self.g_arg, self.g_line = [cmd, arg, line]
+        self.current_command = cmd
         if not line:
             return self.emptyline()
-        if cmd is None or cmd == "":
-            stripped = line.lstrip()
+        if not cmd:
             # Keep comment/shebang lines ignored (script compatibility),
             # but validate tokenization failures such as leading operators.
-            if stripped and not stripped.startswith("#"):
-                try:
-                    getattr(self, "do___lshell_dispatch")
-                except AttributeError:
-                    pass
-            return self.default(line)
+            if not line.startswith("#"):
+                self.run_line(line)
+            return None
         self.lastcmd = line
-        if cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|"):
+        method = getattr(self, f"do_{cmd}", None)
+        if not callable(method) or (
+            cmd in builtincmd.OUTPUT_BUILTINS and arg.startswith("|")
+        ):
             # A pipeline: do not hand "| grep x" to do_help() as its argument.
-            cmd = "__lshell_dispatch"
-        try:
-            func = getattr(self, "do_" + cmd)
-        except AttributeError:
-            return self.default(line)
-        # The return value is an exit status: only do_exit() ends the session.
-        self.retcode = func(arg) or 0
+            self.run_line(line)
+        else:
+            # The return value is an exit status: only do_exit() ends the session.
+            self.retcode = method(arg) or 0
         return None
 
     def emptyline(self):
@@ -633,7 +621,7 @@ class ShellCmd(cmd.Cmd, object):
                 return  # Return to the shell prompt instead of exiting
 
         # Proceed with exit if no active jobs or after stopping them
-        if self.g_cmd == "EOF":
+        if self.current_command == "EOF":
             self.stdout.write("\n")
 
         if self.conf["disable_exit"] != 1:

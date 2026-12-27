@@ -264,6 +264,38 @@ class TestJobControl(LshellTestCase):
         self.assertIn("$ a\n", output)
         self.assertIn("$ b\n", output)
 
+    def assert_ends(self, pattern):
+        """Wait until no process has this command line."""
+        for _ in range(50):
+            if subprocess.run(["pgrep", "-f", pattern], check=False).returncode == 1:
+                return
+            time.sleep(0.1)
+        subprocess.run(["pkill", "-f", pattern], check=False)
+        self.fail(f"{pattern} is still running")
+
+    def test_running_command_ends_with_the_terminal(self):
+        """Nothing is left behind when a connection drops."""
+        for executor in ("shellless", "bash_compat"):
+            for line in ("sleep 44.5", "sleep 44.5 | cat", "true && sleep 44.5"):
+                with self.subTest(executor=executor, line=line):
+                    child = self.session(executor)
+                    child.sendline(line)
+                    child.expect_exact(f"{line}\r\n")
+                    time.sleep(0.5)
+                    # Only close the terminal: close() would also signal lshell.
+                    child.ptyproc.fileobj.close()
+                    self.assert_ends("sleep 44.5")
+
+    def test_background_job_survives_the_terminal(self):
+        """A job started with & goes on, like the daemons."""
+        child = self.session()
+        child.sendline("sleep 45.5 &")
+        child.expect_exact(PROMPT)
+        child.close()
+        time.sleep(0.5)
+        result = subprocess.run(["pkill", "-f", "sleep 45.5"], check=False)
+        self.assertEqual(result.returncode, 0, "the job ended with the terminal")
+
     def test_daemons_survive_the_session(self):
         """A server started from a session must go on after logout (#14)."""
         self.write("daemon", "#!/bin/sh\nsleep 41.5 >/dev/null 2>&1 &\n", 0o755)

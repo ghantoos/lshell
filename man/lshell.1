@@ -638,7 +638,8 @@ print the commands history
 show resolved policy values including path and sudo sections. If a command is provided, also show allow/deny decision.
 .TP
 .I jobs
-list background jobs
+list background jobs. When the terminal closes, for example because an ssh
+connection drops, the running command ends and background jobs go on.
 .TP
 .I fg
 bring job to foreground

@@ -805,6 +805,9 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                 f"lshell: unsupported shell syntax in command execution: {exception}\n"
             )
             return 126
+        except sec.BraceExpansionLimit as exception:
+            sys.stderr.write(f"lshell: {exception}\n")
+            return 1
         except bash_compat.ExpansionFailed as exception:
             return exception.returncode
         except subprocess.TimeoutExpired:
@@ -829,7 +832,11 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                 )
                 return 126
 
-            stage = word_expansion.expand_stage(stage_text)
+            try:
+                stage = word_expansion.expand_stage(stage_text)
+            except sec.BraceExpansionLimit as exception:
+                sys.stderr.write(f"lshell: {exception}\n")
+                return 1
             if stage is None:
                 sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
                 return 1

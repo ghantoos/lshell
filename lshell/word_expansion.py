@@ -159,7 +159,7 @@ def _expand_range(match):
 
     step = abs(int(step or 1)) or 1
     if abs(last - first) // step >= sec.MAX_BRACE_EXPANSIONS:
-        return match.group(0)
+        raise sec.BraceExpansionLimit(match.group(0))
     if last < first:
         numbers = range(first, last - 1, -step)
     else:
@@ -174,8 +174,13 @@ def _expand_braces(tokens):
         return [tokens]
 
     encoded = "".join(f"\\{char}" if literal else char for char, literal in tokens)
-    encoded = _BRACE_RANGE_RE.sub(_expand_range, encoded)
-    results = sec._expand_brace_patterns(encoded)
+    try:
+        results = sec._expand_brace_patterns(
+            _BRACE_RANGE_RE.sub(_expand_range, encoded)
+        )
+    except sec.BraceExpansionLimit as exception:
+        # Name the word as it was typed.
+        raise sec.BraceExpansionLimit(_literal_text(tokens)) from exception
     if results is None:
         return [tokens]
 
@@ -324,7 +329,10 @@ def _expand_assignment(raw):
 
 
 def expand_stage(stage_text):
-    """Expand one pipeline stage, or return None when it cannot be parsed."""
+    """Expand one pipeline stage, or return None when it cannot be parsed.
+
+    Raise sec.BraceExpansionLimit when a word gives too many arguments.
+    """
     try:
         words = shlex.split(stage_text, posix=True)
     except ValueError:

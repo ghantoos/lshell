@@ -396,6 +396,15 @@ def _find_expandable_brace_group(pattern):
     return None, None, None, False
 
 
+class BraceExpansionLimit(ValueError):
+    """A {a,b} or {1..9} pattern stands for too many words."""
+
+    def __init__(self, pattern):
+        super().__init__(
+            f"{pattern} gives more than {MAX_BRACE_EXPANSIONS} words, which is the limit"
+        )
+
+
 def _expand_brace_patterns(pattern, limit=MAX_BRACE_EXPANSIONS):
     """Perform shell-style brace expansion for one pattern, with fan-out limits."""
     expanded = []
@@ -406,8 +415,7 @@ def _expand_brace_patterns(pattern, limit=MAX_BRACE_EXPANSIONS):
         if malformed:
             return
         if len(expanded) >= limit:
-            malformed = True
-            return
+            raise BraceExpansionLimit(pattern)
 
         start, end, options, group_malformed = _find_expandable_brace_group(current)
         if group_malformed:
@@ -439,7 +447,10 @@ def expand_shell_wildcards(item):
     if expanded_item is None:
         return []
 
-    expanded_patterns = _expand_brace_patterns(expanded_item)
+    try:
+        expanded_patterns = _expand_brace_patterns(expanded_item)
+    except BraceExpansionLimit:
+        return []
     if expanded_patterns is None:
         return []
 

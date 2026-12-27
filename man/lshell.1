@@ -212,7 +212,7 @@ runtime command executor mode.
 .RS
 \fBshellless\fR -> hardened default; does not rely on external shell parsing.
 Wildcards, {a,b} lists and a leading ~ are expanded in arguments, except for
-sudo and su. Redirections and command or process substitution are rejected,
+sudo and su. A list or a {1..9} range gives at most 256 words. Redirections and command or process substitution are rejected,
 and scripts must start with a #! line.
 .RE
 .RS

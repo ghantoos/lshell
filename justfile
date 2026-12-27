@@ -7,27 +7,56 @@ e2e_compose := "docker compose -f docker-compose.e2e.yml"
 default:
     @just --list
 
+# Runs before every Docker recipe. When Docker isn't running it opens Docker Desktop (macOS) and
+# waits for it; when that isn't possible it stops with a hint, not a daemon error.
+[no-exit-message]
+[private]
+require-docker:
+    #!/usr/bin/env bash
+    DOCKER_START_TIMEOUT_SECONDS=90
+    fail() {
+        printf '%s\n' "🐳 $1" >&2
+        exit 1
+    }
+    # A custom COMPOSE (e.g. podman) doesn't need the Docker daemon.
+    [[ "{{compose}}" == docker* ]] || exit 0
+    command -v docker >/dev/null 2>&1 || fail "Docker isn't installed: https://docs.docker.com/get-docker/"
+    docker info >/dev/null 2>&1 && exit 0
+    command -v open >/dev/null 2>&1 && open -a Docker >/dev/null 2>&1 \
+        || fail "Docker isn't running. Start it, then run this again."
+    printf '🐳 Starting Docker Desktop' >&2
+    for ((waited = 0; waited < DOCKER_START_TIMEOUT_SECONDS; waited += 2)); do
+        if docker info >/dev/null 2>&1; then
+            printf ' ready.\n' >&2
+            exit 0
+        fi
+        printf '.' >&2
+        sleep 2
+    done
+    printf '\n' >&2
+    fail "Docker Desktop didn't start within ${DOCKER_START_TIMEOUT_SECONDS}s. Check it, then run this again."
+
 # Run a compose service with build + cleanup, e.g. `just run ubuntu_tests`
 [private]
-run service:
+run service: require-docker
     {{compose}} run --build --rm {{service}}
 
 # Start a compose service with build, e.g. `just up ubuntu-pypi`
 [private]
-up service:
+up service: require-docker
     {{compose}} up --build {{service}}
 
 # Build one or more services, e.g. `just build ubuntu_tests ubuntu`
 [private]
-build +services:
+build +services: require-docker
     {{compose}} build {{services}}
 
 # Aggressive Docker cleanup (images, containers, networks, build cache, volumes)
-docker-prune:
+docker-prune: require-docker
     docker system prune -af --volumes
 
 # Targeted cleanup for lshell compose stacks only
-docker-clean-lshell:
+docker-clean-lshell: require-docker
     {{compose}} down --rmi local --volumes --remove-orphans
     {{e2e_compose}} down --rmi local --volumes --remove-orphans
 
@@ -42,7 +71,7 @@ sample-list:
 # Run lshell interactively with one sample config on a chosen distro.
 # Example: just sample-lshell debian 04_sudo_and_aliases.conf
 [private]
-sample-lshell distro sample='01_baseline_allowlist.conf':
+sample-lshell distro sample='01_baseline_allowlist.conf': require-docker
     COMPOSE="{{compose}}" ./scripts/compose-sample-lshell.sh "{{distro}}" "{{sample}}"
 
 # User-friendly distro shortcuts:
@@ -57,7 +86,7 @@ sample-fedora sample='01_baseline_allowlist.conf':
 
 # Open a distro container as root with package-style suggested checks.
 [private]
-distro-login-shell distro pkg_cmd cfg='/app/etc/lshell.conf':
+distro-login-shell distro pkg_cmd cfg='/app/etc/lshell.conf': require-docker
     COMPOSE="{{compose}}" ./scripts/compose-distro-login-shell.sh "{{distro}}" "{{pkg_cmd}}" "{{cfg}}"
 
 # Debian
@@ -78,19 +107,19 @@ test-debian-pypi-pre:
 
 # Build a Debian package from the current workspace using Debian tooling
 [private]
-pkg-deb-build-debian:
+pkg-deb-build-debian: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash debian /app/debian/scripts/debian-deb-build.sh
 
 # Install latest built Debian package and verify CLI smoke checks
 [private]
-pkg-deb-install-debian:
+pkg-deb-install-debian: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash debian /app/debian/scripts/debian-deb-install-smoke.sh
 
 # Run against installed Debian package in two modes:
 # - mode=tests (default): run full /app/test suite as testuser
 # - mode=login: open root shell with testuser configured as /usr/bin/lshell
 [private]
-pkg-deb-run-debian-mode mode='tests':
+pkg-deb-run-debian-mode mode='tests': require-docker
     {{compose}} run --rm --user root -e MODE={{mode}} --entrypoint bash debian /app/debian/scripts/debian-deb-run.sh
 
 [private]
@@ -140,19 +169,19 @@ test-fedora:
 
 # Build an RPM from the current workspace using Fedora tooling
 [private]
-pkg-rpm-build-fedora:
+pkg-rpm-build-fedora: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash fedora /app/rpm/scripts/fedora-rpm-build.sh
 
 # Install latest built RPM in Fedora container and verify CLI smoke checks
 [private]
-pkg-rpm-install-fedora:
+pkg-rpm-install-fedora: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash fedora /app/rpm/scripts/fedora-rpm-install-smoke.sh
 
 # Run against installed RPM in two modes:
 # - mode=tests (default): run full /app/test suite as testuser
 # - mode=login: open root shell with testuser configured as /usr/bin/lshell
 [private]
-pkg-rpm-run-fedora-mode mode='tests':
+pkg-rpm-run-fedora-mode mode='tests': require-docker
     {{compose}} run --rm --user root -e MODE={{mode}} --entrypoint bash fedora /app/rpm/scripts/fedora-rpm-run.sh
 
 [private]
@@ -181,7 +210,7 @@ test-fedora-pypi-pre:
     just run fedora-pypi-pre
 
 # Real SSH end-to-end tests with Docker + Ansible only
-test-ssh-e2e:
+test-ssh-e2e: require-docker
     ./scripts/test-ssh-e2e.sh "{{e2e_compose}}"
 
 # Update config coverage manifest (supported keys + test fingerprint)
@@ -198,11 +227,11 @@ test-lint-flake8:
     flake8 lshell test
 
 # Run Atheris fuzzing in Debian Docker container (host deps not required)
-test-fuzz-security-parser runs='20000':
+test-fuzz-security-parser runs='20000': require-docker
     {{compose}} run --build --rm --entrypoint bash debian -lc "CLANG_BIN=clang python3 -m pip install --user --break-system-packages -r /app/requirements-fuzz.txt && PYTHONPATH=/app python3 /app/fuzz/fuzz_parser_policy.py -runs={{runs}}"
 
 # Full local validation in one command
-test-all:
+test-all: require-docker
     just test-lint-flake8
     ./scripts/test-all.sh "{{compose}}"
     just test-fuzz-security-parser

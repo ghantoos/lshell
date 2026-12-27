@@ -343,8 +343,9 @@ class CheckConfig:
             except KeyError:
                 pass
 
-        # get user configuration if any
+        # get user configuration if any: [username], then [user:username]
         self.get_config_sub(self.user)
+        self.get_config_sub(f"user:{self.user}")
 
     def get_config_sub(self, section):
         """this function is used to interpret the configuration +/-,

@@ -202,6 +202,8 @@ global configuration will only be loaded from the default configuration
 file. This variable will be expanded (e.g. /path/*.conf).
 
 .SS [default] and/or [username] and/or [grp:groupname]
+A user section can be named \fB[username]\fR or \fB[user:username]\fR. When both
+exist, \fB[user:username]\fR is applied last.
 .TP
 .I runtime_executor
 runtime command executor mode.

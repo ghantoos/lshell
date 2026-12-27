@@ -187,7 +187,7 @@ Supported section types:
 
 - `[global]` for global lshell settings
 - `[default]` for all users
-- `[username]` for a specific user
+- `[username]` or `[user:username]` for a specific user
 - `[grp:groupname]` for a UNIX group
 
 Precedence order:

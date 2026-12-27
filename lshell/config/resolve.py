@@ -10,6 +10,7 @@ It handles:
 The functions are callback-driven so callers control parsing, errors, and logs.
 """
 
+import configparser
 import contextlib
 import glob
 import os
@@ -30,12 +31,27 @@ MERGE_LIST_KEYS = {
 _MERGE_TOKEN_SPLIT = re.compile(r"((?:\+|-)\s*\[[^\]]+\])")
 
 
+def read_files(parser, files):
+    """Read configuration files, and raise ValueError when one is invalid."""
+    try:
+        parser.read(files)
+    except (configparser.Error, UnicodeDecodeError) as exception:
+        # Some messages have several lines, and not all of them name the file.
+        reason = " ".join(str(exception).split())
+        if isinstance(exception, UnicodeDecodeError):
+            reason = f"{files}: {reason}"
+        raise ValueError(f"invalid config file: {reason}") from exception
+
+
 def include_files(include_dir):
     """Return the files selected by include_dir.
 
     Raise OSError when one of them cannot be read: ConfigParser would skip it, and
     the restrictions it contains.
     """
+    if not include_dir.strip():
+        return []
+
     directory = os.path.dirname(include_dir)
     if os.path.isdir(directory):
         os.listdir(directory)

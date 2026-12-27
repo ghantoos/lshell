@@ -63,6 +63,10 @@ STRING_VALUE_KEYS = {
     "syslogname",
     "runtime_executor",
 }
+# Values that the system stores in 32 bits.
+BOUNDED_INT_KEYS = {"timer", "history_size", "max_processes"}
+MAX_BOUNDED_INT = 2**31 - 1
+
 DEDUP_LIST_KEYS = {
     "allowed",
     "allowed_shell_escape",
@@ -96,6 +100,32 @@ def _is_string_literal(text):
     )
 
 
+def _empty_value(key):
+    """Return the value of an option that is present without a value."""
+    if key in LIST_VALUE_KEYS:
+        return []
+    if key in DICT_VALUE_KEYS:
+        return {}
+    if key == "history_size":
+        return -1
+    if key in INT_VALUE_KEYS:
+        return 0
+    if key in STRING_VALUE_KEYS or key == "login_script":
+        return ""
+    raise ValueError(f"'{key}' has no value")
+
+
+def _validate_dictionary(key, value):
+    """Check the entries of aliases and env_vars."""
+    for name, content in value.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"'{key}' names must be non-empty strings")
+        if key == "aliases" and not isinstance(content, str):
+            raise ValueError(f"'{key}' values must be strings: '{name}'")
+        if key == "env_vars" and ("=" in name or "\0" in f"{name}{content}"):
+            raise ValueError(f"'{key}' contains an invalid entry: {name!r}")
+
+
 def parse_config_value(value, key=""):
     """Safely parse config value and enforce key schema.
 
@@ -108,9 +138,12 @@ def parse_config_value(value, key=""):
     ):
         return "all"
 
+    if isinstance(value, str) and not value.strip():
+        return _empty_value(key)
+
     try:
         evaluated = ast.literal_eval(value)
-    except (SyntaxError, ValueError) as exception:
+    except (SyntaxError, TypeError, ValueError) as exception:
         if key in STRING_VALUE_KEYS and isinstance(value, str):
             evaluated = value.strip()
         elif isinstance(exception, SyntaxError):
@@ -121,14 +154,29 @@ def parse_config_value(value, key=""):
     if key in INT_VALUE_KEYS and not isinstance(evaluated, int):
         raise ValueError(f"'{key}' must be an integer")
 
+    if key in BOUNDED_INT_KEYS and abs(evaluated) > MAX_BOUNDED_INT:
+        raise ValueError(f"'{key}' is out of range")
+
     if key in LIST_VALUE_KEYS and not isinstance(evaluated, list):
         raise ValueError(f"'{key}' must be a list")
 
     if key in DICT_VALUE_KEYS and not isinstance(evaluated, dict):
         raise ValueError(f"'{key}' must be a dictionary")
 
+    if key in ("aliases", "env_vars"):
+        _validate_dictionary(key, evaluated)
+
     if key == "messages":
         evaluated = messages.validate_messages_config(evaluated)
+
+    if key == "intro" and not isinstance(evaluated, str):
+        # Values such as None or 0 are in use to have no introduction.
+        evaluated = ""
+
+    if key == "login_script" and not isinstance(evaluated, str):
+        if evaluated:
+            raise ValueError(f"'{key}' must be a string")
+        evaluated = ""
 
     if key in STRING_VALUE_KEYS:
         if isinstance(evaluated, str):

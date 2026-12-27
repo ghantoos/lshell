@@ -190,12 +190,9 @@ class CheckConfig:
     def get_global(self):
         """Loads the [global] parameters from the configuration file"""
         try:
-            self.config.read(self.conf["configfile"])
-        except (
-            configparser.MissingSectionHeaderError,
-            configparser.ParsingError,
-        ) as argument:
-            self.stderr.write(f"lshell: invalid config file: {argument}\n")
+            resolve.read_files(self.config, self.conf["configfile"])
+        except ValueError as exception:
+            self.stderr.write(f"lshell: {exception}\n")
             sys.exit(1)
 
         if not self.config.has_section("global"):
@@ -330,21 +327,22 @@ class CheckConfig:
             2- Group section
             3- Default section
         """
-        self.config.read(self.conf["configfile"])
-
         # list the include_dir directory and read configuration files
         if "include_dir" in self.conf:
             try:
                 self.conf["include_dir_conf"] = resolve.include_files(
                     self.conf["include_dir"]
                 )
+                resolve.read_files(self.config, self.conf["include_dir_conf"])
             except OSError as exception:
                 self.log.critical(
                     f"lshell: config: cannot read {exception.filename}: "
                     f"{exception.strerror}"
                 )
                 sys.exit(1)
-            self.config.read(self.conf["include_dir_conf"])
+            except ValueError as exception:
+                self.log.critical(f"lshell: {exception}")
+                sys.exit(1)
 
         self.user = getuser()
 
@@ -520,12 +518,7 @@ class CheckConfig:
             "runtime_executor",
         ]:
             try:
-                if len(self.conf_raw[item]) == 0:
-                    self.conf[item] = ""
-                else:
-                    self.conf[item] = self._parse_config_value(
-                        self.conf_raw[item], item
-                    )
+                self.conf[item] = self._parse_config_value(self.conf_raw[item], item)
             except KeyError:
                 if item in [
                     "allowed",
@@ -550,11 +543,6 @@ class CheckConfig:
                     continue
                 else:
                     self.conf[item] = 0
-            except TypeError:
-                self.log.critical(
-                    f"lshell: invalid value in '{item}'. Check the configuration file."
-                )
-                sys.exit(1)
 
         if self.conf["prompt_short"] not in [0, 1, 2]:
             self.log.critical("lshell: config: 'prompt_short' must be 0, 1, or 2")
@@ -627,7 +615,7 @@ class CheckConfig:
                 self.log.error("lshell: config: scpforce must be a string")
 
         if "intro" in self.conf_raw:
-            self.conf["intro"] = self._parse_config_value(self.conf_raw["intro"])
+            self.conf["intro"] = self._parse_config_value(self.conf_raw["intro"], "intro")
         else:
             self.conf["intro"] = variables.INTRO
 
@@ -683,10 +671,17 @@ class CheckConfig:
         # add all commands present in allowed_cmd_path if specified
         if self.conf["allowed_cmd_path"]:
             for path in self.conf["allowed_cmd_path"]:
+                try:
+                    items = os.listdir(path)
+                except OSError as exception:
+                    self.log.error(
+                        f"lshell: config: allowed_cmd_path: {path}: {exception.strerror}"
+                    )
+                    continue
                 # add path to PATH env variable
                 os.environ["PATH"] += f":{path}"
                 # find executable file, and add them to allowed commands
-                for item in os.listdir(path):
+                for item in items:
                     cmd = os.path.join(path, item)
                     if os.access(cmd, os.X_OK):
                         self.conf["allowed"].append(item)
@@ -747,13 +742,25 @@ class CheckConfig:
 
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:
+            if not str(self.conf_raw["path_noexec"]).strip():
+                # Do not turn the protection off by accident.
+                self.log.critical(
+                    "lshell: config: 'path_noexec' has no value, use '' to disable it"
+                )
+                sys.exit(1)
             self.conf["path_noexec"] = self._parse_config_value(
-                self.conf_raw["path_noexec"]
+                self.conf_raw["path_noexec"], "path_noexec"
             )
             # if path_noexec is empty, disable LD_PRELOAD
             # /!\ this feature should be used at the administrator's own risks!
             if self.conf["path_noexec"] == "":
                 return
+            if not os.path.isabs(self.conf["path_noexec"]):
+                self.log.critical(
+                    "lshell: config: 'path_noexec' must be an absolute path: "
+                    f"{self.conf['path_noexec']}"
+                )
+                sys.exit(1)
             if not os.path.exists(self.conf["path_noexec"]):
                 self.log.critical(
                     "lshell: config: 'path_noexec': "

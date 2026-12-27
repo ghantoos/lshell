@@ -69,12 +69,12 @@ def _read_config_with_sources(configfile, include_dir):
     if include_dir:
         include_files = resolve.include_files(include_dir)
         read_files.extend(include_files)
-    parser.read(read_files)
+    resolve.read_files(parser, read_files)
 
     key_sources = {}
     for file_path in read_files:
         file_parser = configparser.ConfigParser(interpolation=None)
-        file_parser.read(file_path)
+        resolve.read_files(file_parser, file_path)
         for section in file_parser.sections():
             for key, _ in file_parser.items(section):
                 key_sources[(section, key)] = file_path
@@ -108,10 +108,7 @@ def _build_runtime_policy(conf_raw, username):
         "scp_download",
     ]:
         try:
-            if len(conf_raw[item]) == 0:
-                policy[item] = ""
-            else:
-                policy[item] = _safe_eval(conf_raw[item], item)
+            policy[item] = _safe_eval(conf_raw[item], item)
         except KeyError:
             if item in [
                 "allowed",
@@ -186,7 +183,7 @@ def _build_runtime_policy(conf_raw, username):
 def resolve_policy(configfile, username, groups):
     """Resolve effective policy and detailed merge trace for policy-show mode."""
     parser = configparser.ConfigParser(interpolation=None)
-    parser.read(configfile)
+    resolve.read_files(parser, configfile)
     if not parser.has_section("global"):
         raise ValueError("Config file missing [global] section")
 

@@ -270,15 +270,26 @@ def split_command_args(line):
 
 
 def replace_exit_code(line, retcode):
-    """Replace the exit code in the command line. Replaces all occurrences of
-    $? with the exit code."""
-    if re.search(r"[;&\|]", line):
-        pattern = re.compile(r"(\s|^)(\$\?)([\s|$]?[;&|].*)")
-    else:
-        pattern = re.compile(r"(\s|^)(\$\?)(\s|$)")
+    """Replace $? with the last exit code and $$ with the lshell process id."""
+    values = {"$?": str(retcode), "$$": str(os.getpid())}
+    result = []
+    position = 0
+    for index, _char, _in_double in expansion_inspector.active_characters(line):
+        value = values.get(line[index : index + 2])
+        if value is not None and index >= position:
+            result += [line[position:index], value]
+            position = index + 2
+    return "".join(result) + line[position:]
 
-    line = pattern.sub(rf" {retcode} \3", line)
 
+def strip_comment(line):
+    """Remove an unquoted # comment, which must start a word."""
+    previous = -1
+    for index, char, in_double in expansion_inspector.active_characters(line):
+        if char == "#" and not in_double:
+            if index == 0 or (previous == index - 1 and line[previous] in " \t;|&()<>"):
+                return line[:index]
+        previous = index
     return line
 
 
@@ -573,7 +584,10 @@ def unsupported_runtime_syntax_reason(command):
     """Return user-facing reason when command relies on unsupported shell syntax."""
     expansion_info = expansion_inspector.inspect_shell_expansions(command)
     if expansion_info.malformed:
-        return "unsupported shell expansion syntax"
+        return (
+            expansion_inspector.rejected_syntax_reason(command)
+            or "unsupported shell expansion syntax"
+        )
 
     for expansion in expansion_info.executable_expansions:
         if expansion.kind == "command_substitution":
@@ -586,6 +600,26 @@ def unsupported_runtime_syntax_reason(command):
     if _contains_unquoted_redirection(command):
         return "redirection operators (<, >, <<, >>, <<<, 2>&1, ...)"
 
+    return None
+
+
+def unsupported_parameter_reason(command):
+    """Return user-facing reason for parameters only a shell could expand.
+
+    Must be given the text typed by the user: variable values may contain "$".
+    """
+    for index, char, _in_double in expansion_inspector.active_characters(command):
+        if char != "$":
+            continue
+        if command.startswith("$((", index):
+            return "arithmetic expansion ($((...)))"
+        if re.match(r"\$[0-9@*#!-]", command[index:]):
+            return (
+                f"special parameter {command[index : index + 2]} "
+                "(use single quotes for a literal $)"
+            )
+        if re.match(r"\$\{\w+:?[=?]", command[index:]):
+            return "parameter expansion ${NAME:=...} and ${NAME:?...}"
     return None
 
 
@@ -1011,7 +1045,8 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
         signal.signal(signal.SIGCONT, previous_sigcont_handler)
 
-    return retcode
+    # Popen reports a process killed by a signal as -N, shells as 128 + N.
+    return 128 - retcode if retcode < 0 else retcode
 
 
 def parse_ps1(ps1):

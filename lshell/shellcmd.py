@@ -105,9 +105,6 @@ class ShellCmd(cmd.Cmd, object):
         if self.conf["timer"] > 0:
             self.mytimer(0)
 
-        # replace $? with the exit code
-        self.g_line = utils.replace_exit_code(self.g_line, self.retcode)
-
         if isinstance(self.conf["aliases"], dict):
             self.g_line = utils.get_aliases(self.g_line, self.conf["aliases"])
 

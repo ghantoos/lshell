@@ -207,7 +207,8 @@ def execute(decisions, runtime):
         )
 
     command_sequence = list(decisions.ast.sequence)
-    retcode = 0
+    # $? keeps the status of the previous command line.
+    retcode = getattr(shell_context, "retcode", 0)
 
     if trusted_protocol:
         trusted_check = _trusted_protocol_precheck(command_sequence, shell_context)
@@ -268,6 +269,7 @@ def execute(decisions, runtime):
             j += 2
 
         pipeline_parts = [utils.replace_exit_code(part, retcode) for part in pipeline_parts]
+        typed_parts = pipeline_parts
         pipeline_parts = [
             utils.expand_vars_quoted(part, support_advanced_braced=False)
             for part in pipeline_parts
@@ -344,12 +346,14 @@ def execute(decisions, runtime):
             schema.RUNTIME_EXECUTOR_SHELLLESS,
         )
         if runtime_executor == schema.RUNTIME_EXECUTOR_SHELLLESS:
-            unsupported_reason = None
-            for part in pipeline_parts:
-                part_reason = utils.unsupported_runtime_syntax_reason(part)
-                if part_reason is not None:
-                    unsupported_reason = part_reason
-                    break
+            unsupported_reason = next(
+                filter(None, map(utils.unsupported_parameter_reason, typed_parts)), None
+            ) or next(
+                filter(
+                    None, map(utils.unsupported_runtime_syntax_reason, pipeline_parts)
+                ),
+                None,
+            )
             if unsupported_reason:
                 retcode = _unknown_syntax_retcode(
                     shell_context,

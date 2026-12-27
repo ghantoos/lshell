@@ -157,10 +157,11 @@ def authorize(
 
     expansion_inspection = sec.inspect_shell_expansions(line)
     if expansion_inspection.malformed:
+        rejected = sec.rejected_syntax_reason(line)
         return _deny(
             reasons.UNKNOWN_SYNTAX,
             canonical_ast,
-            command=oline,
+            command=f"unsupported shell syntax: {rejected}" if rejected else oline,
             line=oline,
         )
 

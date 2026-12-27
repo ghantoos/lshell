@@ -24,6 +24,7 @@ MAX_EXPANSION_RECURSION = expansion_inspector.MAX_EXPANSION_RECURSION
 _ShellExpansion = expansion_inspector._ShellExpansion
 _scan_shell_expansions = expansion_inspector._scan_shell_expansions
 inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
+rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
 
 _EXTGLOB_OPENERS = ("@(", "!(", "+(", "*(", "?(")
 
@@ -710,6 +711,9 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
 
     expansion_inspection = inspect_shell_expansions(line)
     if expansion_inspection.malformed:
+        reason = rejected_syntax_reason(line)
+        if reason and not ssh:
+            return warn_unsupported_shell_syntax(reason, conf, strict=strict)
         return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
 
     for variable in expansion_inspection.parameter_path_probes:

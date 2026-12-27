@@ -9,6 +9,7 @@ def parse(line):
     if line is None:
         line = ""
 
+    line = utils.strip_comment(line)
     sequence = utils.split_command_sequence(line)
     if sequence is None:
         return ParsedAST(line=line, sequence=tuple(), parse_error=True, error="unknown syntax")

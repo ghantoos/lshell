@@ -38,10 +38,13 @@ cannot turn an accepted word into another path or another command. As a conseque
   pipeline or in a background job. After the first `|`, they cannot read the output
   of the previous command.
 - Inside a substitution, a nested substitution is rejected after `;`, `&`, `&&` or `||`,
-  because bash might not run it. `cd`, `export`, `source` and `unset` are rejected too.
+  because bash might not run it. `cd`, `export`, `jobs`, `source` and `unset` are
+  rejected too.
 - Variables that users cannot set, such as `PATH`, cannot be set in a substitution or a
   pipeline either.
 - `$[...]` is rejected. Use `$((...))`.
+- `$((...))` accepts numbers, variable names and operators, but no array subscripts. An
+  assignment inside it, such as `$((N++))`, does not change the variable.
 
 ### Shell builtins
 

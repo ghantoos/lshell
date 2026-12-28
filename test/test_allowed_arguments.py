@@ -56,6 +56,69 @@ class TestAllowedArguments(LshellTestCase):
                     self.assertIn("lshell: unknown syntax", output)
                     self.assertNotIn("content", output)
 
+    def test_quoted_space_is_not_a_separator(self):
+        """Also inside a substitution."""
+        self.write("a", "one\n")
+        self.write("b", "two\n")
+        self.write("a b", "content of another file\n")
+        config = self.config(
+            allowed="['cat a b', 'echo']", runtime_executor="bash_compat"
+        )
+        for line in ("cat 'a b'", "echo $(cat 'a b')", "echo $(cat a\\ b)"):
+            with self.subTest(line=line):
+                output = self.run_lshell(line, config=config).stdout
+                self.assertIn("lshell: unknown syntax", output)
+                self.assertNotIn("content", output)
+        output = self.run_lshell("echo $(cat a  b)", config=config).stdout
+        self.assertIn("$ one two\n", output)
+
+    def test_entry_is_not_the_name_of_a_program(self):
+        """A user can create a program that has the text of the entry as its name."""
+        self.write("cat docs/a.txt", "#!/bin/sh\necho REPLACED\n", 0o755)
+        self.write("docs/a.txt", "content of docs/a.txt\n")
+        options = {
+            "allowed": "['cat docs/a.txt', 'echo']",
+            "overssh": "['cat docs/a.txt', 'echo']",
+            "sudo_commands": "['cat docs/a.txt']",
+        }
+        for executor in ("shellless", "bash_compat"):
+            config = self.config(runtime_executor=executor, **options)
+            for name in ("cat\\ docs/a.txt", "'cat docs/a.txt'", 'cat" "docs/a.txt'):
+                for line in (
+                    name,
+                    f"{name} argument",
+                    f"A=1 {name}",
+                    f"echo x | {name}",
+                    f"{name} &",
+                    f"echo $({name})",
+                    f"sudo {name}",
+                    f"sudo -u root {name}",
+                ):
+                    with self.subTest(executor=executor, line=line):
+                        typed = self.run_lshell(line, config=config).stdout
+                        remote = self.run_lshell(
+                            "", "-c", line, config=config, env={"SSH_CLIENT": "::1 1 22"}
+                        ).stdout
+                        for output in (typed, remote):
+                            self.assertNotIn("REPLACED", output)
+                            self.assertRegex(
+                                output, "unknown syntax|unsupported|forbidden"
+                            )
+            for line in ("cat docs/a.txt", "cat   docs/a.txt"):
+                with self.subTest(executor=executor, line=line):
+                    output = self.run_lshell(line, config=config).stdout
+                    self.assertIn("$ content of docs/a.txt\n", output)
+
+    def test_program_with_a_space_in_its_name(self):
+        """The entry has the quotes that a command line needs."""
+        self.write("my tool", "#!/bin/sh\necho RUNS $1\n", 0o755)
+        for executor in ("shellless", "bash_compat"):
+            for entry in ("./my\\\\ tool", '"./my tool"'):
+                config = self.config(allowed=f"['{entry}']", runtime_executor=executor)
+                with self.subTest(executor=executor, entry=entry):
+                    output = self.run_lshell("./my\\ tool now", config=config).stdout
+                    self.assertIn("$ RUNS now\n", output)
+
 
 if __name__ == "__main__":
     unittest.main()

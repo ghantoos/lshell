@@ -221,7 +221,9 @@ def authorize(
             else:
                 sudocmd = command_args_list[0]
 
-            if sudocmd not in policy.get("sudo_commands", []):
+            if not utils.is_command_name_listed(
+                sudocmd, policy.get("sudo_commands", [])
+            ):
                 return _deny(
                     reasons.FORBIDDEN_SUDO_COMMAND,
                     canonical_ast,

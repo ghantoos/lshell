@@ -149,6 +149,41 @@ class TestExpandedCommands(ExpandedWordsTestCase):
                 with self.subTest(executor=executor, line=line):
                     self.assertNotIn("uid=", self.session(line, executor))
 
+    def test_arithmetic_does_not_run_what_it_contains(self):
+        """Bash runs the substitutions of a subscript, wherever its text comes from."""
+        self.write("subscript", "a[$(touch created)]")
+        self.write("backtick", "a[`touch created`]")
+        self.write("ends-early", "1)) & touch created & ((1")
+        self.write("variable", "export X='a[${ touch created;}]'\n")
+        split = "D='b[$'\nE='(touch created)]'\nX='a[$D$E]'\n"
+        for executor in EXECUTORS:
+            for line in (
+                f"{split}echo $((X))",
+                f"{split}Y=X; echo $((Y + 1))",
+                f'{split}echo "$((X))"',
+                f"{split}echo ${{NONE:-$((X))}}",
+                f"{split}echo $(echo $((X)))",
+                f"{split}Y=$((X)); echo $Y",
+                f"{split}echo x >out$((X))",
+                "D='$'; E='(touch created)'; echo $((a[$D$E]))",
+                "E='(touch created)'; echo $((a[\\$$E]))",
+                # Bash 5.3 also has ${ command;}.
+                "source variable\necho $((X))",
+                "X='a[${ touch created;}]'; echo $((X))",
+                "echo $(($(cat subscript)))",
+                "echo $((1 + $((`cat subscript`))))",
+                "echo $((${NONE:-$(cat subscript)}))",
+                "echo $(($(cat backtick)))",
+                "echo $(($(cat ends-early)))",
+                "echo $((${NONE:-'$(touch created)'}))",
+            ):
+                with self.subTest(executor=executor, line=line):
+                    output = self.session(line, executor)
+                    self.assertIn("$ done\n", output)
+                    self.assertFalse(
+                        os.path.exists(os.path.join(self.home, "created")), output
+                    )
+
     def test_nested_commands_cannot_change_the_environment(self):
         """PATH decides which program runs, at any level."""
         self.write("ls", "#!/bin/sh\necho REPLACED\n", 0o755)
@@ -183,6 +218,13 @@ class TestBashFeatures(ExpandedWordsTestCase):
             "echo $((1 + 2*3))": "7",
             'echo "$((2 << 3))"': "16",
             "N=4; echo $((N + 1))": "5",
+            "N=4; M=N; echo $((M*2)) $(($M*2)) $((${M}*2))": "8 8 8",
+            "X='(1 + 2) * 3'; echo $((X)) $((X*2))": "9 18",
+            "X='[a]'; echo \"$X $((1 + 1))\"": "[a] 2",
+            'N=4; echo $(("$N" + "1"))': "5",
+            "echo $(($(echo 5) + `echo 1` + ${ZZ:-2}))": "8",
+            "echo $((1 + $((2 - 5)))) $((0x10 + 16#ff)) $((3 > 2 ? 10 : 20))": "-2 271 10",
+            "echo $(( )) $((ZZ)) ${ZZ:-$((1 + 2))}": "0 0 3",
             "echo ${ZZ:-x y}": "x y",
             'echo ${ZZ:-"x  y"}': "x  y",
             "echo ${ZZ:-$(echo z)}": "z",

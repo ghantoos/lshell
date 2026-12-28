@@ -34,6 +34,10 @@ builtins_list = [
     "source",
 ]
 
+# lshell runs these itself, and never a program that has the same name: Fedora has a
+# /usr/bin/jobs that gives its arguments to bash.
+INTERNAL_BUILTINS = frozenset(builtins_list) - {"clear", "ls"}
+
 # Shell builtins without an executable, available when listed in 'allowed'.
 OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
 

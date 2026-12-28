@@ -153,7 +153,7 @@ def _split_command_for_auth(command_line):
 
     command = tokens[index]
     args = tokens[index + 1 :]
-    full_command = " ".join([command] + args).strip()
+    full_command = utils.join_words([command] + args)
     return command, args, full_command
 
 
@@ -863,7 +863,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
                 sudocmd = command_args_list[2]
             else:
                 sudocmd = command_args_list[0]
-            if sudocmd not in conf["sudo_commands"] and command_args_list:
+            if not utils.is_command_name_listed(sudocmd, conf["sudo_commands"]):
                 ret, conf = warn_count(
                     "sudo command", oline, conf, strict=strict, ssh=ssh
                 )

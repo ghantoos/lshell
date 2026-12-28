@@ -3,6 +3,7 @@
 import re
 import shlex
 
+from lshell import utils
 from lshell.engine.ast import OPERATORS, CanonicalAST, CanonicalCommand
 
 
@@ -55,7 +56,7 @@ def _parse_command_words(command_text):
         "executable": executable,
         "args": args,
         "argument": " ".join(args),
-        "full_command": " ".join((executable,) + args).strip(),
+        "full_command": utils.join_words((executable,) + args),
     }
 
 

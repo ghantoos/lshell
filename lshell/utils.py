@@ -530,6 +530,29 @@ def _parse_command(command):
     return executable, argument, split, assignments
 
 
+def join_words(words):
+    """Return words as one command, where every unquoted space separates two words."""
+    return " ".join(
+        shlex.quote(word) if not word or re.search(r"[\s'\"\\]", word) else word
+        for word in words
+    )
+
+
+def is_command_name_listed(name, entries):
+    """Tell whether entries allow the command with this name, whatever its arguments.
+
+    The entry 'cat a.txt' is a command with an argument, not a program named "cat a.txt".
+    An entry for such a program is quoted as in a command line: 'cat\\ a.txt'.
+    """
+    if not re.search(r"\s", name):
+        return name in entries
+    for entry in entries:
+        with contextlib.suppress(ValueError):
+            if shlex.split(entry) == [name]:
+                return True
+    return False
+
+
 def _is_allowed_command(executable, command, conf):
     """Check command authorization from lshell config.
 
@@ -537,7 +560,7 @@ def _is_allowed_command(executable, command, conf):
     between the words of the latter do not matter.
     """
     allowed = conf["allowed"]
-    if executable in allowed or command in allowed:
+    if is_command_name_listed(executable, allowed) or command in allowed:
         return True
     command = _collapse_spaces(command)
     return any(" " in entry and _collapse_spaces(entry) == command for entry in allowed)

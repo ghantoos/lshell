@@ -30,6 +30,9 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: The path and file-extension policies are enforced more strictly on command arguments, in both executor modes and for `sudo`.
 - Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.
 - Security: In `bash_compat`, an allowed name always runs the program with that name, not the bash builtin or keyword.
+- Security: `jobs` and the other builtins of `lshell` never start a program or a bash builtin with the same name. `true | jobs -x id` ran `id`.
+- Security: In `bash_compat`, `$((...))` only accepts numbers, variable names and operators once it is expanded. Array subscripts are refused, because bash runs the commands they contain.
+- Security: An `allowed` entry with arguments (`'cat docs/a.txt'`) no longer allows a program that has this text as its name. The same goes for `overssh` and `sudo_commands`. If the name of a program contains a space, write it as in a command line: `'/opt/my\\ tool'`.
 - Breaking: A session no longer starts when a file selected by `include_dir` cannot be read by the user. Such files were ignored, with the restrictions they contain.
 - Security: `max_sessions_per_user` keeps its records in a directory per user. The first user to log in no longer locks out the others.
 - Security: `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.

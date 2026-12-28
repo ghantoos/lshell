@@ -30,8 +30,15 @@ _HARMLESS_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
 # ${NAME:-word} forms that lshell expands like bash does.
 _PLAIN_PARAMETER_RE = re.compile(r"#?[A-Za-z_]\w*|[A-Za-z_]\w*:?[-+][^$`'\"\\~{}]*")
 _OPERAND_PARAMETER_RE = re.compile(r"([A-Za-z_]\w*:?[-+=?])(.*)", re.DOTALL)
-# They would change what the following, already checked words mean.
-_STATEFUL_BUILTINS = {"cd", "export", "source", "unset"}
+# "cd" and the next ones would change what the following, already checked words mean.
+# "jobs -x" runs its arguments, also as the program /usr/bin/jobs of Fedora.
+_REFUSED_BUILTINS = {"cd", "export", "source", "unset", "jobs"}
+# Text of $((...)) that bash can safely evaluate. It would run a substitution found in an
+# array subscript, even one that comes from a variable or from the output of a command.
+_ARITHMETIC = r"\w\s+\-*/%<>=!&|^~?:,()#@"
+_ARITHMETIC_RE = re.compile(rf"[{_ARITHMETIC}]*", re.ASCII)
+# The same before expansion, with variables and double quotes.
+_ARITHMETIC_SOURCE_RE = re.compile(rf"(?:[{_ARITHMETIC}\"]|\$[\w?#@*!$-])*", re.ASCII)
 _PRINT_WORDS = """print_words() { [[ $# -eq 0 ]] || printf '%s\\0' "$@"; }"""
 # Policy allows the program with this name. The builtin could run other commands,
 # without the noexec library: 'exec id', 'test -v a[$(id)]'. The other builtins (echo,
@@ -265,7 +272,7 @@ class _Renderer:
         if len(words) != 1 or not words[0]:
             raise UnsupportedSyntax(raw)
         name = words[0]
-        if name in _STATEFUL_BUILTINS:
+        if name in _REFUSED_BUILTINS:
             raise UnsupportedSyntax(f"{name} in a pipeline or a substitution")
         if name in _DISABLED_BUILTINS:
             self.disabled_builtins.add(name)
@@ -278,7 +285,7 @@ class _Renderer:
         if _needs_bash(value):
             text = self._bash_text(value, evaluate, inherit_stdin)
             script = f"value={text}; printf '%s\\0' \"$value\""
-            value = self._evaluate(script, value, inherit_stdin)[0]
+            value = self._evaluate(script, inherit_stdin)[0]
         else:
             # pylint: disable=protected-access
             value = word_expansion._expand_assignment(raw)[1]
@@ -292,7 +299,7 @@ class _Renderer:
         text = self._bash_text(raw, evaluate, inherit_stdin)
         # A function, as "set" is disabled when the word runs a command of that name.
         script = f"{_PRINT_WORDS}\nprint_words {text}"
-        return self._evaluate(script, raw, inherit_stdin)
+        return self._evaluate(script, inherit_stdin)
 
     def _redirection(self, redirection, raw, targets, evaluate, inherit_stdin):
         operator = redirection.operator
@@ -334,8 +341,7 @@ class _Renderer:
                 body = re.sub(r"\\([$`\\])", r"\1", raw[index + 1 : end - 1])
                 text = f"$({self.sequence(body, inherit_stdin=inherit_stdin)})"
             elif raw.startswith("$((", index):
-                body = raw[index + 3 : end - 2]
-                text = f"$(({self._bash_text(body, True, inherit_stdin)}))"
+                text = self._arithmetic(raw[index + 3 : end - 2], inherit_stdin)
             elif char == "$" and raw[index + 1] == "(":
                 text = f"$({self.sequence(body, inherit_stdin=inherit_stdin)})"
             elif char == "$":
@@ -350,16 +356,47 @@ class _Renderer:
             position = end
         return "".join(result) + raw[position:]
 
-    def _evaluate(self, script, raw, inherit_stdin):
+    def _arithmetic(self, body, inherit_stdin):
+        """Return the value of $((body)).
+
+        The body becomes plain text first, so that bash evaluates nothing unchecked.
+        """
+        source = []
+        result = []
+        position = 0
+        for index, _char, _in_double in expansion_inspector.active_characters(body):
+            end = _expansion_end(body, index, in_double=True)
+            if end is None:
+                continue
+            expansion = body[index:end]
+            if expansion.startswith("${") and re.search(r"['\\]", expansion):
+                raise UnsupportedSyntax(f"$(({body}))")
+            source.append(body[position:index])
+            result.append(source[-1].replace('"', ""))
+            result.append(self._bash_text(expansion, True, inherit_stdin))
+            position = end
+        source.append(body[position:])
+        result.append(source[-1].replace('"', ""))
+        if not all(map(_ARITHMETIC_SOURCE_RE.fullmatch, source)):
+            raise UnsupportedSyntax(f"$(({body}))")
+
+        script = f"printf '%s\\0' \"{''.join(result)}\""
+        text = self._evaluate(script, inherit_stdin)[0]
+        if not _ARITHMETIC_RE.fullmatch(text):
+            raise UnsupportedSyntax(f"$(({text}))")
+        # The value of a variable is evaluated too. Only subscripts can run commands.
+        environment = {
+            name: value for name, value in self.environment.items() if "[" not in value
+        }
+        script = f"printf '%s\\0' \"$(({text}))\""
+        value = self._evaluate(script, False, environment)[0]
+        if not re.fullmatch(r"-?\d+", value):
+            # A "))" in the text ended the arithmetic too early.
+            raise UnsupportedSyntax(f"$(({text}))")
+        return value
+
+    def _evaluate(self, script, inherit_stdin, environment=None):
         """Let bash expand one word and return the result."""
-        environment = self.environment
-        if "$((" in raw:
-            # Arithmetic also runs the substitutions found in variable values.
-            environment = {
-                name: value
-                for name, value in environment.items()
-                if "$(" not in value and "`" not in value
-            }
         previous_handler = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
         try:
             # pylint: disable=subprocess-popen-preexec-fn
@@ -367,7 +404,7 @@ class _Renderer:
                 [self.bash_path, "-c", self.script(script)],
                 stdin=None if inherit_stdin else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                env=environment,
+                env=self.environment if environment is None else environment,
                 preexec_fn=containment.build_preexec_fn(True, self.limits),
             ) as process:
                 try:

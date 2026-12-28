@@ -416,13 +416,15 @@ def execute(decisions, runtime):
             for (executable_name, _, _, _), part in zip(parsed_parts, pipeline_parts)
         ):
             if not trusted_protocol:
+                names = [name for name, _, _, _ in parsed_parts]
+                if len(names) > 1 and names[0] in builtincmd.OUTPUT_BUILTINS:
+                    del names[0]
                 missing_executable = next(
                     (
-                        executable_name
-                        for executable_name, _, _, _ in parsed_parts
-                        if executable_name
-                        and executable_name not in builtincmd.builtins_list
-                        and not utils._command_exists(executable_name)
+                        name
+                        for name in names
+                        if name in builtincmd.INTERNAL_BUILTINS
+                        or not utils._command_exists(name)
                     ),
                     None,
                 )

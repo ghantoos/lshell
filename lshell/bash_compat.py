@@ -32,9 +32,17 @@ _PLAIN_PARAMETER_RE = re.compile(r"#?[A-Za-z_]\w*|[A-Za-z_]\w*:?[-+][^$`'\"\\~{}
 _OPERAND_PARAMETER_RE = re.compile(r"([A-Za-z_]\w*:?[-+=?])(.*)", re.DOTALL)
 # They would change what the following, already checked words mean.
 _STATEFUL_BUILTINS = {"cd", "export", "source", "unset"}
-# These builtins run substitutions found in their arguments, as in 'a[$(id)]'.
-# The programs with the same name do not.
-_EVALUATING_BUILTINS = {"[", "getopts", "printf", "read", "test", "wait"}
+_PRINT_WORDS = """print_words() { [[ $# -eq 0 ]] || printf '%s\\0' "$@"; }"""
+# Policy allows the program with this name. The builtin could run other commands,
+# without the noexec library: 'exec id', 'test -v a[$(id)]'. The other builtins (echo,
+# false, kill, pwd, true, ...) only do what the programs do.
+_DISABLED_BUILTINS = set(
+    """
+    . [ alias bind builtin caller command compgen complete compopt declare dirs enable
+    eval exec export fc getopts hash history let local mapfile popd printf pushd read
+    readarray readonly set shopt source test trap type typeset ulimit unalias unset wait
+    """.split()
+)
 
 
 class PolicyViolation(Exception):
@@ -165,12 +173,12 @@ class _Renderer:
         self.noexec_library = noexec_library
         self.check_arguments = check_arguments
         self.limits = containment.get_runtime_limits(self.conf)
-        self.evaluating_builtins = set()
+        self.disabled_builtins = set()
 
     def script(self, text):
         """Add what must run before the command line."""
-        if self.evaluating_builtins:
-            names = " ".join(sorted(self.evaluating_builtins))
+        if self.disabled_builtins:
+            names = " ".join(sorted(self.disabled_builtins))
             return f"enable -n {names}\n{text}"
         return text
 
@@ -237,7 +245,8 @@ class _Renderer:
             and argv[0] not in self.conf.get("allowed_shell_escape", [])
         ):
             assignments.append(f"LD_PRELOAD={shlex.quote(self.noexec_library)}")
-        command = [shlex.quote(argv[0])] if argv else []
+        # The backslash keeps bash from reading a name such as "time" as a keyword.
+        command = ["\\" * argv[0].isalpha() + shlex.quote(argv[0])] if argv else []
         return " ".join(assignments + command + operands + redirections)
 
     def _command(self, raw):
@@ -250,8 +259,8 @@ class _Renderer:
         name = words[0]
         if name in _STATEFUL_BUILTINS:
             raise UnsupportedSyntax(f"{name} in a pipeline or a substitution")
-        if name in _EVALUATING_BUILTINS:
-            self.evaluating_builtins.add(name)
+        if name in _DISABLED_BUILTINS:
+            self.disabled_builtins.add(name)
         return name
 
     def _assignment(self, raw, evaluate, inherit_stdin):
@@ -273,7 +282,8 @@ class _Renderer:
             # pylint: disable=protected-access
             return word_expansion._expand_argument(raw, fanout=True)
         text = self._bash_text(raw, evaluate, inherit_stdin)
-        script = f"set -- {text}; [ $# -eq 0 ] || printf '%s\\0' \"$@\""
+        # A function, as "set" is disabled when the word runs a command of that name.
+        script = f"{_PRINT_WORDS}\nprint_words {text}"
         return self._evaluate(script, raw, inherit_stdin)
 
     def _redirection(self, redirection, raw, targets, evaluate, inherit_stdin):

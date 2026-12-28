@@ -258,5 +258,53 @@ class TestBashFeatures(ExpandedWordsTestCase):
         self.assertIn("$ FROM_SCRIPT\n", self.session("./script", allowed="['./script']"))
 
 
+
+class TestBashBuiltins(ExpandedWordsTestCase):
+    """Policy allows programs. Bash has other commands with the same names."""
+
+    names = (
+        "['command', 'echo', 'env', 'eval', 'exec', 'if', 'printf', 'set', 'test',"
+        " 'time', 'true']"
+    )
+
+    def test_builtins_cannot_run_other_commands(self):
+        """touch is not allowed, and no allowed word may start it."""
+        for name in ("command", "exec", "eval", "if", "time", "command exec"):
+            for line in (
+                f"{name} touch created",
+                f"echo $({name} touch created)",
+                f"echo `true | {name} touch created`",
+                f'echo "${{NONE:-$({name} touch created)}}"',
+            ):
+                with self.subTest(line=line):
+                    output = self.session(line, allowed=self.names)
+                    self.assertIn("done", output)
+                    self.assertFalse(
+                        os.path.exists(os.path.join(self.home, "created")), output
+                    )
+
+    def test_programs_with_the_name_of_a_builtin_run(self):
+        """The usual ones exist as programs, and lose nothing."""
+        for line, expected in (
+            ("echo [$(printf '%s-' a b)]", "[a-b-]"),
+            ("test a = a && echo same", "same"),
+            ("echo [$(test a = b || echo differs)]", "[differs]"),
+            ("echo [$(echo a  b)]", "[a b]"),
+            ('echo ["$(echo "a  b")"]', "[a  b]"),
+            ("echo []$(true)", "[]"),
+            ("echo $(echo [1]=x)", "[1]=x"),
+        ):
+            with self.subTest(line=line):
+                self.assertIn(
+                    f"$ {expected}\n", self.session(line, allowed=self.names)
+                )
+
+    def test_missing_program_keeps_the_other_words(self):
+        """A builtin without a program is an error, and only that."""
+        output = self.session("echo a $(set -- x) b", allowed=self.names)
+        self.assertIn("set: command not found", output)
+        self.assertIn("a b\n", output)
+
+
 if __name__ == "__main__":
     unittest.main()

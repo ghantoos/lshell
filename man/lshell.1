@@ -738,6 +738,9 @@ Ensure the script has a \fB.lsh\fR extension to indicate it is intended for lshe
 
 This allows for limited shell commands to be executed within the script while maintaining restrictions.
 
+As at the prompt, a command can use several lines: end them with a backslash, or leave
+a quote open.
+
 The script returns the status of its last command, or the one given to \fBexit\fR.
 It can be started with arguments, but its commands cannot use them: \fB$1\fR is not supported.
 .RE

@@ -48,6 +48,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.
+- Runtime: Commands in `.lsh` scripts can use several lines, with a final backslash or an open quote, as at the prompt.
 - Runtime: `.lsh` scripts can be started with arguments. They were ignored and an interactive session started instead.
 - Runtime: With `disable_exit`, a session that reads its commands from a pipe or a file ends with its input. It used to loop forever.
 - Runtime: `Ctrl+\` ends the running command, no longer the session.

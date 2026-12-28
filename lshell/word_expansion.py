@@ -14,6 +14,7 @@ import shlex
 from typing import NamedTuple
 
 from lshell import sec
+from lshell import transfer
 from lshell import utils
 
 _WHITESPACE = " \t\r\n"
@@ -395,9 +396,26 @@ def extension_violation(argv, conf):
     return None
 
 
+def path_roots(conf):
+    """Return the only directories that the user may reach, or [] without a limit."""
+    roots = sec._split_path_acl_entries(conf["path"][0])
+    return [] if os.sep in roots else roots
+
+
+def hidden_arguments_violation(argv):
+    """Refuse arguments that nobody can check, returning (message type, item) or None."""
+    if transfer.hides_rsync_arguments(argv):
+        return "path", "rsync arguments read from its input"
+    return None
+
+
 def policy_violation(stage, conf):
     """Check the final words of a stage, returning (message type, item) or None."""
     if not conf:
         return None
     paths = sec._argv_path_tokens(stage.argv)
-    return path_violation(paths, conf) or extension_violation(stage.argv, conf)
+    return (
+        hidden_arguments_violation(stage.argv)
+        or path_violation(paths, conf)
+        or extension_violation(stage.argv, conf)
+    )

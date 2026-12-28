@@ -23,6 +23,7 @@ from lshell import transfer
 from lshell import completion
 from lshell import configured_files
 from lshell import variables
+from lshell import word_expansion
 from lshell.config import diagnostics as policy_mode
 from lshell import audit
 
@@ -181,7 +182,12 @@ class ShellCmd(cmd.Cmd, object):
             """Refuse scp/rsync commands that no transfer client would send."""
             command = self.conf["ssh"]
             try:
-                requests = transfer.check_transfer_commands(command, allowlist)
+                requests, self.conf["ssh"] = transfer.check_transfer_commands(
+                    command,
+                    allowlist,
+                    self.conf["sudo_commands"],
+                    word_expansion.path_roots(self.conf),
+                )
             except transfer.TransferError as exception:
                 self.log.error(f"lshell: {exception}")
                 self.ssh_warn("transfer command over SSH", command)

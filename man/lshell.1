@@ -329,6 +329,16 @@ etc.)
 For scp and rsync, only the commands sent by transfer clients are accepted
 (\fBscp -t\fR, \fBscp -f\fR and \fBrsync --server\fR). To allow another rsync
 command, list it in full, e.g. 'rsync --version'.
+
+Only the rsync options that clients send are accepted. \fB\-s\fR
+(\fB\-\-secluded\-args\fR, \fB\-\-protect\-args\fR) is refused, because it hides the other
+arguments: if a client sends it, add \fB\-\-no\-s\fR.
+
+When \fIpath\fR limits the user, rsync is started with \fB\-\-confine\-root\fR, and
+\fB\-L\fR, \fB\-K\fR, \fB\-k\fR, \fB\-\-copy\-unsafe\-links\fR and \fB\-\-temp\-dir\fR are refused.
+If the rsync of the server does not have \fB\-\-confine\-root\fR (added in 3.5.0),
+\fB\-\-files\-from\fR, \fB\-\-backup\-dir\fR, \fB\-\-link\-dest\fR, \fB\-\-copy\-dest\fR,
+\fB\-\-compare\-dest\fR, \fB\-\-no\-implied\-dirs\fR and \fB\-\-no\-relative\fR are refused too.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0
@@ -385,7 +395,7 @@ lshell checks the paths given to a command, not the files that the command opens
 by itself. Do not allow commands that read file names from a script, a list or
 another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
 these directories. Recursive commands can also follow symbolic links (e.g.
-\'grep -R'). File permissions remain the only complete protection.
+\'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
 .I home_path (deprecated)
 set the home folder of your user. If not specified, the home directory is set \

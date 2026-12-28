@@ -428,7 +428,9 @@ class _Renderer:
             argv = []
         # pylint: disable=protected-access
         paths = sec._argv_path_tokens(argv) if argv else []
-        violation = word_expansion.path_violation(paths + targets, self.conf)
+        violation = word_expansion.hidden_arguments_violation(argv)
+        if violation is None:
+            violation = word_expansion.path_violation(paths + targets, self.conf)
         if violation is None and argv:
             violation = word_expansion.extension_violation(argv + targets, self.conf)
         if violation is not None:

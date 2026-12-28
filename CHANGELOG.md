@@ -42,6 +42,10 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
 - Runtime: A command allowed by its full path (`/usr/bin/id`) also runs without arguments. It was refused with "forbidden path".
 - Runtime: `clear` clears the terminal. It did nothing.
+- Runtime: `cd` writes its errors to the standard error and returns 1. It returned the number of the system error, such as 2 or 20.
+- Runtime: Typing `EOF` no longer ends the session. Ctrl+D does.
+- Runtime: `~` is expanded in the value of a variable, as in `X=~/a.txt`.
+- Runtime: Aliases also work after a single `&`.
 - Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
 - Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.

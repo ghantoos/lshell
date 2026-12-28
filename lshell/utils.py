@@ -96,10 +96,14 @@ def _collapse_spaces(line):
     return _replace_unquoted(" +", lambda _match: " ", line)
 
 
+# What comes before a command name. The "&" of "2>&1" and "&>" is not a separator.
+_COMMAND_START = r"^|;|&&|\|\||\||(?<![<>&])&(?![>&])"
+
+
 def get_aliases(line, aliases):
     """Replace the aliases that are used as command names in the line."""
     for name, value in aliases.items():
-        pattern = rf"(^|;|&&|\|\||\|)\s*{re.escape(name)}(?=[ ;&|]|$)"
+        pattern = rf"({_COMMAND_START})\s*{re.escape(name)}(?=[ ;&|]|$)"
         line = _replace_unquoted(pattern, lambda match, v=value: f"{match[1]} {v}", line)
 
     # Two separators in a row count as one.
@@ -574,7 +578,9 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     elif executable == "ls":
         retcode = exec_cmd(full_command, conf=shell_context.conf, log=shell_context.log)
     elif executable == "export":
-        retcode, var = builtincmd.cmd_export(full_command)
+        retcode, var = builtincmd.cmd_export(
+            word_expansion.expand_assignment_words(full_command)
+        )
         if var:
             shell_context.log.critical(f"lshell: forbidden environment variable: {var}")
     elif executable == "unset":

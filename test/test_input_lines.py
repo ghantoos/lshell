@@ -98,6 +98,16 @@ class TestInputLines(LshellTestCase):
         child.sendline("echo still here")
         child.expect_exact("\r\nstill here\r\n")
 
+    def test_typing_eof(self):
+        """The word is not the end of the input."""
+        for line in ("EOF", "EOF now"):
+            with self.subTest(line=line):
+                result = self.run_lshell(f"{line}\necho still here")
+                self.assertIn(f"lshell: unknown syntax: {line}\n", result.stdout)
+                self.assertIn("$ still here\n", result.stdout)
+        result = self.run_lshell_script("EOF\necho still here")
+        self.assertIn("still here\n", result.stdout)
+
     def test_too_long_line(self):
         """The message gives the limit, and the session goes on."""
         for executor in ("shellless", "bash_compat"):

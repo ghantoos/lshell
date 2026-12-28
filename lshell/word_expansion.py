@@ -328,6 +328,14 @@ def _expand_assignment(raw):
     return name, value
 
 
+def expand_assignment_words(text):
+    """Expand ~ in the NAME=value words of a line, which stays a command line."""
+    return " ".join(
+        shlex.quote(_literal_text(_expand_assignment_tildes(_tokenize_word(raw, False))))
+        for raw in _split_raw_words(text)
+    )
+
+
 def expand_stage(stage_text):
     """Expand one pipeline stage, or return None when it cannot be parsed.
 

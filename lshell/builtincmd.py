@@ -337,8 +337,8 @@ def cmd_cd(directory, conf):
             os.chdir(target)
             conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
         except OSError as excp:
-            sys.stdout.write(f"lshell: {directory}: {excp.strerror}\n")
-            return excp.errno, conf
+            sys.stderr.write(f"lshell: {directory}: {excp.strerror}\n")
+            return 1, conf
     else:
         previous = os.getcwd()
         os.chdir(conf["home_path"])

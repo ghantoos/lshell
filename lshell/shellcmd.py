@@ -54,6 +54,7 @@ class ShellCmd(cmd.Cmd, object):
         self.log = self.conf["logpath"]
         self.kill_jobs_at_exit = False
         self.input_ended = False
+        self.end_of_input = False
 
         # Set timer
         if self.conf["timer"] > 0:
@@ -436,6 +437,7 @@ class ShellCmd(cmd.Cmd, object):
                             else:
                                 # chop \n
                                 line = line[:-1]
+                        self.end_of_input = end_of_input
                         # Only a terminal can give more input after Ctrl+D.
                         self.input_ended = end_of_input and not self.stdin.isatty()
                         if end_of_input and partial_line:
@@ -587,6 +589,8 @@ class ShellCmd(cmd.Cmd, object):
         # argument of lshow is a command line, unless its output is piped.
         needs_engine = arg and cmd in ("exit", "help")
         needs_engine = needs_engine or (cmd == "lshow" and arg.startswith("|"))
+        # Without the end of the input, "EOF" is only a word that was typed.
+        needs_engine = needs_engine or (cmd == "EOF" and not self.end_of_input)
         if hasattr(self, f"do_{cmd}") and not needs_engine:
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0

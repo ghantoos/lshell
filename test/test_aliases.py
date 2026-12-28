@@ -24,6 +24,18 @@ class TestGetAliases(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(get_aliases(line, ALIASES), expected)
 
+    def test_after_a_single_ampersand(self):
+        """A command starts after it, but not after the & of a redirection."""
+        for line, expected in (
+            ("sleep 1 & hi a", "sleep 1 & echo a"),
+            ("hi a&hi b &", " echo a& echo b &"),
+            ("cat x 2>&hi", "cat x 2>&hi"),
+            ("cat x &>hi", "cat x &>hi"),
+            ("cat x >& hi", "cat x >& hi"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(get_aliases(line, ALIASES), expected)
+
     def test_other_text_is_kept(self):
         """Arguments, longer words, and anything in quotes do not change."""
         for line in (

@@ -13,6 +13,7 @@ from lshell import messages
 from lshell import sec
 from lshell import utils
 from lshell import variables
+from lshell import word_expansion
 from lshell.config import schema
 from lshell.engine import authorizer
 from lshell.engine import normalizer
@@ -333,8 +334,8 @@ def execute(decisions, runtime):
 
         executable, argument, _, assignments = parsed_parts[0]
         if not executable and assignments and len(pipeline_parts) == 1:
-            for var_name, var_value in assignments:
-                os.environ[var_name] = var_value
+            line = word_expansion.expand_assignment_words(pipeline_parts[0])
+            os.environ.update(utils._parse_command(line)[3])
             audit.log_command_event(
                 shell_context.conf,
                 full_command,

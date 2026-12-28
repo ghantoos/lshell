@@ -1,9 +1,13 @@
 """Tests for the arguments of the commands that lshell runs itself."""
 
+import io
 import os
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 
 from test.support import LshellTestCase
+
+from lshell import builtincmd
 
 
 class TestExport(LshellTestCase):
@@ -58,6 +62,23 @@ class TestCd(LshellTestCase):
                 os.makedirs(os.path.join(self.home, name))
                 output = self.run_lshell(f"{line}\necho $?").stdout
                 self.assertIn(f"P:~/{name}$ 0\n", output)
+
+    def test_errors(self):
+        """They go to the standard error, and give the status 1."""
+        self.write("file")
+        for name, reason in (
+            ("none", "No such file or directory"),
+            ("file", "Not a directory"),
+        ):
+            with self.subTest(name=name):
+                output = self.run_lshell(f"cd {name}\necho status $?").stdout
+                self.assertIn(f"lshell: {name}: {reason}\n", output)
+                self.assertIn("status 1\n", output)
+                with redirect_stdout(io.StringIO()) as stdout:
+                    with redirect_stderr(io.StringIO()) as stderr:
+                        builtincmd.cmd_cd(f"{self.home}/{name}", {"path": ["", ""]})
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn(reason, stderr.getvalue())
 
     def test_special_directories(self):
         """Home and the previous directory work with and without "--"."""

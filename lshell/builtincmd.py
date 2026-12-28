@@ -179,6 +179,13 @@ def cmd_lsudo(conf):
     return 1
 
 
+def cmd_clear():
+    """Clear the terminal and its scrollback."""
+    if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":
+        sys.stdout.write("\033[H\033[2J\033[3J")
+    return 0
+
+
 def cmd_history(conf, log):
     """print the commands history"""
     try:

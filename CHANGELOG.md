@@ -41,6 +41,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
 - Runtime: A command allowed by its full path (`/usr/bin/id`) also runs without arguments. It was refused with "forbidden path".
+- Runtime: `clear` clears the terminal. It did nothing.
 - Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
 - Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.

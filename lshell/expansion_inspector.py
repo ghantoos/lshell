@@ -373,7 +373,7 @@ def _scan_shell_expansions_with_status(
             i += 1
             continue
 
-        if char == "$" and next_char in {"'", '"'}:
+        if char == "$" and next_char in {"'", '"'} and not in_double:
             malformed = True
             break
 

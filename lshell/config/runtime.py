@@ -82,7 +82,15 @@ class CheckConfig:
             return False
         return True
 
-    def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
+    def __init__(
+        self,
+        args,
+        refresh=None,
+        stdin=None,
+        stdout=None,
+        stderr=None,
+        start_directory=None,
+    ):
         """Force the calling of the methods below"""
         if stdin is None:
             self.stdin = sys.stdin
@@ -98,7 +106,7 @@ class CheckConfig:
             self.stderr = stderr
 
         self.refresh = refresh
-        self.conf = {}
+        self.conf = {"start_directory": start_directory or self.get_start_directory()}
         self.conf, self.arguments = self.getoptions(args, self.conf)
         configfile = self.conf["configfile"]
         self.check_config_file_exists(configfile)
@@ -155,9 +163,9 @@ class CheckConfig:
 
         for option, value in optlist:
             if option in ["--config"]:
-                conf["configfile"] = os.path.realpath(value)
+                conf["configfile"] = self.option_path(value)
             if option in ["--log"]:
-                conf["logpath"] = os.path.realpath(value)
+                conf["logpath"] = self.option_path(value)
             if f"{option[2:]}=" in variables.configparams:
                 conf[option[2:]] = value
             if option in ["-c"]:
@@ -173,6 +181,21 @@ class CheckConfig:
             conf["ssh"] = os.environ["SSH_ORIGINAL_COMMAND"]
 
         return conf, args
+
+    @staticmethod
+    def get_start_directory():
+        """Return the directory lshell is started from, empty if it was deleted."""
+        try:
+            return os.getcwd()
+        except OSError:
+            return ""
+
+    def option_path(self, path):
+        """Resolve a path of the command line.
+
+        A reload reads the options again, when the user has changed directory.
+        """
+        return os.path.realpath(os.path.join(self.conf["start_directory"], path))
 
     def check_env(self):
         """Load environment variable set in configuration file"""
@@ -389,7 +412,7 @@ class CheckConfig:
         # merge them with the output of the config parser
         conf = []
         for key in self.conf:
-            if key not in ["config_mtime", "logpath"]:
+            if key not in ["config_mtime", "logpath", "start_directory"]:
                 conf.append((key, self.conf[key]))
 
         if self.config.has_section(section):

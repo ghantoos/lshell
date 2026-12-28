@@ -47,6 +47,37 @@ class TestConfigReload(LshellTestCase):
         self.ask(child, "true")
         self.assertIn("\r\nreached\r\n", self.ask(child, "echo reached"))
 
+    def test_relative_config_is_not_looked_up_in_the_home(self):
+        """A file of the user with the same name must not become the policy."""
+        config = self.config(allowed="['true']")
+        name = os.path.basename(config)
+        child = self.spawn_lshell(config=name, cwd=os.path.dirname(config))
+        with open(config, encoding="utf-8") as handle:
+            self.write(name, handle.read().replace("['true']", "['echo']"))
+        self.change(config, "['true']", "['true', 'expr']")
+        self.assertNotIn("\r\nreached\r\n", self.ask(child, "echo reached"))
+        self.assertNotIn("\r\nreached\r\n", self.ask(child, "echo reached"))
+        self.assertIn("\r\n42\r\n", self.ask(child, "expr 40 + 2"))
+
+    def test_relative_log_does_not_move_to_the_home(self):
+        """The commands are still logged where the administrator reads them."""
+        config = self.config()
+        directory = os.path.join(self.tempdir, "logs")
+        os.mkdir(directory)
+        os.mkdir(os.path.join(self.home, "logs"))
+        child = self.spawn_lshell(
+            "--log", "logs", "--loglevel", "4", config=config, cwd=self.tempdir
+        )
+        self.change(config, "warning_counter : 20", "warning_counter : 15")
+        self.ask(child, "echo first")
+        self.ask(child, "echo second")
+        self.assertEqual(os.listdir(os.path.join(self.home, "logs")), [])
+        content = ""
+        for name in os.listdir(directory):
+            with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                content += handle.read()
+        self.assertIn('CMD: "echo second"', content)
+
 
 class TestInvalidReload(LshellTestCase):
     """An open session goes on when the file cannot be used."""

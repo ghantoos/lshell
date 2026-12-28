@@ -108,9 +108,8 @@ class LshellTestCase(unittest.TestCase):
             ["--config", config or self.config(), *arguments],
             encoding="utf-8",
             timeout=10,
-            cwd=self.home,
             env=self.environment(TERM="xterm", **(env or {})),
-            **options,
+            **{"cwd": self.home, **options},
         )
         self.addCleanup(child.close, force=True)
         child.expect_exact(PROMPT)

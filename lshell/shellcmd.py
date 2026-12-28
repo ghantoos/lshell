@@ -97,7 +97,9 @@ class ShellCmd(cmd.Cmd, object):
 
         try:
             # Command line options stay in force, as they may restrict the session.
-            conf = CheckConfig(self.args, refresh=1).returnconf()
+            conf = CheckConfig(
+                self.args, refresh=1, start_directory=self.conf["start_directory"]
+            ).returnconf()
         except InvalidConfig:
             # Try again after the next change only.
             self.conf["config_mtime"] = mtime

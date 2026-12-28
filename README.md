@@ -179,6 +179,7 @@ Operational notes:
 
 - Prefer an explicit `allowed` allow-list instead of `'all'`.
 - Keep `allowed_shell_escape` short and audit every entry. Never add tools that execute arbitrary commands (for example `find`, `vim`, `xargs`).
+- Keep `sudo_commands` short too. `sudo` removes the noexec library, so a pager or an editor listed there can run any program as root. Use the `NOEXEC:` tag in sudoers for such commands.
 - Use `allowed_file_extensions` when users are expected to work with a known set of file types.
 - Keep `warning_counter` enabled (avoid `-1` unless you intentionally want warning-only behavior).
 - Use `policy-show` during reviews to validate effective policy before assigning it to users.

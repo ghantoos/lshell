@@ -452,6 +452,15 @@ a list of the allowed commands that can be used with sudo(8). If set to \
 
 It is possible to use the -u sudo flag in order to run a command as a \
 different user than the default root.
+
+Warning: sudo(8) removes the noexec library from the environment, so lshell cannot
+stop these commands from running other programs as root. Do not list pagers, editors
+or commands such as find(1), or use the NOEXEC tag of sudo in sudoers(5):
+.RS
+.nf
+alice ALL = (root) NOEXEC: /usr/bin/more
+.fi
+.RE
 .TP
 .I timer
 a value in seconds for the session timer

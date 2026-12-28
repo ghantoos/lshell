@@ -52,6 +52,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
+- Config: The files of `include_dir` are loaded in the order of their names, so the last one wins. The order was arbitrary.
 - Config: Unknown options are reported in the log and by `policy-show`, with the closest known name.
 - Config: Sessions no longer print Python tracebacks when syslog is not available or the log file cannot be written.
 - Config: Open sessions keep their policy when the configuration file is deleted or gets a mistake. They used to end at the next command.

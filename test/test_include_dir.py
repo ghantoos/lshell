@@ -3,8 +3,11 @@
 import os
 import subprocess
 import unittest
+from unittest.mock import patch
 
 from test.support import LSHELL, LshellTestCase
+
+from lshell.config import resolve
 
 
 class TestIncludeDirectory(LshellTestCase):
@@ -44,6 +47,17 @@ class TestIncludeDirectory(LshellTestCase):
     def test_readable_files_are_applied(self):
         """The included restriction replaces the main one."""
         self.assertNotIn("$ reached\n", self.session().stdout)
+
+    def test_files_are_loaded_in_the_order_of_their_names(self):
+        """The last name wins, whatever the order in the directory is."""
+        names = ["90-z", "10-a", "70-q", "20-b", "60-m"]
+        for name in names:
+            self.include(f"{name}.conf", f"[default]\nprompt : '{name}'\n")
+        self.assertIn("90-z:~$ ", self.session().stdout)
+        paths = [f"{self.include_dir}/{name}.conf" for name in names]
+        with patch("lshell.config.resolve.glob.glob", return_value=paths):
+            found = resolve.include_files(f"{self.include_dir}/*.conf")
+        self.assertEqual(found, sorted(paths))
 
     def test_backup_files_are_ignored(self):
         """An editor or a package manager keeps old permissions in them."""

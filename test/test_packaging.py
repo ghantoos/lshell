@@ -58,6 +58,12 @@ class TestPackageVersion(unittest.TestCase):
         self.assertIn("apt-get build-dep", script)
         self.assertNotIn("python3-setuptools", script)
 
+    def test_deb_changelog_has_an_entry_for_this_release(self):
+        """The build script only replaces the version of the first entry."""
+        first = re.match(r"lshell \(([\d.]+)[~-]", read("debian", "changelog"))[1]
+        release = PACKAGE_VERSION["current_version"]()
+        self.assertEqual(first, re.match(r"[\d.]*\d", release)[0])
+
     def test_deb_version_uses_the_same_form(self):
         """The version in debian/changelog is replaced when the package is built."""
         script = read("debian", "scripts", "debian-deb-build.sh")

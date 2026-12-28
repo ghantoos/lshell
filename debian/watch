@@ -1,2 +1,4 @@
-version=3
-https://github.com/ghantoos/lshell/releases .*/lshell_v?(\d\S*)\.tar\.gz
+version=4
+opts="uversionmangle=s/(\d)(a|b|rc)(\d+)$/$1~$2$3/, \
+filenamemangle=s/.*\/v?(\d\S*)\.tar\.gz/lshell-$1.tar.gz/" \
+  https://github.com/ghantoos/lshell/tags .*/v?(\d[\d.]*(?:(?:a|b|rc)\d+)?)\.tar\.gz

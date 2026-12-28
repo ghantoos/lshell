@@ -297,15 +297,12 @@ class TestFunctions(unittest.TestCase):
         # Run a background command
         child.sendline("sleep 60 &")
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
+        # Ctrl+C discards what is typed, so wait for the prompt before and after it.
+        child.expect(PROMPT, timeout=5)
 
         # Interrupt the foreground process (should not affect background)
         child.sendcontrol("c")
-        try:
-            child.expect(PROMPT, timeout=5)
-        except pexpect.TIMEOUT:
-            # Some PTY/readline combinations only redraw on next Enter.
-            child.sendline("")
-            child.expect(PROMPT, timeout=5)
+        child.expect(PROMPT, timeout=5)
 
         # Verify the background command is still running
         child.sendline("jobs")

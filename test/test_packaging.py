@@ -18,6 +18,19 @@ def read(*names):
         return handle.read()
 
 
+class TestSmokeTests(unittest.TestCase):
+    """--version and --help work without a usable configuration."""
+
+    def test_a_session_runs_a_command(self):
+        """Both packages need a real session to prove that they work."""
+        for script in (
+            ("debian", "scripts", "debian-deb-install-smoke.sh"),
+            ("rpm", "scripts", "fedora-rpm-install-smoke.sh"),
+        ):
+            with self.subTest(script=script):
+                self.assertRegex(read(*script), r"\| runuser -u nobody -- env HOME=/tmp lshell\)")
+
+
 class TestMakefile(unittest.TestCase):
     """make has no way of its own to build packages, which nobody would test."""
 

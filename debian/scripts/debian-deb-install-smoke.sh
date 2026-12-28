@@ -12,6 +12,10 @@ install -m 0644 /app/debian/lshell.deb-test.conf /etc/lshell.deb-test.conf
 lshell --version
 lshell --config /etc/lshell.conf --help >/dev/null
 
+# A session must start and run a command with the configuration of the package.
+OUTPUT="$(printf 'echo deb-smoke-ok\n' | runuser -u nobody -- env HOME=/tmp lshell)"
+grep -q 'deb-smoke-ok$' <<<"${OUTPUT}"
+
 # Validate the dedicated Debian test profile parses and resolves policy layers.
 lshell policy-show \
   --config /etc/lshell.deb-test.conf \

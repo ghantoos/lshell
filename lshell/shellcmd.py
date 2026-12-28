@@ -13,7 +13,7 @@ import signal
 import readline
 
 # import lshell specifics
-from lshell.config.runtime import CheckConfig
+from lshell.config.runtime import CheckConfig, InvalidConfig
 from lshell import utils
 from lshell import builtincmd
 from lshell import jobcontrol
@@ -80,18 +80,39 @@ class ShellCmd(cmd.Cmd, object):
         # run overssh, if needed
         self.run_overssh()
 
+    def reload_config(self):
+        """Apply the configuration file again when it has changed.
+
+        The session keeps its policy while the file is missing or has a mistake, as
+        when it is being edited.
+        """
+        try:
+            mtime = os.path.getmtime(self.conf["configfile"])
+        except OSError:
+            mtime = None
+        if self.conf["config_mtime"] == mtime:
+            return
+
+        try:
+            # Command line options stay in force, as they may restrict the session.
+            conf = CheckConfig(self.args, refresh=1).returnconf()
+        except InvalidConfig:
+            # Try again after the next change only.
+            self.conf["config_mtime"] = mtime
+            self.log.error("lshell: config: not reloaded, the previous policy applies")
+            return
+
+        session_id = self.conf.get("session_id")
+        if session_id:
+            conf["session_id"] = session_id
+        self.conf = conf
+        self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
+        self.log = self.conf["logpath"]
+
     def run_line(self, line):
         """Check a command line against the policy, and run it."""
 
-        # in case the configuration file has been modified, reload it
-        if self.conf["config_mtime"] != os.path.getmtime(self.conf["configfile"]):
-            session_id = self.conf.get("session_id")
-            # Command line options stay in force, as they may restrict the session.
-            self.conf = CheckConfig(self.args, refresh=1).returnconf()
-            if session_id:
-                self.conf["session_id"] = session_id
-            self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
-            self.log = self.conf["logpath"]
+        self.reload_config()
 
         if self.conf["timer"] > 0:
             self.mytimer(0)

@@ -31,6 +31,13 @@ from lshell import containment
 from lshell.config import resolve
 
 
+class InvalidConfig(SystemExit):
+    """The configuration files have a mistake, which was reported.
+
+    It ends lshell at login. An open session keeps its policy instead.
+    """
+
+
 class CheckConfig:
     """Load, resolve, validate, and apply runtime config for one session."""
 
@@ -109,6 +116,8 @@ class CheckConfig:
     def check_config_file_exists(self, configfile):
         """Check if the configuration file exists, else exit with error"""
         if not os.path.exists(configfile):
+            if self.refresh:
+                raise InvalidConfig(1)
             self.stderr.write("lshell: config file doesn't exist\n")
             utils.usage()
 
@@ -193,11 +202,11 @@ class CheckConfig:
             resolve.read_files(self.config, self.conf["configfile"])
         except ValueError as exception:
             self.stderr.write(f"lshell: {exception}\n")
-            sys.exit(1)
+            raise InvalidConfig(1) from exception
 
         if not self.config.has_section("global"):
             self.stderr.write("lshell: config file missing [global] section\n")
-            sys.exit(1)
+            raise InvalidConfig(1)
 
         # check_log() is not ready yet to report the unknown ones.
         for item in self.config.items("global"):
@@ -343,7 +352,7 @@ class CheckConfig:
                 sys.exit(1)
             except ValueError as exception:
                 self.log.critical(f"lshell: {exception}")
-                sys.exit(1)
+                raise InvalidConfig(1) from exception
 
         self.user = getuser()
 
@@ -404,7 +413,7 @@ class CheckConfig:
     def _merge_error(self, message):
         """Handle merge-time errors with legacy runtime fatal behavior."""
         self.log.critical(f"lshell: config: {message}")
-        sys.exit(1)
+        raise InvalidConfig(1)
 
     def _on_minusplus_remove_missing(self, key, item):
         """Keep legacy warning when removing a non-existing list item."""
@@ -437,7 +446,7 @@ class CheckConfig:
             return schema.parse_config_value(value, key)
         except ValueError as exception:
             self.log.critical(f"lshell: config: {exception}")
-            sys.exit(1)
+            raise InvalidConfig(1) from exception
 
     def _parse_history_file(self):
         """Parse and validate history_file from raw config."""
@@ -470,7 +479,7 @@ class CheckConfig:
                 self.log.critical(
                     f"lshell: add it in the [{self.user}] or [default] section of config file."
                 )
-                sys.exit(1)
+                raise InvalidConfig(1)
 
     def get_config_user(self):
         """Once all the checks above have passed, the configuration files
@@ -806,7 +815,10 @@ class CheckConfig:
         configuration dict. This should then be used to reload the
         configuration dynamically upon file changes
         """
-        return os.path.getmtime(configfile)
+        try:
+            return os.path.getmtime(configfile)
+        except OSError as exception:  # deleted just now
+            raise InvalidConfig(1) from exception
 
     def returnconf(self):
         """returns the configuration dict"""

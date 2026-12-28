@@ -5,6 +5,8 @@ import unittest
 
 from test.support import PROMPT, LshellTestCase
 
+import pexpect
+
 from lshell import variables
 from lshell.config.runtime import CheckConfig
 
@@ -44,6 +46,96 @@ class TestConfigReload(LshellTestCase):
         self.change(config, "['true']", "['true', 'echo']")
         self.ask(child, "true")
         self.assertIn("\r\nreached\r\n", self.ask(child, "echo reached"))
+
+
+class TestInvalidReload(LshellTestCase):
+    """An open session goes on when the file cannot be used."""
+
+    def setUp(self):
+        super().setUp()
+        self.include = os.path.join(self.tempdir, "one.inc")
+        with open(self.include, "w", encoding="utf-8") as handle:
+            handle.write("[default]\n")
+        self.options = {
+            "allowed": "['echo']",
+            "global_options": f"include_dir : {self.tempdir}/*.inc",
+        }
+        self.path = self.config(**self.options)
+        self.child = self.spawn_lshell(config=self.path)
+        self.changes = 0
+
+    def write_config(self, content):
+        """Replace the configuration, with a new time stamp."""
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        self.changes += 1
+        os.utime(self.path, (1, self.changes))
+
+    def ask(self, line):
+        """Run a line and return its output."""
+        self.child.sendline(line)
+        self.child.expect_exact(PROMPT)
+        return self.child.before
+
+    def assert_policy_is_kept(self):
+        """Only echo is allowed, as when the session started."""
+        self.assertIn("\r\nreached\r\n", self.ask("echo reached"))
+        self.assertIn("unknown syntax: true", self.ask("true"))
+
+    def valid_content(self, allowed):
+        """Return a valid configuration with these commands."""
+        options = {**self.options, "allowed": allowed}
+        with open(self.config(**options), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_mistakes(self):
+        """One line tells what is wrong, and a correction is applied."""
+        valid = self.valid_content("['true']")
+        for content, message in (
+            (valid + "garbage\n", "invalid config file"),
+            (valid + "strict : 1\n", "option 'strict'"),
+            (valid.replace("['true']", "['true'"), "Incomplete allowed"),
+            (valid.replace("allowed : ['true']\n", ""), "missing parameter 'allowed'"),
+            ("", "missing [global] section"),
+        ):
+            with self.subTest(message=message):
+                self.write_config(content)
+                output = self.ask("echo reached")
+                self.assertIn(message, output)
+                self.assertNotIn("Traceback", output)
+                self.assertIn("\r\nreached\r\n", output)
+                # The message is not repeated for every command.
+                self.assertEqual(self.ask("echo again"), "echo again\r\nagain\r\n")
+                self.assert_policy_is_kept()
+        self.write_config(valid)
+        self.assertNotIn("unknown syntax", self.ask("true"))
+        self.assertIn("unknown syntax: echo", self.ask("echo reached"))
+
+    def test_mistake_in_an_included_file(self):
+        """Included files are read again with the main one."""
+        with open(self.include, "w", encoding="utf-8") as handle:
+            handle.write("garbage\n")
+        self.write_config(self.valid_content("['true']"))
+        self.assertIn("invalid config file", self.ask("echo reached"))
+        self.assert_policy_is_kept()
+
+    def test_deleted_file(self):
+        """The policy is kept until there is a file again."""
+        content = self.valid_content("['true']")
+        os.unlink(self.path)
+        self.assertEqual(self.ask("echo reached"), "echo reached\r\nreached\r\n")
+        self.assert_policy_is_kept()
+        self.write_config(content)
+        self.assertNotIn("unknown syntax", self.ask("true"))
+
+    def test_problem_that_users_can_cause(self):
+        """Users must not be able to keep a policy that has been changed."""
+        os.rename(self.home, f"{self.home}.away")
+        self.write_config(self.valid_content("['true']"))
+        self.child.sendline("echo reached")
+        self.child.expect_exact("does not exist")
+        self.child.expect(pexpect.EOF)
+        self.assertNotIn("reached\r\nreached", self.child.before)
 
 
 class TestNoexecLibrary(LshellTestCase):

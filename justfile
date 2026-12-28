@@ -115,6 +115,18 @@ pkg-deb-build-debian: require-docker
 pkg-deb-install-debian: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash debian /app/debian/scripts/debian-deb-install-smoke.sh
 
+# Extract the previous release, which the upgrade tests start from
+[private]
+pkg-previous-release:
+    rm -rf build/previous
+    mkdir -p build/previous
+    git archive 0.11.1 | tar -x -C build/previous
+
+# Upgrade from the previous release to the built Debian package, then remove it
+[private]
+pkg-deb-upgrade-debian: require-docker
+    {{compose}} run --build --rm --user root --entrypoint bash debian /app/debian/scripts/debian-deb-upgrade-smoke.sh
+
 # Run against installed Debian package in two modes:
 # - mode=tests (default): run full /app/test suite as testuser
 # - mode=login: open root shell with testuser configured as /usr/bin/lshell
@@ -135,6 +147,12 @@ pkg-deb-build:
 pkg-deb-test:
     just pkg-deb-ensure-built
     just pkg-deb-run-debian-mode tests
+
+# Build if needed, then test upgrades from the previous release and the removal
+pkg-deb-upgrade-test:
+    just pkg-deb-ensure-built
+    just pkg-previous-release
+    just pkg-deb-upgrade-debian
 
 # Build if needed, then open interactive login flow
 pkg-deb-run:
@@ -177,6 +195,11 @@ pkg-rpm-build-fedora: require-docker
 pkg-rpm-install-fedora: require-docker
     {{compose}} run --build --rm --user root --entrypoint bash fedora /app/rpm/scripts/fedora-rpm-install-smoke.sh
 
+# Upgrade from the previous release to the built RPM, then remove it
+[private]
+pkg-rpm-upgrade-fedora: require-docker
+    {{compose}} run --build --rm --user root --entrypoint bash fedora /app/rpm/scripts/fedora-rpm-upgrade-smoke.sh
+
 # Run against installed RPM in two modes:
 # - mode=tests (default): run full /app/test suite as testuser
 # - mode=login: open root shell with testuser configured as /usr/bin/lshell
@@ -197,6 +220,12 @@ pkg-rpm-build:
 pkg-rpm-test:
     just pkg-rpm-ensure-built
     just pkg-rpm-run-fedora-mode tests
+
+# Build if needed, then test upgrades from the previous release and the removal
+pkg-rpm-upgrade-test:
+    just pkg-rpm-ensure-built
+    just pkg-previous-release
+    just pkg-rpm-upgrade-fedora
 
 # Build if needed, then open interactive login flow
 pkg-rpm-run:

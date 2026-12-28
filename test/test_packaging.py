@@ -18,6 +18,19 @@ def read(*names):
         return handle.read()
 
 
+class TestMakefile(unittest.TestCase):
+    """make has no way of its own to build packages, which nobody would test."""
+
+    def test_package_targets_run_the_recipes(self):
+        """They run the same recipes as the documentation."""
+        makefile = read("Makefile")
+        recipes = read("justfile")
+        for target, recipe in (("buildrpm", "pkg-rpm-build"), ("builddeb", "pkg-deb-build")):
+            with self.subTest(target=target):
+                self.assertRegex(makefile, rf"(?m)^{target}: *\n\t+just {recipe}\n")
+                self.assertRegex(recipes, rf"(?m)^{recipe}:")
+
+
 class TestPackageVersion(unittest.TestCase):
     """Upgrades depend on the version of the packages."""
 

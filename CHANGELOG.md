@@ -39,6 +39,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Commands run in the foreground of the terminal, as in other shells. `ssh` can ask for a password, editors follow window size changes, Ctrl+C goes to the running program only, and the terminal is usable after Ctrl+Z.
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
+- Runtime: A command allowed by its full path (`/usr/bin/id`) also runs without arguments. It was refused with "forbidden path".
 - Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
 - Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.

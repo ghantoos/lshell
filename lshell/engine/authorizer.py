@@ -44,8 +44,8 @@ def _is_path_allowed(policy, candidate):
     return sec._is_path_allowed(candidate, allowed_roots, denied_roots)
 
 
-def _first_path_violation(line, policy, check_current_dir=False):
-    path_tokens = sec._path_tokens_from_line(line)
+def _first_path_violation(line, policy, check_current_dir=False, lone_path=True):
+    path_tokens = sec._path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
         candidates = sec.expand_shell_wildcards(item)
@@ -184,7 +184,7 @@ def authorize(
             continue
 
         if expansion.kind in {"command_substitution", "process_substitution"}:
-            violation = _first_path_violation(inner, policy, check_current_dir=False)
+            violation = _first_path_violation(inner, policy, lone_path=False)
             if violation:
                 return _deny(
                     reasons.FORBIDDEN_PATH,
@@ -262,6 +262,7 @@ def authorize(
         oline,
         policy,
         check_current_dir=bool(check_current_dir),
+        lone_path=False,
     )
     if violation:
         return _deny(

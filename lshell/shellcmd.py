@@ -151,7 +151,7 @@ class ShellCmd(cmd.Cmd, object):
 
             if check_path:
                 ret_check_path, self.conf = sec.check_path(
-                    self.conf["ssh"], self.conf, strict=1, ssh=1
+                    self.conf["ssh"], self.conf, strict=1, ssh=1, lone_path=False
                 )
                 if ret_check_path == 1:
                     self.ssh_warn("path over SSH", self.conf["ssh"])

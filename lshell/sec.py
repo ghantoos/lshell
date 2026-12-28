@@ -670,8 +670,12 @@ def _argv_path_tokens(argv):
     ]
 
 
-def _path_tokens_from_line(line):
-    """Extract path-like tokens from command segments, excluding bare command names."""
+def _path_tokens_from_line(line, lone_path=True):
+    """Extract path-like tokens from command segments, excluding bare command names.
+
+    lone_path tells what a word without arguments is: a path to check, or a command
+    such as /usr/bin/id, which only the allow-list has to accept.
+    """
     segments = utils.split_commands(line)
     if not segments:
         return []
@@ -694,23 +698,24 @@ def _path_tokens_from_line(line):
         argv = tokens[index:]
         if len(argv) > 1:
             path_tokens.extend(_argv_path_tokens(argv))
-        # Single token mode (used by completion/policy path checks):
-        # only treat it as a path when it looks path-like.
-        elif _looks_like_path_token(argv[0]):
+        elif lone_path and _looks_like_path_token(argv[0]):
             path_tokens.append(argv[0])
 
     return path_tokens
 
 
-def check_path(line, conf, completion=None, ssh=None, strict=None):
+def check_path(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    line, conf, completion=None, ssh=None, strict=None, lone_path=True
+):
     """Check if a path is entered in the line. If so, it checks if user
     are allowed to see this path. If user is not allowed, it calls
     warn_count. In case of completion, it only returns 0 or 1.
+    See _path_tokens_from_line() for lone_path.
     """
     allowed_roots = _split_path_acl_entries(conf["path"][0])
     denied_roots = _split_path_acl_entries(conf["path"][1])
 
-    path_tokens = _path_tokens_from_line(line)
+    path_tokens = _path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
         candidates = expand_shell_wildcards(item)
@@ -815,7 +820,9 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         if not inner:
             continue
         if expansion.kind in {"command_substitution", "process_substitution"}:
-            ret_check_path, conf = check_path(inner, conf, strict=strict, ssh=ssh)
+            ret_check_path, conf = check_path(
+                inner, conf, strict=strict, ssh=ssh, lone_path=False
+            )
             returncode += ret_check_path
 
         ret_check_secure, conf = check_secure(

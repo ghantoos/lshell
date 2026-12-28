@@ -43,6 +43,13 @@ _DISABLED_BUILTINS = set(
     readarray readonly set shopt source test trap type typeset ulimit unalias unset wait
     """.split()
 )
+# Keywords that would change how bash reads the words after them.
+_KEYWORDS = set(
+    """
+    case coproc do done elif else esac fi for function if in select then time until
+    while
+    """.split()
+)
 
 
 class PolicyViolation(Exception):
@@ -245,8 +252,9 @@ class _Renderer:
             and argv[0] not in self.conf.get("allowed_shell_escape", [])
         ):
             assignments.append(f"LD_PRELOAD={shlex.quote(self.noexec_library)}")
-        # The backslash keeps bash from reading a name such as "time" as a keyword.
-        command = ["\\" * argv[0].isalpha() + shlex.quote(argv[0])] if argv else []
+        command = [shlex.quote(argv[0])] if argv else []
+        if argv and argv[0] in _KEYWORDS:
+            command = [f"\\{argv[0]}"]
         return " ".join(assignments + command + operands + redirections)
 
     def _command(self, raw):

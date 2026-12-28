@@ -259,9 +259,19 @@ def cmd_umask(mask):
     return 0
 
 
-def cmd_source(envfile):
-    """Source a file in the current shell context"""
-    envfile = os.path.expanduser(os.path.expandvars(envfile))
+def cmd_source(envfile, conf=None):
+    """Source a file in the current shell context.
+
+    conf is given for the source command. Variables are already expanded then, and the
+    file that is really opened must pass the path policy.
+    """
+    if conf is None:
+        envfile = os.path.expandvars(envfile)
+    envfile = os.path.expanduser(envfile)
+    target = os.path.realpath(envfile)
+    if conf and not _path_allowed(target, conf):
+        sec_policy.warn_count("path", target, conf)
+        return 126
     retcode = 0
     try:
         with open(envfile, encoding="utf-8") as env_vars:

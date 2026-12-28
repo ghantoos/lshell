@@ -3,7 +3,8 @@
 Authorization happens on the unexpanded command line, so expansion must never
 change which program runs. The command word is therefore kept literal, values
 are never re-parsed as shell text, and sudo/su operands always stay one word.
-Arguments changed by expansion can be re-checked with policy_violation().
+The words that will really run are checked again with policy_violation(), as the
+command line may stand for other paths: '$X/a' names a file when it is quoted.
 """
 
 import glob
@@ -42,7 +43,6 @@ class ExpandedStage(NamedTuple):
 
     argv: list
     assignments: list
-    expanded_args: list
 
 
 def _split_raw_words(text):
@@ -353,15 +353,11 @@ def expand_stage(stage_text):
 
     # Policy authorized this exact command word: never expand it.
     argv = [words[position]]
-    expanded_args = []
     fanout = argv[0] not in _NO_FANOUT_COMMANDS
-    for raw, word in zip(raw_words[position + 1 :], words[position + 1 :]):
-        results = _expand_argument(raw, fanout)
-        argv.extend(results)
-        if results != [word]:
-            expanded_args.extend(results)
+    for raw in raw_words[position + 1 :]:
+        argv.extend(_expand_argument(raw, fanout))
 
-    return ExpandedStage(argv, assignments, expanded_args)
+    return ExpandedStage(argv, assignments)
 
 
 def path_violation(paths, conf):
@@ -384,7 +380,7 @@ def extension_violation(argv, conf):
     extensions = conf.get("allowed_file_extensions")
     if extensions and sec.should_enforce_file_extensions(argv[0]):
         allowed, disallowed = sec.check_allowed_file_extensions(
-            shlex.join(argv), extensions
+            shlex.join(argv), extensions, literal=True
         )
         if not allowed:
             return f"file extension {disallowed}", " ".join(argv)
@@ -392,11 +388,8 @@ def extension_violation(argv, conf):
 
 
 def policy_violation(stage, conf):
-    """Re-check expanded arguments, returning (message type, item) or None."""
-    if not conf or not stage.expanded_args:
+    """Check the final words of a stage, returning (message type, item) or None."""
+    if not conf:
         return None
-
-    paths = [
-        path for arg in stage.expanded_args for path in sec._argument_path_tokens(arg)
-    ]
+    paths = sec._argv_path_tokens(stage.argv)
     return path_violation(paths, conf) or extension_violation(stage.argv, conf)

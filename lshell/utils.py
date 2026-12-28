@@ -580,7 +580,7 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     elif executable == "umask":
         retcode = builtincmd.cmd_umask(argument)
     elif executable == "source":
-        retcode = builtincmd.cmd_source(argument)
+        retcode = builtincmd.cmd_source(argument, conf)
     elif executable == "fg":
         retcode = builtincmd.cmd_bg_fg(executable, argument)
     elif executable == "bg":

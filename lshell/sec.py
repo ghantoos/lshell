@@ -637,6 +637,31 @@ def _grep_implicit_pattern_index(args):
     return args.index(operands[0])
 
 
+def _argv_path_tokens(argv):
+    """Return the parts of a command's arguments that must pass the path policy.
+
+    The command itself is left out, as the allow-list takes care of it.
+    """
+    command, args = argv[0], argv[1:]
+    if not args:
+        return []
+
+    if command == "cd":
+        # `cd var` style operands are path targets even without slashes.
+        position = 1 if args[0] == "--" and len(args) > 1 else 0
+        return [args[position]]
+
+    pattern_index = None
+    if command in _GREP_COMMANDS:
+        pattern_index = _grep_implicit_pattern_index(args)
+    return [
+        path
+        for index, argument in enumerate(args)
+        if index != pattern_index
+        for path in _argument_path_tokens(argument)
+    ]
+
+
 def _path_tokens_from_line(line):
     """Extract path-like tokens from command segments, excluding bare command names."""
     segments = utils.split_commands(line)
@@ -658,31 +683,13 @@ def _path_tokens_from_line(line):
         if index >= len(tokens):
             continue
 
-        command = tokens[index]
-        args = tokens[index + 1 :]
-
-        if command == "cd" and args:
-            # `cd var` style operands are path targets even without slashes.
-            position = 1 if args[0] == "--" and len(args) > 1 else 0
-            path_tokens.append(args[position])
-            continue
-
-        if args:
-            skip_indices = set()
-            if command in _GREP_COMMANDS:
-                implicit_pattern_index = _grep_implicit_pattern_index(args)
-                if implicit_pattern_index is not None:
-                    skip_indices.add(implicit_pattern_index)
-
-            for idx, argument in enumerate(args):
-                if idx not in skip_indices:
-                    path_tokens.extend(_argument_path_tokens(argument))
-            continue
-
+        argv = tokens[index:]
+        if len(argv) > 1:
+            path_tokens.extend(_argv_path_tokens(argv))
         # Single token mode (used by completion/policy path checks):
         # only treat it as a path when it looks path-like.
-        if _looks_like_path_token(command):
-            path_tokens.append(command)
+        elif _looks_like_path_token(argv[0]):
+            path_tokens.append(argv[0])
 
     return path_tokens
 
@@ -885,8 +892,11 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
     return 0, conf
 
 
-def check_allowed_file_extensions(command_line, allowed_extensions):
-    """Checks if file arguments in the command line use allowed extensions."""
+def check_allowed_file_extensions(command_line, allowed_extensions, literal=False):
+    """Checks if file arguments in the command line use allowed extensions.
+
+    literal tells that words are already expanded, so "$" and "~" are plain text.
+    """
     # Split the command using shlex to handle quotes and escape characters
     try:
         tokens = shlex.split(command_line)
@@ -932,7 +942,7 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
             extension = os.path.splitext(basename)[1]
             # Existing directories are valid SCP/SFTP targets and do not
             # represent file-extension risk on their own.
-            expanded_value = _safe_expand_path(value)
+            expanded_value = value if literal else _safe_expand_path(value)
             resolved_value = (
                 _safe_realpath(expanded_value) if expanded_value is not None else None
             )

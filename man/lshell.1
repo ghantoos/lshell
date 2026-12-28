@@ -262,6 +262,10 @@ Local executables must be explicitly listed with a relative path (e.g., './deplo
 .BR \ \ \ \ -
 To allow all commands in the user's PATH, use the value 'all'.
 .RE
+.RS
+.BR \ \ \ \ -
+\&'ls' and the commands of SHELL BUILTIN COMMANDS, except 'export', are always allowed. Removing them with "\- ['ls']" has no effect.
+.RE
 if sudo(8) is installed and sudo_noexec.so is available, it will be loaded
 before running every command, preventing it from running further commands
 itself. Commands run with sudo(8) are not covered, see 'sudo_commands'. If not available, beware of commands like vim/find/more/etc. that will
@@ -393,7 +397,8 @@ directory. A wildcard can be used:
 .RE
 .TP
 .I env_path
-update the environment variable $PATH of the user (optional)
+directories to add before the environment variable $PATH of the user (optional), e.g.
+\&'/usr/local/bin:/usr/sbin'. The value cannot start with a colon.
 .TP
 .I allowed_cmd_path
 a list of paths; all executable files inside these paths are allowed
@@ -744,7 +749,7 @@ group:
 .B User bar:
 .RS
  - must be able to access /etc and /usr but not /usr/local
- - is allowed default commands plus 'ping' minus 'ls'
+ - is allowed default commands plus 'ping' minus 'pwd'
  - strictness is set to 1 (meaning he is not allowed to type an unknown command)
 .RE
 
@@ -777,7 +782,7 @@ messages        : {
                   }
 timer           : 0
 path            : ['/etc', '/usr']
-env_path        : ':/sbin:/usr/bin/'
+env_path        : '/sbin:/usr/bin'
 scp             : 1 # or 0
 sftp            : 1 # or 0
 overssh         : ['rsync','ls']
@@ -793,7 +798,7 @@ path            : ['/var', '/usr'] - ['/usr/local']
 home_path       : '/home/users'
 
 [bar]
-allowed         : + ['ping'] - ['ls'] 
+allowed         : + ['ping'] - ['pwd']
 path            : - ['/usr/local']
 strict          : 1
 scpforce        : '/home/bar/uploads/'

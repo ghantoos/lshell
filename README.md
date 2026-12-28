@@ -233,7 +233,7 @@ path            : ['/var', '/usr'] - ['/usr/local']
 home_path       : '/home/users'
 
 [bar]
-allowed         : + ['ping'] - ['ls']
+allowed         : + ['ping'] - ['pwd']
 path            : - ['/usr/local']
 strict          : 1
 scpforce        : '/home/bar/uploads/'

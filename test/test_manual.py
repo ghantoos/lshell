@@ -3,7 +3,9 @@
 import re
 import unittest
 
-from test.support import TOPDIR
+from getpass import getuser
+
+from test.support import TOPDIR, LshellTestCase
 
 from lshell.config import schema
 
@@ -22,6 +24,42 @@ class TestManual(unittest.TestCase):
         options = manual[start : manual.index(".SH ", start)]
         documented = set(re.findall(r"^\.I ([a-z_]+)(?: \(.*)?$", options, re.MULTILINE))
         self.assertEqual(documented, schema.SUPPORTED_KEYS - WITHOUT_EFFECT)
+
+
+class TestExampleConfiguration(LshellTestCase):
+    """Administrators copy the example of the documentation."""
+
+    def example(self, name):
+        """Return the example configuration of a file, for this test."""
+        with open(f"{TOPDIR}/{name}", encoding="utf-8") as handle:
+            text = handle.read()
+        text = re.search(
+            r"# CONFIGURATION START\n(.*)# CONFIGURATION END", text, re.DOTALL
+        )[1]
+        if name.startswith("man/"):
+            text = text.replace("\\-", "-")
+        self.assertIn("'/home/users'", text)
+        return text.replace("/var/log/lshell/", self.tempdir).replace(
+            "/home/users", self.home
+        )
+
+    def session(self, text, user):
+        """Start a session as one of the users of the example."""
+        path = f"{self.tempdir}/example.conf"
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text.replace(f"[{user}]", f"[{getuser()}]"))
+        return self.run_lshell("pwd\nls -d /usr/local\nls -d /usr", config=path).stdout
+
+    def test_sessions_follow_the_example(self):
+        """foo can list /usr but not /usr/local, and bar cannot use pwd."""
+        for name in ("man/lshell.1", "README.md"):
+            with self.subTest(name=name):
+                foo = self.session(self.example(name), "foo")
+                self.assertIn(f"$ {self.home}\n", foo)
+                self.assertIn('lshell: forbidden path: "/usr/local/"', foo)
+                self.assertRegex(foo, r"\$ .*/usr\b.*\n")
+                bar = self.session(self.example(name), "bar")
+                self.assertIn('lshell: forbidden command: "pwd"', bar)
 
 
 if __name__ == "__main__":

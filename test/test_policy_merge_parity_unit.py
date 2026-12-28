@@ -29,7 +29,7 @@ class TestPolicyMergeParity(unittest.TestCase):
         with (
             patch("lshell.config.runtime.getuser", return_value=username),
             patch("lshell.config.runtime.os.getgroups", return_value=group_ids),
-            patch("lshell.config.runtime.grp.getgrgid", side_effect=_fake_getgrgid),
+            patch("lshell.config.resolve.grp.getgrgid", side_effect=_fake_getgrgid),
         ):
             return CheckConfig(
                 [f"--config={configfile}", "--quiet=1"],
@@ -55,6 +55,57 @@ class TestPolicyMergeParity(unittest.TestCase):
         self.assertEqual(set(runtime_conf["forbidden"]), set(policy_conf["forbidden"]))
         self.assertEqual(set(runtime_conf["overssh"]), set(policy_conf["overssh"]))
         self.assertEqual(set(runtime_conf["allowed"]), set(policy_conf["allowed"]))
+
+    def test_parity_primary_group_wins_over_a_lower_number(self):
+        """The order of the groups does not depend on their numbers only."""
+        names = {91: "low", 95: "mid", 1000: "main"}
+        with tempfile.TemporaryDirectory() as tempdir:
+            configfile = self._write_config(
+                tempdir,
+                """
+                [global]
+                logpath : /tmp
+
+                [default]
+                allowed : ['echo']
+                forbidden : []
+                warning_counter : 1
+
+                [grp:low]
+                allowed : ['echo', 'id']
+                warning_counter : 2
+
+                [grp:mid]
+                warning_counter : 3
+                strict : 1
+
+                [grp:main]
+                allowed : ['echo']
+                """,
+            )
+            with (
+                patch("lshell.config.runtime.os.getgid", return_value=1000),
+                patch("lshell.config.diagnostics.pwd.getpwnam") as mock_getpwnam,
+                patch(
+                    "lshell.config.diagnostics.os.getgrouplist",
+                    return_value=[1000, 95, 91],
+                ),
+                patch(
+                    "lshell.config.resolve.grp.getgrgid",
+                    side_effect=lambda gid: (names[gid], "x", gid, []),
+                ),
+            ):
+                mock_getpwnam.return_value.pw_gid = 1000
+                conf = self._runtime_checkconfig(
+                    configfile, "alice", [91, 95, 1000], names
+                ).returnconf()
+                groups = policy._resolve_user_groups("alice", [])
+            result = policy.resolve_policy(configfile, "alice", groups)["policy"]
+
+            self.assertEqual(groups, ["main", "low", "mid"])
+            self.assert_runtime_policy_parity(conf, result)
+            self.assertNotIn("id", conf["allowed"])
+            self.assertEqual((conf["warning_counter"], conf["strict"]), (2, 1))
 
     def test_parity_user_group_default_precedence_with_include_overlay(self):
         """PAR01 | Runtime and policy-show resolve same precedence and include overlays."""

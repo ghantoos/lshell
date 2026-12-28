@@ -10,7 +10,6 @@ Unlike runtime loading, diagnostics raises ``ValueError`` on invalid config.
 
 import argparse
 import configparser
-import grp
 import json
 import os
 import pwd
@@ -289,18 +288,8 @@ def _resolve_user_groups(username, explicit_groups):
     except KeyError:
         return []
 
-    discovered = []
-    try:
-        primary_group = grp.getgrgid(user_entry.pw_gid).gr_name
-        discovered.append(primary_group)
-    except KeyError:
-        pass
-
-    for group_entry in grp.getgrall():
-        if username in group_entry.gr_mem and group_entry.gr_name not in discovered:
-            discovered.append(group_entry.gr_name)
-
-    return discovered
+    primary_gid = user_entry.pw_gid
+    return resolve.group_names(primary_gid, os.getgrouplist(username, primary_gid))
 
 
 def _format_section_label(section, username):

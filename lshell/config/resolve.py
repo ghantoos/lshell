@@ -13,6 +13,7 @@ The functions are callback-driven so callers control parsing, errors, and logs.
 import configparser
 import contextlib
 import glob
+import grp
 import os
 import re
 
@@ -64,6 +65,18 @@ def include_files(include_dir):
             with open(path, "rb"):
                 files.append(path)
     return files
+
+
+def group_names(primary_gid, group_ids):
+    """Return the names of a user's groups, the one with the highest priority first.
+
+    The primary group comes first, then the others by increasing number.
+    """
+    names = []
+    for gid in [primary_gid] + sorted(set(group_ids) - {primary_gid}):
+        with contextlib.suppress(KeyError):
+            names.append(grp.getgrgid(gid)[0])
+    return names
 
 
 _SHELL_BUILTINS_FOR_ALL = [

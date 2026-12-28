@@ -197,6 +197,10 @@ Precedence order:
 1. User section
 2. Group section
 3. Default section
+
+When several group sections apply to a user, the primary group has the highest
+priority, then the group with the lowest number.
+
 ### Example configuration
 
 For users `foo` and `bar` in UNIX group `users`:

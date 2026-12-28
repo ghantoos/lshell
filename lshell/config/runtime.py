@@ -16,7 +16,6 @@ import string
 import re
 import getopt
 import logging
-import grp
 import time
 import subprocess
 from logging.handlers import SysLogHandler
@@ -368,15 +367,8 @@ class CheckConfig:
         # get groups configuration if any.
         # for each group the user belongs to, check if specific configuration
         # exists.  The primary group has the highest priority.
-        grplist = os.getgroups()
-        grplist.reverse()
-        for gid in grplist:
-            try:
-                grpname = grp.getgrgid(gid)[0]
-                section = "grp:" + grpname
-                self.get_config_sub(section)
-            except KeyError:
-                pass
+        for group in reversed(resolve.group_names(os.getgid(), os.getgroups())):
+            self.get_config_sub(f"grp:{group}")
 
         # get user configuration if any: [username], then [user:username]
         self.get_config_sub(self.user)

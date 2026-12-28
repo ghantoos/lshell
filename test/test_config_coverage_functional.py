@@ -94,7 +94,7 @@ class TestConfigCoverageFunctional(unittest.TestCase):
         with (
             patch("lshell.config.runtime.getuser", return_value=username),
             patch("lshell.config.runtime.os.getgroups", return_value=group_ids),
-            patch("lshell.config.runtime.grp.getgrgid", side_effect=_fake_getgrgid),
+            patch("lshell.config.resolve.grp.getgrgid", side_effect=_fake_getgrgid),
         ):
             checker = CheckConfig(
                 [f"--config={configfile}", "--quiet=1"],

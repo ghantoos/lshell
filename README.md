@@ -277,6 +277,15 @@ just test-ubuntu
 just test-fedora
 ```
 
+Build and test the Debian and RPM packages:
+
+```bash
+just pkg-deb-build
+just pkg-deb-upgrade-test
+just pkg-rpm-build
+just pkg-rpm-upgrade-test
+```
+
 Run sample configs interactively:
 
 ```bash

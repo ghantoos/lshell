@@ -83,6 +83,35 @@ jobs:
       run: |
         just test-fuzz-security-parser 20000
 
+  packages:
+    name: Package (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - package: deb
+          distro: debian
+        - package: rpm
+          distro: fedora
+
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        # The upgrade test builds the previous release from its tag.
+        fetch-depth: 0
+    - name: Install just
+      uses: taiki-e/install-action@just
+    # The containers write to build/ as root, so create it first.
+    - name: Get the previous release
+      run: just pkg-previous-release
+    - name: Build the package
+      run: just pkg-${{ matrix.package }}-build-${{ matrix.distro }}
+    - name: Install the package and run a session
+      run: just pkg-${{ matrix.package }}-install-${{ matrix.distro }}
+    - name: Test upgrades and removal
+      run: just pkg-${{ matrix.package }}-upgrade-${{ matrix.distro }}
+
   ssh-e2e:
     name: SSH End-to-End (Docker + Ansible)
     runs-on: ubuntu-latest

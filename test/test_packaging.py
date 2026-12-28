@@ -31,6 +31,24 @@ class TestSmokeTests(unittest.TestCase):
                 self.assertRegex(read(*script), r"\| runuser -u nobody -- env HOME=/tmp lshell\)")
 
 
+class TestWorkflow(unittest.TestCase):
+    """The packages are built and tested for every pull request."""
+
+    def test_recipes_of_the_workflow_exist(self):
+        """A renamed recipe would only be noticed after a push."""
+        workflow = read(".github", "workflows", "lshell-tests.yml")
+        recipes = read("justfile")
+        for package, distro in (("deb", "debian"), ("rpm", "fedora")):
+            self.assertRegex(workflow, rf"package: {package}\n +distro: {distro}\n")
+            for step in ("build", "install", "upgrade"):
+                with self.subTest(package=package, step=step):
+                    self.assertIn(
+                        f"just pkg-${{{{ matrix.package }}}}-{step}-${{{{ matrix.distro }}}}",
+                        workflow,
+                    )
+                    self.assertRegex(recipes, rf"(?m)^pkg-{package}-{step}-{distro}:")
+
+
 class TestMakefile(unittest.TestCase):
     """make has no way of its own to build packages, which nobody would test."""
 

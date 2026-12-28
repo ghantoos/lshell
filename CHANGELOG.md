@@ -82,7 +82,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: The `sudo_noexec.so` library is now checked without a shell and applies to every command that does not use `sudo`, in both executor modes. Allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts, including `login_script`) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
-- SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written. Thank you Dickson Wu (SEAL & CertiK) for reporting this.
+- SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written. Thank you Dickson Wu (@DicksonWu654, SEAL & CertiK) for reporting this.
 - Hardening: The `rsync-backup` and `deploy-minimal` profiles offer transfers over SSH only, and `harden-init` warns when `sudo_noexec.so` is not found.
 - Breaking: Removed `policy_commands`, which could hide the policy commands (`policy-show`, `lpath`, `lsudo`...) from users. Their replacement, `lshow`, is always available. The key is ignored in configuration files, and the `--policy_commands` option is rejected.
 - CLI: Restored split diagnostics naming: `policy-show` as the external subcommand and `lshow` as the in-shell builtin.
@@ -91,7 +91,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - UX: Extended `policy-show` output to include path allow/deny details and sudo policy details directly.
 - Tests: Added runtime-vs-diagnostics parity coverage for precedence, include overlays, `allowed=all` minus operations, and schema error behavior.
 
-Thank you to everyone who reported issues fixed in this release: Mahdi Amirimatin (@amirimatin), @yaserdashti and Dickson Wu (SEAL & CertiK).
+Thank you to everyone who reported issues fixed in this release: Mahdi Amirimatin (@amirimatin), @yaserdashti and Dickson Wu (@DicksonWu654, SEAL & CertiK).
 
 ### v0.11.1 21/03/2026
 - Feature: Added `lshell setup-system` to provision logging paths/permissions and user/group wiring for deployments.

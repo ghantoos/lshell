@@ -48,8 +48,15 @@ cannot turn an accepted word into another path or another command. As a conseque
 Commands that only exist inside bash are no longer available, in both modes, even
 when listed in `allowed`: for example `eval`, `exec`, `set` and `wait`. lshell provides
 `umask` (display only), `unset` and `unalias` itself when they are allowed.
+In `bash_compat`, an allowed name runs the program with that name, not the builtin.
 
 `help`, `history`, `jobs` and `lshow` can start a pipeline, as in `history | grep ssh`.
+
+### Login scripts
+
+`login_script` follows the rules of a typed command, in both modes. The script must be
+listed in `allowed`. If it starts other programs, which used to work, list it in
+`allowed_shell_escape` instead. Otherwise these programs give "Permission denied".
 
 ## Security Outcome
 

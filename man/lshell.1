@@ -589,6 +589,17 @@ keys and unsupported placeholders are rejected during configuration parsing.
 define the script to run at user login. This script is executed in a child shell
 process, so shell state changes there (for example \fBumask\fR) do not persist
 in the lshell parent process.
+
+The script follows the rules of a typed command. It must be listed in \fIallowed\fR,
+and it can only start other programs when it is listed in \fIallowed_shell_escape\fR,
+which also allows it. Users can then run it at any time, so make sure that they
+cannot write to it.
+.RS
+.nf
+login_script         : '/etc/lshell/login.sh'
+allowed_shell_escape : ['/etc/lshell/login.sh']
+.fi
+.RE
 .TP
 .I disable_exit
 disable user exit, this could be useful when lshell is spawned from another

@@ -45,6 +45,20 @@ class TestIncludeDirectory(LshellTestCase):
         """The included restriction replaces the main one."""
         self.assertNotIn("$ reached\n", self.session().stdout)
 
+    def test_backup_files_are_ignored(self):
+        """An editor or a package manager keeps old permissions in them."""
+        for suffix in (".bak", "~", ".dpkg-old", ".rpmsave"):
+            self.include(f"50-users.conf{suffix}", "[default]\nallowed : ['echo']\n")
+        self.assertNotIn("$ reached\n", self.session().stdout)
+        self.assertNotIn(".bak", self.policy_show().stdout)
+
+    def test_directory_without_a_wildcard(self):
+        """A plain directory selects its files, and a prefix the names it starts."""
+        for value in (f"{self.include_dir}/", f"{self.include_dir}/50-"):
+            with self.subTest(value=value):
+                self.settings = self.config(global_options=f"include_dir : {value}")
+                self.assertNotIn("$ reached\n", self.session().stdout)
+
     def test_directories_and_dangling_links_are_ignored(self):
         """They contain no configuration."""
         os.mkdir(os.path.join(self.include_dir, "old.conf"))

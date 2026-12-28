@@ -57,8 +57,11 @@ def include_files(include_dir):
     if os.path.isdir(directory):
         os.listdir(directory)
 
+    # Without a wildcard, the value is a directory or the start of file names.
+    has_wildcard = any(char in include_dir for char in "*?[")
+    pattern = include_dir if has_wildcard else f"{include_dir}*"
     files = []
-    for path in glob.glob(f"{include_dir}*"):
+    for path in glob.glob(pattern):
         if os.path.isdir(path):
             continue
         with contextlib.suppress(FileNotFoundError):  # a dangling link

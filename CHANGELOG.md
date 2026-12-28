@@ -23,6 +23,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
+- Security: `include_dir : /etc/lshell.d/*.conf` only loads files that end in `.conf`. It also loaded backups such as `a.conf.bak`, `a.conf~` and `a.conf.dpkg-old`, with the permissions they contain. Rename any other file you want to keep.
 - Security: When several `[grp:...]` sections apply to a user, sessions give the highest priority to the primary group, then to the lowest group number, as `policy-show` reported. Sessions ignored which group was the primary one: check users who have several groups with a section.
 - Security: The path and file-extension policies are checked on the exact words that a command receives, in both executor modes and for `sudo`. A quoted name such as `'$X'` is the name of a file, not the value of a variable.
 - Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.

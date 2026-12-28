@@ -205,6 +205,8 @@ include a directory containing multiple configuration files.
 These files can only contain default/user/group configuration. The
 global configuration will only be loaded from the default configuration
 file. This variable will be expanded (e.g. /path/*.conf).
+Without a wildcard, every file of the directory (e.g. /path/) is loaded, including
+backup files.
 Users of lshell must be able to read the directory and these files: a session does
 not start when one of them cannot be read.
 

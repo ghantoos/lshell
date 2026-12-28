@@ -54,12 +54,12 @@ class TestExampleConfiguration(LshellTestCase):
         """foo can list /usr but not /usr/local, and bar cannot use pwd."""
         for name in ("man/lshell.1", "README.md"):
             with self.subTest(name=name):
-                foo = self.session(self.example(name), "foo")
-                self.assertIn(f"$ {self.home}\n", foo)
-                self.assertIn('lshell: forbidden path: "/usr/local/"', foo)
-                self.assertRegex(foo, r"\$ .*/usr\b.*\n")
-                bar = self.session(self.example(name), "bar")
-                self.assertIn('lshell: forbidden command: "pwd"', bar)
+                output = self.session(self.example(name), "foo")
+                self.assertIn(f"$ {self.home}\n", output)
+                self.assertIn('lshell: forbidden path: "/usr/local/"', output)
+                self.assertRegex(output, r"\$ .*/usr\b.*\n")
+                output = self.session(self.example(name), "bar")
+                self.assertIn('lshell: forbidden command: "pwd"', output)
 
 
 if __name__ == "__main__":

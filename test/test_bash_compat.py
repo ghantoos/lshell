@@ -258,7 +258,6 @@ class TestBashFeatures(ExpandedWordsTestCase):
         self.assertIn("$ FROM_SCRIPT\n", self.session("./script", allowed="['./script']"))
 
 
-
 class TestBashBuiltins(ExpandedWordsTestCase):
     """Policy allows programs. Bash has other commands with the same names."""
 

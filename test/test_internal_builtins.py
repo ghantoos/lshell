@@ -67,6 +67,22 @@ class TestInternalBuiltins(LshellTestCase):
                     self.assert_nothing_ran(output)
                     self.assertIn("command not found", output)
 
+    def test_source_does_not_run_commands(self):
+        """bash would run the whole file."""
+        for executor in EXECUTORS:
+            for line in (
+                "source ./script",
+                "source ./script | cat",
+                "true | source ./script",
+                "source ./script &\nsleep 0.2",
+                "echo $(source ./script)",
+                "echo `source ./script`",
+            ):
+                with self.subTest(executor=executor, line=line):
+                    output = self.session(f"{line}\necho done", executor)
+                    self.assert_nothing_ran(output)
+                    self.assertIn("$ done\n", output)
+
     def test_over_ssh(self):
         """overssh can list jobs."""
         for executor in EXECUTORS:

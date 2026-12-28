@@ -37,6 +37,8 @@ class TestNoexecPerCommand(LshellTestCase):
                 f"env echo $({ESCAPE})",
                 f"env cat <({ESCAPE})",
                 f"env true; {ESCAPE}",
+                f"echo $(LD_PRELOAD= {ESCAPE})",
+                f"true | LD_PRELOAD= {ESCAPE}",
             ):
                 with self.subTest(executor=executor, line=line):
                     self.assertNotIn("ESCAPED", self.session(line, executor))

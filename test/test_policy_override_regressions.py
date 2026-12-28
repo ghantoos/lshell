@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test.support import LshellTestCase
+
 from lshell import builtincmd
 from lshell import sec
 from lshell import variables
@@ -27,6 +29,7 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "LSHELL_SESSION_DIR",
         "SSH_CLIENT",
         "BASH_ENV",
+        "BASHOPTS",
     )
 
     def test_export_refuses_forbidden_variables(self):
@@ -43,6 +46,17 @@ class TestForbiddenEnvironment(unittest.TestCase):
         for name in ("FOO", "LPS1", "MY_HOME", "SSH_AUTH_SOCK"):
             with self.subTest(name=name):
                 self.assertFalse(variables.is_forbidden_environment_variable(name))
+
+
+class TestEnvironmentOfSessions(LshellTestCase):
+    """The environment does not carry options."""
+
+    def test_lshell_args_is_ignored(self):
+        """It used to add options to those of the administrator."""
+        options = "['--allowed', '[\"id\"]']"
+        result = self.run_lshell("id\necho done", env={"LSHELL_ARGS": options})
+        self.assertNotIn("uid=", result.stdout)
+        self.assertIn("$ done\n", result.stdout)
 
 
 class TestBarewordPathPolicy(unittest.TestCase):

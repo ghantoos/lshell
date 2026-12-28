@@ -67,7 +67,14 @@ class TestExpandedPaths(ExpandedWordsTestCase):
             "echo $(cd link; cat passwd)",
             "true && cat $(echo li)nk/passwd",
             "echo x | cat - $(echo li)nk/passwd",
+            "cat {x,x/x}/../../outside/passwd",
+            "cat x/$1../../outside/passwd",
+            "cat $'\\x2e\\x2e/outside/passwd'",
+            "cat [^x]*/passwd",
+            "export BASHOPTS=dotglob\ncat *idden/passwd",
         ]
+        self.write("x/x/file")
+        os.symlink(self.outside, os.path.join(self.home, ".hidden"))
         for executor in EXECUTORS:
             for line in lines:
                 with self.subTest(executor=executor, line=line):

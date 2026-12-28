@@ -97,6 +97,20 @@ class TestLiteralArguments(LshellTestCase):
                 )
                 self.assertEqual(result.stdout.count("INSIDE"), 2, result.stdout)
 
+    def test_quoted_patterns_are_names(self):
+        """Quotes turn wildcards, lists and "~" into ordinary characters."""
+        names = ("with space", "{a,b}", "a*b", "[x]", "~")
+        for name in names:
+            self.write(name, f"content of {name}\n")
+        for executor in EXECUTORS:
+            output = self.run_lshell(
+                "\n".join(f"cat '{name}'" for name in names),
+                config=self.config(runtime_executor=executor),
+            ).stdout
+            for name in names:
+                with self.subTest(executor=executor, name=name):
+                    self.assertIn(f"content of {name}\n", output)
+
     def test_source_expands_unquoted_variables(self):
         """The session expands them before the command runs."""
         self.write("docs/env", "export NAME=loaded\n")

@@ -21,6 +21,7 @@ from lshell import messages
 from lshell import sec
 from lshell import transfer
 from lshell import completion
+from lshell import configured_files
 from lshell import variables
 from lshell.config import diagnostics as policy_mode
 from lshell import audit
@@ -377,15 +378,7 @@ class ShellCmd(cmd.Cmd, object):
 
         self.preloop()
         if self.use_rawinput and self.completekey:
-            try:
-                readline.read_history_file(self.conf["history_file"])
-            except IOError:
-                # if history file does not exist
-                try:
-                    open(self.conf["history_file"], "w").close()
-                    readline.read_history_file(self.conf["history_file"])
-                except IOError:
-                    pass
+            self._read_history()
             readline.set_history_length(self.conf["history_size"])
             readline.set_completer_delims(
                 readline.get_completer_delims().replace("-", "")
@@ -484,12 +477,42 @@ class ShellCmd(cmd.Cmd, object):
                     readline.set_completer(self.old_completer)
                 except ImportError:
                     pass
+            self._write_history()
+
+    def _history_path(self):
+        """Return the file to open, or None when a user made it a forbidden link."""
+        path = configured_files.resolve(self.conf["history_file"], self.conf)
+        if path is None:
+            self.log.error(
+                f"WARN: history file {self.conf['history_file']} is a link to a "
+                "forbidden path\n"
+            )
+        return path
+
+    def _read_history(self):
+        path = self._history_path()
+        if path is None:
+            return
+        try:
+            readline.read_history_file(path)
+        except IOError:
+            # if history file does not exist
             try:
-                readline.write_history_file(self.conf["history_file"])
+                open(path, "w").close()
+                readline.read_history_file(path)
             except IOError:
-                self.log.error(
-                    f"WARN: couldn't write history to file {self.conf['history_file']}\n"
-                )
+                pass
+
+    def _write_history(self):
+        path = self._history_path()
+        if path is None:
+            return
+        try:
+            readline.write_history_file(path)
+        except IOError:
+            self.log.error(
+                f"WARN: couldn't write history to file {self.conf['history_file']}\n"
+            )
 
     def complete(self, text, state):
         """Return the next possible completion for 'text'.

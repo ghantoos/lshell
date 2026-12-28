@@ -458,6 +458,10 @@ set the history filename. A wildcard can be used:
 .BR \ \ \ \ %u
 -> username (e.g. '/home/%u/.lhistory')
 .RE
+
+The file is not used when it is a link that leaves the directories of
+\fIpath\fR, unless the link belongs to root. The same goes for the files of
+\fIenv_vars_files\fR.
 .TP
 .I intro
 set the introduction to print at login

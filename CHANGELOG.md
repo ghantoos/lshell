@@ -33,6 +33,8 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: `jobs` and the other builtins of `lshell` never start a program or a bash builtin with the same name. `true | jobs -x id` ran `id`.
 - Security: In `bash_compat`, `$((...))` only accepts numbers, variable names and operators once it is expanded. Array subscripts are refused, because bash runs the commands they contain.
 - Security: An `allowed` entry with arguments (`'cat docs/a.txt'`) no longer allows a program that has this text as its name. The same goes for `overssh` and `sudo_commands`. If the name of a program contains a space, write it as in a command line: `'/opt/my\\ tool'`.
+- Security: The history file and the files of `env_vars_files` are ignored when a user replaces them, or a directory above them, by a link that leaves the allowed paths. Links that belong to root still work.
+- Runtime: A relative link used as history file works from any directory.
 - Breaking: A session no longer starts when a file selected by `include_dir` cannot be read by the user. Such files were ignored, with the restrictions they contain.
 - Security: `max_sessions_per_user` keeps its records in a directory per user. The first user to log in no longer locks out the others.
 - Security: `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.

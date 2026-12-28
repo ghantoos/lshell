@@ -5,14 +5,11 @@ set -euo pipefail
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y \
   build-essential \
-  debhelper \
-  dh-python \
   dpkg-dev \
   fakeroot \
-  lintian \
-  pybuild-plugin-pyproject \
-  python3-all \
-  python3-setuptools
+  lintian
+# Everything else comes from Build-Depends in debian/control.
+DEBIAN_FRONTEND=noninteractive apt-get build-dep -y /app
 
 WORKDIR="/tmp/lshell-deb-src"
 OUTDIR="/app/build/deb"

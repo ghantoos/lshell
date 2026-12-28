@@ -46,6 +46,18 @@ class TestPackageVersion(unittest.TestCase):
         self.assertIn("%config(noreplace) %{_sysconfdir}/lshell.conf", files)
         self.assertNotIn("%{_prefix}/etc", files)
 
+    def test_deb_build_dependencies(self):
+        """The build backend of pyproject.toml must be in Build-Depends."""
+        backends = re.search(r"^requires = \[(.*?)\]", read("pyproject.toml"), re.M | re.S)[1]
+        depends = re.search(r"^Build-Depends:(.*?)^\S", read("debian", "control"), re.M | re.S)[1]
+        for name in re.findall(r"\"([a-z]+)", backends):
+            if name != "wheel":  # python3-setuptools builds wheels itself
+                self.assertIn(f"python3-{name}", depends)
+        self.assertIn("dh-python", depends)
+        script = read("debian", "scripts", "debian-deb-build.sh")
+        self.assertIn("apt-get build-dep", script)
+        self.assertNotIn("python3-setuptools", script)
+
     def test_deb_version_uses_the_same_form(self):
         """The version in debian/changelog is replaced when the package is built."""
         script = read("debian", "scripts", "debian-deb-build.sh")

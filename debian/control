@@ -2,7 +2,12 @@ Source: lshell
 Section: shells
 Priority: optional
 Maintainer: Ignace Mouzannar <mouzannar@gmail.com>
-Build-Depends: debhelper-compat (= 13), python3 (>= 3.10), pybuild-plugin-pyproject
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-python,
+ pybuild-plugin-pyproject,
+ python3 (>= 3.10),
+ python3-setuptools
 X-Python3-Version: >= 3.10
 Standards-Version: 3.9.7
 Homepage: https://github.com/ghantoos/lshell

@@ -11,17 +11,22 @@ from lshell import variables
 from lshell.config.runtime import CheckConfig
 
 
-class TestConfigReload(LshellTestCase):
-    """A changed configuration file is applied to running sessions."""
+class ReloadTestCase(LshellTestCase):
+    """Edit the configuration of a session."""
 
     def change(self, path, old, new):
         """Edit the configuration and make sure its time stamp changes."""
+        mtime = os.path.getmtime(path)
         with open(path, encoding="utf-8") as handle:
             content = handle.read()
         self.assertIn(old, content)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(content.replace(old, new))
-        os.utime(path, (1, 1))
+        os.utime(path, (1, mtime - 10))
+
+
+class TestConfigReload(ReloadTestCase):
+    """A changed configuration file is applied to running sessions."""
 
     def ask(self, child, line):
         """Run a line and return its output."""
@@ -77,6 +82,102 @@ class TestConfigReload(LshellTestCase):
             with open(os.path.join(directory, name), encoding="utf-8") as handle:
                 content += handle.read()
         self.assertIn('CMD: "echo second"', content)
+
+
+class TestRelativePaths(ReloadTestCase):
+    """A reload finds the files of the administrator, not those of the user."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = os.path.join(self.tempdir, "secret")
+        os.mkdir(self.secret)
+        with open(os.path.join(self.secret, "file"), "w", encoding="utf-8") as handle:
+            handle.write("SECRET\n")
+        os.mkdir(os.path.join(self.home, "work"))
+
+    def reload_in_work(self, *arguments, cwd=None, logpath=None, **options):
+        """Start a session, change directory and reload. Return a function to run lines."""
+        config = self.config(**options)
+        if logpath:
+            self.change(config, f"logpath : {self.tempdir}", f"logpath : {logpath}")
+        child = self.spawn_lshell(*arguments, config=config, cwd=cwd or self.home)
+        child.sendline("cd work")
+        child.expect_exact("P:~/work$ ")
+        self.change(config, "warning_counter : 20", "warning_counter : 15")
+
+        def ask(line):
+            child.sendline(line)
+            child.expect_exact("P:~/work$ ")
+            return child.before
+
+        ask("true")
+        return ask
+
+    def test_path(self):
+        """A link with the name of an entry does not add its target."""
+        for name in ("docs", "wild1", "more"):
+            os.symlink(self.secret, os.path.join(self.home, "work", name))
+        for arguments, options in (
+            ((), {"path": "['docs']"}),
+            ((), {"path": "['wild*']"}),
+            ((), {"path": "['/usr'] + ['more']"}),
+            (("--path", "['docs']"), {}),
+        ):
+            with self.subTest(arguments=arguments, options=options):
+                ask = self.reload_in_work(*arguments, **options)
+                self.assertNotIn("SECRET\r\n", ask(f"cat {self.secret}/file"))
+
+    def test_path_still_applies(self):
+        """The entries keep the meaning they had when the session started."""
+        shared = os.path.join(self.tempdir, "shared")
+        os.mkdir(shared)
+        with open(os.path.join(shared, "file"), "w", encoding="utf-8") as handle:
+            handle.write("SHARED\n")
+        for path in ("['shared']", "['sha*']", "['/usr'] + ['shared']"):
+            with self.subTest(path=path):
+                ask = self.reload_in_work(path=path, cwd=self.tempdir)
+                self.assertIn("SHARED\r\n", ask(f"cat {shared}/file"))
+        ask = self.reload_in_work(path="['/'] - ['secret']", cwd=self.tempdir)
+        self.assertIn("SHARED\r\n", ask(f"cat {shared}/file"))
+        self.assertNotIn("SECRET\r\n", ask(f"cat {self.secret}/file"))
+
+    def test_empty_path_entry(self):
+        """It does not stand for the directory where lshell was started."""
+        ask = self.reload_in_work(path="['']", cwd=self.tempdir)
+        self.assertNotIn("SECRET\r\n", ask(f"cat {self.secret}/file"))
+
+    def test_include_dir(self):
+        """Files of the user must not become part of the policy."""
+        os.mkdir(os.path.join(self.tempdir, "conf.d"))
+        with open(
+            os.path.join(self.tempdir, "conf.d", "a.conf"), "w", encoding="utf-8"
+        ) as handle:
+            handle.write("[default]\nallowed : ['true', 'expr']\n")
+        self.write("work/conf.d/a.conf", "[default]\nallowed : ['true', 'echo']\n")
+        ask = self.reload_in_work(
+            allowed="['true']",
+            global_options="include_dir : conf.d/*.conf",
+            cwd=self.tempdir,
+        )
+        self.assertNotIn("\r\nreached\r\n", ask("echo reached"))
+        self.assertIn("\r\n42\r\n", ask("expr 40 + 2"))
+
+    def test_logpath(self):
+        """The log stays where the administrator reads it."""
+        os.mkdir(os.path.join(self.tempdir, "logs"))
+        os.mkdir(os.path.join(self.home, "work", "logs"))
+        ask = self.reload_in_work(logpath="logs", cwd=self.tempdir)
+        ask("echo reached")
+        self.assertEqual(os.listdir(os.path.join(self.home, "work", "logs")), [])
+        self.assertNotEqual(os.listdir(os.path.join(self.tempdir, "logs")), [])
+
+    def test_allowed_cmd_path(self):
+        """Programs of the user do not become allowed."""
+        self.write("bin/tool", "#!/bin/sh\necho TOOL\n", 0o755)
+        self.write("work/bin/other", "#!/bin/sh\necho OTHER\n", 0o755)
+        ask = self.reload_in_work(allowed_cmd_path="['bin']")
+        self.assertNotIn("OTHER\r\n", ask("other"))
+        self.assertIn("TOOL\r\n", ask("tool"))
 
 
 class TestInvalidReload(LshellTestCase):

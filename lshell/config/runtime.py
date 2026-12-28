@@ -329,7 +329,7 @@ class CheckConfig:
         else:
             logfilename = getuser()
 
-        log_directory = self.conf["logpath"]
+        log_directory = os.path.join(self.conf["start_directory"], self.conf["logpath"])
 
         if self.conf["loglevel"] > 0:
             try:
@@ -373,7 +373,7 @@ class CheckConfig:
         if "include_dir" in self.conf:
             try:
                 self.conf["include_dir_conf"] = resolve.include_files(
-                    self.conf["include_dir"]
+                    self.conf["include_dir"], self.conf["start_directory"]
                 )
                 resolve.read_files(self.config, self.conf["include_dir_conf"])
             except OSError as exception:
@@ -426,6 +426,7 @@ class CheckConfig:
                 expand_all_value=self.expand_all,
                 on_error=self._merge_error,
                 on_missing_remove=self._on_minusplus_remove_missing,
+                start_directory=self.conf["start_directory"],
             )
 
     def _warn_unknown_options(self, section):
@@ -456,6 +457,7 @@ class CheckConfig:
             extra=extra,
             parse_value=self._parse_config_value,
             on_missing_remove=self._on_minusplus_remove_missing,
+            start_directory=self.conf["start_directory"],
         )
 
     def expand_all(self):
@@ -715,6 +717,8 @@ class CheckConfig:
         # add all commands present in allowed_cmd_path if specified
         if self.conf["allowed_cmd_path"]:
             for path in self.conf["allowed_cmd_path"]:
+                # lshell starts in the home, but a reload can happen anywhere.
+                path = os.path.join(self.conf["home_path"], path)
                 try:
                     items = os.listdir(path)
                 except OSError as exception:

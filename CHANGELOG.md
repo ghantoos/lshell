@@ -41,6 +41,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
 - Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
 - Runtime: A command allowed by its full path (`/usr/bin/id`) also runs without arguments. It was refused with "forbidden path".
+- Runtime: Tab escapes spaces, quotes and other special characters in file names, follows the quotes that were typed, and completes `cd` in the same way. A name with `&` could start a background job.
 - Runtime: `clear` clears the terminal. It did nothing.
 - Runtime: `cd` writes its errors to the standard error and returns 1. It returned the number of the system error, such as 2 or 20.
 - Runtime: Typing `EOF` no longer ends the session. Ctrl+D does.

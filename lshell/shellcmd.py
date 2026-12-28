@@ -497,10 +497,9 @@ class ShellCmd(cmd.Cmd, object):
         Otherwise try to call complete_<command> to get list of completions.
         """
         if state == 0:
-            origline = readline.get_line_buffer()
-            line = origline.lstrip()
-            # in case '|', ';', '&' used, take last part of line to complete
-            line = re.split(r"&|\||;", line)[-1].lstrip()
+            # Only what is before the cursor matters.
+            origline = readline.get_line_buffer()[: readline.get_endidx()]
+            line = completion.last_command(origline)
             stripped = len(origline) - len(line)
             begidx = readline.get_begidx() - stripped
             endidx = readline.get_endidx() - stripped

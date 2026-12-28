@@ -14,6 +14,7 @@ from lshell import messages
 from lshell import utils
 from lshell import audit
 from lshell import bashwords
+from lshell import transfer
 
 EXTENSION_RESTRICTION_EXEMPT_COMMANDS = {"cd", "clear", "fg", "bg", "ls"}
 MAX_WILDCARD_MATCHES = 4096
@@ -229,6 +230,12 @@ def path_allowed(path, conf):
     )
 
 
+def path_roots(conf):
+    """Return the only directories that the user may reach, or [] without a limit."""
+    roots = _split_path_acl_entries(conf["path"][0])
+    return [] if os.sep in roots else roots
+
+
 def _format_path_for_message(path):
     """Format path in user-facing messages with historical trailing-slash behavior."""
     if os.path.isdir(path) and not path.endswith("/"):
@@ -311,6 +318,7 @@ def _paths_received_by_commands(line):
     paths = []
     for segment in utils.split_commands(line):
         command = None
+        received = []
         for word in bashwords.split_words(segment):
             if not word.redirection and command is None:
                 if not _is_assignment_word(word.text()):
@@ -322,8 +330,12 @@ def _paths_received_by_commands(line):
             for argument in bashwords.expand(word):
                 if word.redirection and argument == os.devnull:
                     continue
+                if not word.redirection:
+                    received.append(argument)
                 values = [argument] if word.redirection else _argument_path_tokens(argument)
                 paths += [_safe_realpath(value) or "/" for value in values if value]
+        if transfer.hides_rsync_arguments([command or "", *received]):
+            raise bashwords.UnpredictableWord("rsync arguments read from its input")
     return paths
 
 

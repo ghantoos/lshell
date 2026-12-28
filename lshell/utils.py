@@ -378,8 +378,12 @@ def _consume_env_var(text, start, support_advanced_braced=True):
     return None, 1
 
 
-def expand_vars_quoted(line, support_advanced_braced=True):
-    """Expand environment variables while preserving single-quoted literals."""
+def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
+    """Expand environment variables while preserving single-quoted literals.
+
+    With literal, "$" and backslashes in the values stay as they are when bash expands
+    the result: a value cannot name another variable.
+    """
     if not line:
         return line
 
@@ -421,6 +425,8 @@ def expand_vars_quoted(line, support_advanced_braced=True):
                 line, i, support_advanced_braced=support_advanced_braced
             )
             if replacement is not None:
+                if literal:
+                    replacement = re.sub(r"([$\\])", r"\\\1", replacement)
                 expanded.append(replacement)
                 i += consumed
                 continue
@@ -552,7 +558,14 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
                 f"lshell: forbidden environment variable: {var}"
             )
     elif executable == "source":
-        retcode = builtincmd.cmd_source(argument)
+        # cmd_source expands the name once more: check the file that it opens.
+        path = os.path.expandvars(argument.strip().strip("'").strip('"'))
+        path = os.path.realpath(os.path.expanduser(path))
+        if sec.path_allowed(path, conf):
+            retcode = builtincmd.cmd_source(argument)
+        else:
+            _, shell_context.conf = sec.warn_count("path", path, conf)
+            retcode = 126
     elif executable == "fg":
         retcode = builtincmd.cmd_bg_fg(executable, argument)
     elif executable == "bg":
@@ -727,7 +740,7 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
         # Expand variables at execution time for each segment so assignment-only
         # commands earlier in a chain affect later commands (e.g. `A=1 && echo $A`).
         pipeline_parts = [
-            expand_vars_quoted(part, support_advanced_braced=False)
+            expand_vars_quoted(part, support_advanced_braced=False, literal=True)
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)

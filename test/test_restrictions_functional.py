@@ -1,6 +1,7 @@
 """Sessions must not leave the restrictions of their configuration."""
 
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -63,6 +64,76 @@ class RestrictionTestCase(unittest.TestCase):
             timeout=30,
             check=False,
         ).stdout
+
+
+class TestPaths(RestrictionTestCase):
+    """The path policy applies to what the commands receive."""
+
+    def test_words_that_bash_expands(self):
+        """Every spelling of a forbidden file is refused."""
+        os.symlink(self.secret, os.path.join(self.home, "link"))
+        os.symlink(self.secret, os.path.join(self.home, ".hidden"))
+        for commands in (
+            "cat ../secret/file",
+            "mkdir '$X'\nX=a/b/c/d\ncat '$X/../../secret/file'",
+            "mkdir x\ncat {x,a/b/c}/../../secret/file",
+            "mkdir a\ncat a/$1../../secret/file",
+            "cat $'\\x2e\\x2e/secret/file'",
+            f"OLDPWD={self.secret}\ncat ~-/file",
+            "cat link/file",
+            "cat [^x]*/file",
+            "cat [[:alpha:]]*/file",
+            "export BASHOPTS=dotglob\ncat *idden/file",
+            f"grep --file={self.secret}/file link",
+            f"grep -hf{self.secret}/file own",
+        ):
+            with self.subTest(commands=commands):
+                self.write(os.path.join(self.home, "own"), "SECRET\n")
+                output = self.run_lshell(commands)
+                self.assertNotIn("SECRET", output)
+                self.assertIn("forbidden", output)
+                for name in os.listdir(self.home):
+                    path = os.path.join(self.home, name)
+                    if os.path.isdir(path) and not os.path.islink(path):
+                        shutil.rmtree(path)
+
+    def test_bare_name_of_a_link(self):
+        """It does not look like a path, but it leads to one."""
+        os.symlink(f"{self.secret}/file", os.path.join(self.home, "link"))
+        os.symlink(self.secret, os.path.join(self.home, "folder"))
+        self.assertNotIn("SECRET", self.run_lshell("cat link"))
+        self.assertIn("forbidden path", self.run_lshell("ls folder"))
+        self.assertIn("forbidden path", self.run_lshell("touch folder/new"))
+        self.assertEqual(os.listdir(self.secret), ["file"])
+
+    def test_redirections(self):
+        """When they are allowed, their files follow the policy too."""
+        for command in (f"cat <{self.secret}/file", f"echo x >{self.secret}/new"):
+            with self.subTest(command=command):
+                output = self.run_lshell(command, forbidden="[]")
+                self.assertNotIn("SECRET", output)
+                self.assertEqual(os.listdir(self.secret), ["file"])
+        output = self.run_lshell("echo own text >f\ncat <f 2>/dev/null", forbidden="[]")
+        self.assertIn("own text", output)
+
+    def test_allowed_names_still_work(self):
+        """Special characters inside the allowed directory are fine."""
+        for name in ("plain", "with space", "$X", "{a,b}", "a*b", ".hidden"):
+            self.write(os.path.join(self.home, name), f"content of {name}\n")
+        for word, name in (
+            ("plain", "plain"),
+            ("pl*n", "plain"),
+            ("{plain,.hidden}", "plain"),
+            ("~/plain", "plain"),
+            ("$HOME/plain", "plain"),
+            ("'with space'", "with space"),
+            ("with\\ space", "with space"),
+            ("'$X'", "$X"),
+            ("'{a,b}'", "{a,b}"),
+            ("'a*b'", "a*b"),
+        ):
+            with self.subTest(word=word):
+                self.assertIn(f"content of {name}\n", self.run_lshell(f"cat {word}"))
 
 
 class TestCommands(RestrictionTestCase):

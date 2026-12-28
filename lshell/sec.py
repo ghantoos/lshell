@@ -13,6 +13,7 @@ import glob
 from lshell import messages
 from lshell import utils
 from lshell import audit
+from lshell import bashwords
 
 EXTENSION_RESTRICTION_EXEMPT_COMMANDS = {"cd", "clear", "fg", "bg", "ls"}
 MAX_WILDCARD_MATCHES = 4096
@@ -219,6 +220,15 @@ def _is_path_allowed(candidate, allowed_roots, denied_roots):
     return best_allow > best_deny
 
 
+def path_allowed(path, conf):
+    """Return True when the path policy allows a resolved path."""
+    return _is_path_allowed(
+        path,
+        _split_path_acl_entries(conf["path"][0]),
+        _split_path_acl_entries(conf["path"][1]),
+    )
+
+
 def _format_path_for_message(path):
     """Format path in user-facing messages with historical trailing-slash behavior."""
     if os.path.isdir(path) and not path.endswith("/"):
@@ -237,6 +247,84 @@ def _looks_like_path_token(token):
     if any(char in token for char in ["*", "?", "[", "]"]):
         return True
     return False
+
+
+def _grouped_option_values(argument):
+    """Return the paths that may follow grouped short options, as in -xzfNAME.
+
+    lshell does not know which letters take a value, so only text that can name a
+    file is returned: `sed -es/a/b/` contains no path.
+    """
+    if not argument.startswith("-") or argument.startswith("--"):
+        return []
+    values = []
+    for index in range(3, len(argument)):
+        if not argument[index - 1].isalnum():
+            break
+        value = argument[index:]
+        if not value.strip("/"):
+            continue
+        parent = os.path.dirname(value)
+        may_be_created = (
+            value.startswith(("/", "."))
+            and not value.endswith("/")
+            and parent.strip("/")
+            and os.path.isdir(parent)
+        )
+        if may_be_created or os.path.lexists(value):
+            values.append(value)
+    return values
+
+
+def _argument_path_tokens(argument):
+    """Return the parts of a command argument that must pass the path policy.
+
+    Besides path-looking text, any name that exists on disk is checked: a bare name
+    can be a symlink, or a denied subdirectory.
+    """
+    values = []
+    if "=" in argument:  # --file=NAME, if=NAME
+        values.append(argument.split("=", 1)[1])
+    if argument.startswith("-") and not argument.startswith("--"):  # -fNAME
+        values.append(argument[2:])
+    # A lone "/" attached to an option is a delimiter, as in `cut -d/`.
+    values = [value for value in values if value != "/"]
+
+    tokens = [argument] if _looks_like_path_token(argument) else []
+    values += _grouped_option_values(argument)
+    if not argument.startswith("-"):
+        values.append(argument)
+    return tokens + [
+        value
+        for value in values
+        if value not in tokens
+        and (_looks_like_path_token(value) or os.path.lexists(value))
+    ]
+
+
+def _paths_received_by_commands(line):
+    """Return the paths that the commands of a line get from bash.
+
+    Raise bashwords.UnpredictableWord when bash could make something else of a word.
+    """
+    line = utils.expand_vars_quoted(line, support_advanced_braced=False, literal=True)
+    paths = []
+    for segment in utils.split_commands(line):
+        command = None
+        for word in bashwords.split_words(segment):
+            if not word.redirection and command is None:
+                if not _is_assignment_word(word.text()):
+                    command = word.text()
+                continue
+            # The value given to export is not a path that lshell or bash opens.
+            if word.opaque or (command == "export" and not word.redirection):
+                continue
+            for argument in bashwords.expand(word):
+                if word.redirection and argument == os.devnull:
+                    continue
+                values = [argument] if word.redirection else _argument_path_tokens(argument)
+                paths += [_safe_realpath(value) or "/" for value in values if value]
+    return paths
 
 
 def _path_tokens_from_line(line):
@@ -305,6 +393,19 @@ def check_path(line, conf, completion=None, ssh=None, strict=None):
                         "path", message_path, conf, strict=strict, ssh=ssh
                     )
                 return 1, conf
+
+    try:
+        refused = [
+            _format_path_for_message(path)
+            for path in _paths_received_by_commands(line)
+            if not _is_path_allowed(path, allowed_roots, denied_roots)
+        ]
+    except (bashwords.UnpredictableWord, OSError, ValueError) as exception:
+        refused = [str(exception)]
+    if refused:
+        if not completion:
+            ret, conf = warn_count("path", refused[0], conf, strict=strict, ssh=ssh)
+        return 1, conf
 
     if not completion:
         current_dir = os.path.realpath(os.getcwd())

@@ -478,6 +478,14 @@ class TestFunctions(unittest.TestCase):
         userconf = CheckConfig(self.args).returnconf()
         self.assertIn("lshow", userconf["allowed"])
 
+    def test_allowed_option_must_be_a_list(self):
+        """U47 | a scalar --allowed value is refused, as it is in the config file."""
+        for value in ("1", "'ls'", "{'ls': 1}"):
+            with self.subTest(value=value):
+                with self.assertRaises(SystemExit) as exc:
+                    CheckConfig(self.args + [f"--allowed={value}"]).returnconf()
+                self.assertEqual(exc.exception.code, 1)
+
     def test_removed_policy_commands_cli_option_is_rejected(self):
         """U46 | removed --policy_commands CLI option should be rejected."""
         args = self.args + ["--policy_commands=0"]

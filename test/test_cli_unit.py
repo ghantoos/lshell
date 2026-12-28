@@ -30,7 +30,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return the minimal config expected by cli.main()."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": "/tmp/lshell.conf"}
 
         env_patch = {}
         if env_value is not None:
@@ -46,19 +46,9 @@ class TestCliArgs(unittest.TestCase):
 
         return captured["args"]
 
-    def test_main_appends_valid_lshell_args_from_env(self):
-        """Append safely parsed list arguments from LSHELL_ARGS env var."""
-        args = self._run_main_and_capture_args("['--config', '/tmp/lshell.conf']")
-        self.assertEqual(args, ["--quiet=1", "--config", "/tmp/lshell.conf"])
-
-    def test_main_ignores_invalid_or_unsafe_lshell_args_env(self):
-        """Ignore malformed, non-sequence, or non-string entries in LSHELL_ARGS."""
-        invalid_values = [
-            "__import__('os').system('id')",
-            "'--config'",
-            "['--config', 123]",
-        ]
-        for value in invalid_values:
+    def test_main_ignores_lshell_args_from_env(self):
+        """Users control the environment, so it must not carry options."""
+        for value in ("['--config', '/tmp/lshell.conf']", "['--allowed', 'all']", "x"):
             with self.subTest(value=value):
                 args = self._run_main_and_capture_args(value)
                 self.assertEqual(args, ["--quiet=1"])

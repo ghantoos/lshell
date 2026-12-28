@@ -252,6 +252,10 @@ set environment variables (optional)
 .TP
 .I env_vars_files
 specify a list of files containing environment variables (optional)
+
+Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
+HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
+\fBexport\fR and assignments.
 .TP
 .I forbidden
 a list of forbidden characters or commands

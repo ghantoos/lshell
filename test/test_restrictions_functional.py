@@ -65,6 +65,19 @@ class RestrictionTestCase(unittest.TestCase):
 class TestCommands(RestrictionTestCase):
     """Only allowed commands run."""
 
+    def test_environment_does_not_carry_options(self):
+        """LSHELL_ARGS used to add options to those of the administrator."""
+        output = self.run_lshell("id", env={"LSHELL_ARGS": "['--allowed', '[\"id\"]']"})
+        self.assertNotIn("uid=", output)
+
+    def test_variables_that_lshell_or_bash_read(self):
+        """Neither export nor an assignment can change them."""
+        for name in ("HOME", "SHELL", "LSHELL_ARGS", "PYTHONPATH", "BASHOPTS", "BASH_FUNC_ls"):
+            for command in (f"export {name}=/x", f"{name}=/x"):
+                with self.subTest(command=command):
+                    output = self.run_lshell(f'{command}\necho "value=${name}"')
+                    self.assertNotIn("value=/x", output)
+
     def test_one_command_is_one_log_line(self):
         """A line break in a command must not add a line to the log."""
         self.run_lshell("", "-c", "ls\nFAKE", env={"SSH_CLIENT": "1 2 3"})

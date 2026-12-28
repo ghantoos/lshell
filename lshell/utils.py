@@ -728,7 +728,7 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
         # This keeps assignment-prefix behavior aligned with `export` restrictions.
         for _executable_name, _argument, _split, assignments in parsed_parts:
             for var_name, _var_value in assignments:
-                if var_name in variables.FORBIDDEN_ENVIRON:
+                if variables.is_forbidden_environment_variable(var_name):
                     reason = f"forbidden environment variable assignment: {var_name}"
                     audit.set_decision_reason(shell_context.conf, reason)
                     audit.log_command_event(

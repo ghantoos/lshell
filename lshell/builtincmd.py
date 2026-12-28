@@ -131,7 +131,7 @@ def cmd_export(args):
     if len(tokens) >= 2 and "=" in tokens[1]:
         var, value = tokens[1].split("=", 1)
         # disallow dangerous variable
-        if var in variables.FORBIDDEN_ENVIRON:
+        if variables.is_forbidden_environment_variable(var):
             return 1, var
         os.environ.update({var: value})
     return 0, None

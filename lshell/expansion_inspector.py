@@ -313,6 +313,8 @@ def active_characters(line):
 
 def rejected_syntax_reason(line):
     """Describe the syntax that makes a line malformed, or return None."""
+    if len(line) > MAX_EXPANSION_SCAN_CHARS:
+        return f"a command line of more than {MAX_EXPANSION_SCAN_CHARS} characters"
     for index, char, in_double in active_characters(line):
         if char == "$" and line[index + 1 : index + 2] in ("'", '"') and not in_double:
             return "$'...' and $\"...\" quoting"

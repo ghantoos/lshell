@@ -19,6 +19,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime/Security: Added explicit `runtime_executor` mode selection (`shellless` default, `bash_compat` opt-in), trusted absolute bash resolution (no PATH lookup), and retained env hardening (`BASH_ENV`/`ENV`/`BASH_FUNC_*` scrubbing).
 - Runtime: `shellless` expands unquoted wildcards (`*`, `?`, `[...]`), `{a,b}` lists and leading `~`, including for `scp` paths. `sudo`/`su` arguments are never split or wildcard-expanded, and commands using `sudo`/`su` always run without bash, even with `bash_compat`.
 - Runtime: `$?` is expanded inside double quotes and other text, unquoted `#` comments are ignored, and commands killed by a signal return 128 + N.
+- Runtime: A command line has at most 32,768 characters.
 - Runtime: `help`, `history`, `jobs` and `lshow` can be piped to a command.
 - Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.

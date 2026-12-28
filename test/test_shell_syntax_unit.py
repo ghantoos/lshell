@@ -77,6 +77,16 @@ class TestShellSyntax(unittest.TestCase):
                 self.assertIn(expected, expansion_inspector.rejected_syntax_reason(line))
         self.assertIsNone(expansion_inspector.rejected_syntax_reason("echo '${V%x}' \"<<\""))
 
+    def test_long_lines_are_named(self):
+        """The limit is explained instead of blaming the syntax."""
+        limit = expansion_inspector.MAX_EXPANSION_SCAN_CHARS
+        for length, message in ((limit, None), (limit + 1, f"{limit} characters")):
+            line = "echo ".ljust(length, "x")
+            inspection = expansion_inspector.inspect_shell_expansions(line)
+            reason = expansion_inspector.rejected_syntax_reason(line)
+            self.assertEqual(inspection.malformed, message is not None)
+            self.assertIn(message or "None", str(reason))
+
     def test_exit_code_of_a_killed_command(self):
         """A command killed by signal N returns 128 + N, as in a shell."""
         with redirect_stderr(io.StringIO()):

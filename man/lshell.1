@@ -231,6 +231,9 @@ and process substitution and increases escape risk. Words are expanded and check
 against the path policy before bash receives them. Commands that use sudo or
 su still run in shellless mode.
 .RE
+.RS
+A command line has at most 32768 characters in both modes.
+.RE
 .TP
 .I strict
 logging strictness. If set to 1, any unknown command is considered as \

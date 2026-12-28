@@ -98,6 +98,18 @@ class TestInputLines(LshellTestCase):
         child.sendline("echo still here")
         child.expect_exact("\r\nstill here\r\n")
 
+    def test_too_long_line(self):
+        """The message gives the limit, and the session goes on."""
+        for executor in ("shellless", "bash_compat"):
+            with self.subTest(executor=executor):
+                output = self.run_lshell(
+                    f"echo {'x' * 32800}\necho after",
+                    config=self.config(runtime_executor=executor),
+                ).stdout
+                self.assertIn("more than 32768 characters\n", output)
+                self.assertNotIn("xxx", output)
+                self.assertIn("$ after\n", output)
+
 
 if __name__ == "__main__":
     unittest.main()

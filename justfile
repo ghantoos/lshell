@@ -199,3 +199,15 @@ test-all:
     ./scripts/test-all.sh "{{compose}}"
     just test-fuzz-security-parser
     just test-ssh-e2e
+
+# Release the next version (0.11.1 -> 0.12.0), from main, with its section of CHANGELOG.md
+release:
+    ./scripts/release/release.sh
+
+# Same, for a fix release (0.11.1 -> 0.11.2)
+release-minor:
+    ./scripts/release/release.sh minor
+
+# Same, for a major release (0.11.1 -> 1.0.0)
+release-major:
+    ./scripts/release/release.sh major

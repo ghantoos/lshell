@@ -223,6 +223,9 @@ class CheckConfig:
             4: logging.DEBUG,
         }
 
+        # A log that cannot be written must not print tracebacks in the session.
+        logging.raiseExceptions = False
+
         # create logger for lshell application
         if self.conf.get("syslogname"):
             try:

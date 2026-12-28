@@ -49,6 +49,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
 - Config: Unknown options are reported in the log and by `policy-show`, with the closest known name.
+- Config: Sessions no longer print Python tracebacks when syslog is not available or the log file cannot be written.
 - Config: Open sessions keep their policy when the configuration file is deleted or gets a mistake. They used to end at the next command.
 - Config: `warning_counter : -1` only warns the user, as documented. It ended the session at the first violation.
 - Config: Options given on the command line stay in force when the configuration file is reloaded.

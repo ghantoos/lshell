@@ -45,5 +45,30 @@ class TestTextLog(LshellTestCase):
                 self.assertEqual(formatter.format(record), f"INFO: {expected}")
 
 
+class TestUnavailableLog(LshellTestCase):
+    """A session works without its log, and does not show logging errors."""
+
+    def assert_clean(self, config):
+        """Accepted and refused commands print their own output only."""
+        result = self.run_lshell("echo reached\nnope\necho 'open", config=config)
+        self.assertIn("$ reached\n", result.stdout)
+        self.assertIn("lshell: unknown syntax: nope\n", result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
+        self.assertNotIn("Logging error", result.stdout)
+
+    @unittest.skipIf(os.path.exists("/dev/log"), "syslog runs here")
+    def test_syslog(self):
+        """Containers often have no syslog."""
+        self.assert_clean(self.config(global_options="logfilename : syslog"))
+
+    @unittest.skipUnless(
+        os.path.exists("/dev/full") and os.geteuid(), "needs /dev/full, and no rights on it"
+    )
+    def test_full_disk(self):
+        """Writing fails after the file has been opened."""
+        os.symlink("/dev/full", os.path.join(self.tempdir, "full.log"))
+        self.assert_clean(self.config(global_options="logfilename : full"))
+
+
 if __name__ == "__main__":
     unittest.main()

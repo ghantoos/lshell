@@ -7,6 +7,7 @@ from getpass import getuser
 import string
 import re
 import getopt
+import shutil
 import logging
 import grp
 import time
@@ -32,19 +33,26 @@ class CheckConfig:
         probe_env["LD_PRELOAD"] = path_noexec
         probe_env.pop("BASH_ENV", None)
         probe_env.pop("ENV", None)
+        true_binary = shutil.which("true")
+        env_binary = shutil.which("env")
+        if not true_binary or not env_binary:
+            return False
 
-        try:
-            probe = subprocess.run(
-                ["bash", "-c", "/usr/bin/true"],
+        def probe(*command):
+            return subprocess.run(
+                list(command),
                 env=probe_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
-            )
+            ).returncode
+
+        try:
+            # Commands must still start with the library, but not run other ones. The
+            # dynamic loader ignores a file that is not a library.
+            return probe(true_binary) == 0 and probe(env_binary, true_binary) != 0
         except OSError:
             return False
-
-        return probe.returncode == 0
 
     def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
         """Force the calling of the methods below"""

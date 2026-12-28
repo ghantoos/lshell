@@ -1,9 +1,12 @@
 """Sessions must not leave the restrictions of their configuration."""
 
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
+
+from lshell import variables
 
 TOPDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 LSHELL = f"{TOPDIR}/bin/lshell"
@@ -65,6 +68,36 @@ class RestrictionTestCase(unittest.TestCase):
 class TestCommands(RestrictionTestCase):
     """Only allowed commands run."""
 
+    PIPE = "[';','&','`','$(','${']"
+
+    def program(self, name, content="#!/bin/sh\necho PROGRAM-RAN\n"):
+        """Create a program that is not allowed."""
+        path = os.path.join(self.home, name)
+        self.write(path, content, stat.S_IRWXU)
+        return path
+
+    def test_builtins_of_lshell_in_a_pipeline(self):
+        """bash has its own version, which can run any command."""
+        program = self.program("program")
+        self.write(os.path.join(self.home, "commands"), f"{program}\n")
+        for command in (
+            "echo | jobs -x ./program",
+            "source commands | cat",
+            "source ./commands | cat",
+        ):
+            with self.subTest(command=command):
+                output = self.run_lshell(command, forbidden=self.PIPE)
+                self.assertNotIn("PROGRAM-RAN", output)
+                self.assertIn("not available here", output)
+        output = self.run_lshell("echo $(source ./commands)", forbidden="[]")
+        self.assertNotIn("PROGRAM-RAN", output)
+
+    def test_variables_in_a_substitution(self):
+        """They must not replace an allowed program."""
+        self.program("ls")
+        output = self.run_lshell(f"echo $(PATH={self.home} ls)", forbidden="[]")
+        self.assertNotIn("PROGRAM-RAN", output)
+
     def test_environment_does_not_carry_options(self):
         """LSHELL_ARGS used to add options to those of the administrator."""
         output = self.run_lshell("id", env={"LSHELL_ARGS": "['--allowed', '[\"id\"]']"})
@@ -87,6 +120,50 @@ class TestCommands(RestrictionTestCase):
             lines = handle.read().split("\n")
         self.assertTrue(any("ls\\nFAKE" in line for line in lines))
         self.assertFalse(any(line.startswith("FAKE") for line in lines))
+
+
+@unittest.skipUnless(
+    any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES),
+    "sudo_noexec.so is not installed",
+)
+class TestNoexec(RestrictionTestCase):
+    """Allowed commands do not start other programs."""
+
+    OPTIONS = {"allowed": "['env','echo','cat','awk']", "forbidden": "[]"}
+    AWK = "awk 'BEGIN{system(\"id\")}'"
+
+    def test_allowed_commands_cannot_start_programs(self):
+        """The library must be used, on its own and in every kind of command."""
+        for command in (
+            "env id",
+            self.AWK,
+            f"echo | {self.AWK}",
+            f"{self.AWK} | cat",
+            f"echo $({self.AWK})",
+            f"echo $(LD_PRELOAD= {self.AWK})",
+        ):
+            with self.subTest(command=command):
+                self.assertNotIn("uid=", self.run_lshell(command, **self.OPTIONS))
+
+    def test_ordinary_commands_work(self):
+        """The library is not loaded in bash, which has to start the commands."""
+        output = self.run_lshell("echo one | cat\nenv | cat", **self.OPTIONS)
+        self.assertIn("one", output)
+        self.assertIn("LD_PRELOAD=", output)
+
+    def test_allowed_shell_escape(self):
+        """It applies to the listed command only, not to the whole pipeline."""
+        options = dict(self.OPTIONS, allowed_shell_escape="['env']")
+        self.assertIn("uid=", self.run_lshell("env id", **options))
+        self.assertIn("uid=", self.run_lshell("env id | cat", **options))
+        self.assertNotIn("uid=", self.run_lshell(f"env true | {self.AWK}", **options))
+
+    def test_library_that_does_nothing(self):
+        """A file that is not a library must not be taken for protection."""
+        self.run_lshell("echo", path_noexec="'/etc/passwd'")
+        logs = [name for name in os.listdir(self.tempdir) if name.endswith(".log")]
+        with open(os.path.join(self.tempdir, logs[0]), encoding="utf-8") as handle:
+            self.assertIn("disabling incompatible noexec library", handle.read())
 
 
 if __name__ == "__main__":

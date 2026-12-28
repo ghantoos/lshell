@@ -444,8 +444,10 @@ class TestAttackSurface(unittest.TestCase):
         self.assertEqual(ret, 0)
         self.assertEqual(mock_exec.call_count, 1)
         self.assertEqual(mock_exec.call_args.args[0], "sudo ls")
-        self.assertIsNone(
-            mock_exec.call_args.kwargs.get("extra_env"),
+        script = utils._bash_script(mock_exec.call_args.kwargs["stages"], conf)
+        self.assertNotIn(
+            "export LD_PRELOAD",
+            script,
             msg="allowed_shell_escape should bypass LD_PRELOAD injection",
         )
 

@@ -230,6 +230,10 @@ a list of the allowed commands that are permitted to execute other programs
 allowed. Warning: do not put here any command that can execute arbitrary
 commands (e.g. find, vim, xargs).
 
+Commands that need to run other programs fail with "Permission denied" unless
+they are listed here. For git over SSH, list 'git-upload-pack' and
+\'git-receive-pack'.
+
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
 .TP

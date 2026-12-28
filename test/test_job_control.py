@@ -138,11 +138,31 @@ class TestJobControl(LshellTestCase):
                 child.expect_exact("sleep 42.5\r\n")
                 time.sleep(0.5)
                 child.send(CTRL_BACKSLASH)
-                child.expect_exact(PROMPT)
+                child.expect_exact(f"\r\n{PROMPT}")
                 child.sendline("echo status=$?")
                 child.expect_exact("\r\nstatus=131\r\n")
                 result = subprocess.run(["pgrep", "-f", "sleep 42.5"], check=False)
                 self.assertEqual(result.returncode, 1, "the command still runs")
+
+    def test_job_numbers(self):
+        """fg accepts the number of a job with and without a percent sign."""
+        child = self.session()
+        for arguments in ("", " 1", " %1", " %%", " %+"):
+            with self.subTest(arguments=arguments):
+                child.sendline("sleep 43.5")
+                child.expect_exact("sleep 43.5\r\n")
+                time.sleep(0.3)
+                child.send(CTRL_Z)
+                child.expect_exact(PROMPT)
+                child.sendline(f"fg{arguments}")
+                child.expect_exact(f"fg{arguments}\r\nsleep 43.5\r\n")
+                time.sleep(0.2)
+                child.send(CTRL_C)
+                child.expect_exact(PROMPT)
+        for argument, message in (("%7", "7: no such job"), ("%a", "invalid job ID")):
+            child.sendline(f"fg {argument}")
+            child.expect_exact(message)
+            child.expect_exact(PROMPT)
 
     def test_signal_sent_to_lshell_only(self):
         """lshell passes SIGINT on, and waits for the program."""

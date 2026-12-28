@@ -75,8 +75,8 @@ class ForegroundTerminal:
         if self.modes and (stopped or returncode is None or returncode < 0):
             with contextlib.suppress(termios.error):
                 termios.tcsetattr(_TERMINAL_FD, termios.TCSADRAIN, self.modes)
-        if not stopped and returncode == -signal.SIGINT:
-            # The terminal printed ^C, and the cursor is still on that line.
+        if not stopped and returncode in (-signal.SIGINT, -signal.SIGQUIT):
+            # The terminal printed ^C or ^\, and the cursor is still on that line.
             sys.stdout.write("\n")
             sys.stdout.flush()
 

@@ -4,6 +4,7 @@ import contextlib
 import glob
 import sys
 import os
+import re
 import shlex
 import readline
 import signal
@@ -500,6 +501,12 @@ def cmd_bg_fg(job_type, job_id):
     if job_type == "bg":
         print("lshell: bg not supported")
         return 1
+
+    # %1 is job 1, as in other shells. %% and %+ are the last one.
+    if job_id in ("%%", "%+"):
+        job_id = ""
+    elif re.fullmatch(r"%\d+", job_id or ""):
+        job_id = job_id[1:]
 
     if job_id:
         # Check if job ID is valid

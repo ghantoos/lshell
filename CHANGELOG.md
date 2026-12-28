@@ -58,7 +58,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `.lsh` scripts can be started with arguments. They were ignored and an interactive session started instead.
 - Runtime: With `disable_exit`, a session that reads its commands from a pipe or a file ends with its input. It used to loop forever.
 - Runtime: `Ctrl+\` ends the running command, no longer the session.
-- Runtime: `fg` returns the exit status of the command.
+- Runtime: `fg` returns the exit status of the command, and accepts `%1`, `%%` and `%+`.
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.

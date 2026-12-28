@@ -26,6 +26,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
 - Security: Tab completion follows the path policy in more cases.
 - Security: `include_dir` only loads the files that match its pattern: `/etc/lshell.d/*.conf` no longer loads other files. Rename any file you want to keep.
+- Security: After a reload, relative values of `path`, `include_dir`, `logpath` and `allowed_cmd_path` keep the meaning they had when the session started. They no longer depend on the directory the user is in.
 - Security: When several `[grp:...]` sections apply to a user, sessions give the highest priority to the primary group, then to the lowest group number, as `policy-show` reported. Check users who have several groups with a section.
 - Security: The path and file-extension policies are enforced more strictly on command arguments, in both executor modes and for `sudo`.
 - Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.

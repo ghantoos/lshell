@@ -537,6 +537,14 @@ def _is_path_allowed(candidate, allowed_roots, denied_roots):
     return best_allow > best_deny
 
 
+def path_allowed(path, conf):
+    """Return True when the path policy allows a resolved path."""
+    allow, deny = conf.get("path") or ("", "")
+    return _is_path_allowed(
+        path, _split_path_acl_entries(allow), _split_path_acl_entries(deny)
+    )
+
+
 def _format_path_for_message(path):
     """Format path in user-facing messages with historical trailing-slash behavior."""
     if os.path.isdir(path) and not path.endswith("/"):

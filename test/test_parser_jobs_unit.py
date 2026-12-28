@@ -198,7 +198,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(tmpdir, "alpha"), "w", encoding="utf-8").close()
             conf = {"home_path": tmpdir, "path": ["", ""]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(
                     conf, "bl", "tail -f bl", 8, 10
@@ -219,7 +219,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = line.rfind(token)
             endidx = len(line)
             conf = {"home_path": tmpdir, "path": ["", ""]}
-            with patch("lshell.completion.sec.check_path", return_value=(0, conf)):
+            with patch("lshell.completion.sec.path_allowed", return_value=True):
                 result = completion.complete_list_dir(
                     conf, token, line, begidx, endidx
                 )
@@ -237,7 +237,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(tmpdir, "123"), "w", encoding="utf-8").close()
             conf = {"home_path": tmpdir, "path": ["", ""]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(
                     conf, "", "tail -f ", 8, 8
@@ -261,7 +261,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = len(line)
             endidx = len(line)
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(conf, "", line, begidx, endidx)
 
@@ -282,7 +282,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = len("tail -f lshell/")
             endidx = len(line)
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(conf, "rp", line, begidx, endidx)
 
@@ -292,7 +292,7 @@ class TestParserUtilities(unittest.TestCase):
         """Denied paths should return an empty completion list."""
         conf = {"home_path": "/tmp", "path": ["", ""]}
         with patch(
-            "lshell.completion.sec.check_path", return_value=(1, conf)
+            "lshell.completion.sec.path_allowed", return_value=False
         ), patch("lshell.completion.os.getcwd", return_value="/tmp"):
             result = completion.complete_list_dir(conf, "bl", "tail -f bl", 8, 10)
 
@@ -305,7 +305,7 @@ class TestParserUtilities(unittest.TestCase):
             "path": ["/var/log/|", ""],
         }
         with patch("lshell.completion.os.getcwd", return_value="/home/testuser"), patch(
-            "lshell.completion.sec.check_path", return_value=(1, conf)
+            "lshell.completion.sec.path_allowed", return_value=False
         ):
             result = completion.complete_change_dir(
                 conf, "", "cd /var/log/", len("cd "), len("cd /var/log/")

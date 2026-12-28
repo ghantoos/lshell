@@ -129,19 +129,9 @@ def _wait_job_members(job):
             wait_method()
 
 
-def _path_allowed(path, conf):
-    """Return True when the path policy allows a resolved path."""
-    allow, deny = conf.get("path") or ("", "")
-    return sec_policy._is_path_allowed(
-        path,
-        sec_policy._split_path_acl_entries(allow),
-        sec_policy._split_path_acl_entries(deny),
-    )
-
-
 def leave_forbidden_directory(conf):
     """Go back to the home directory when the current one is not allowed."""
-    if _path_allowed(os.path.realpath(os.getcwd()), conf):
+    if sec_policy.path_allowed(os.path.realpath(os.getcwd()), conf):
         return
     os.chdir(conf["home_path"])
     conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
@@ -150,7 +140,7 @@ def leave_forbidden_directory(conf):
 def cmd_lpath(conf):
     """Show path policy in a concise, readable format."""
     current_dir = os.path.realpath(os.getcwd())
-    current_status = "allowed" if _path_allowed(current_dir, conf) else "denied"
+    current_status = "allowed" if sec_policy.path_allowed(current_dir, conf) else "denied"
 
     sys.stdout.write("Path Policy\n")
     sys.stdout.write("-----------\n")
@@ -269,7 +259,7 @@ def cmd_source(envfile, conf=None):
         envfile = os.path.expandvars(envfile)
     envfile = os.path.expanduser(envfile)
     target = os.path.realpath(envfile)
-    if conf and not _path_allowed(target, conf):
+    if conf and not sec_policy.path_allowed(target, conf):
         sec_policy.warn_count("path", target, conf)
         return 126
     retcode = 0
@@ -325,7 +315,7 @@ def cmd_cd(directory, conf):
 
         # Check the directory that is really entered, whatever was typed.
         target = os.path.realpath(directory)
-        if not _path_allowed(target, conf):
+        if not sec_policy.path_allowed(target, conf):
             _, conf = sec_policy.warn_count(
                 "path", sec_policy._format_path_for_message(target), conf
             )

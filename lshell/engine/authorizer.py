@@ -6,6 +6,9 @@ from typing import NamedTuple
 
 from lshell import sec
 from lshell import utils
+from lshell import variables
+from lshell import word_expansion
+from lshell.config import schema
 from lshell.engine import normalizer
 from lshell.engine import parser as engine_parser
 from lshell.engine import reasons
@@ -296,9 +299,88 @@ def authorize_line(
     )
 
 
+def _forbidden_assignment(line):
+    """Return a variable that line sets and users cannot, also inside substitutions."""
+    for part in utils.split_commands(line):
+        executable, _argument, words, assignments = utils._parse_command(part)
+        names = [name for name, _value in assignments or []]
+        if executable == "export":
+            names += [word.split("=", 1)[0] for word in words if "=" in word]
+        for name in names:
+            if variables.is_forbidden_environment_variable(name):
+                return name
+    for expansion in sec.inspect_shell_expansions(line).executable_expansions:
+        name = _forbidden_assignment(expansion.body)
+        if name:
+            return name
+    return None
+
+
+def _pipelines(sequence):
+    """Group the stages of each pipeline."""
+    pipelines = [[]]
+    for item in sequence:
+        if item in ("&&", "||", ";", "&"):
+            pipelines.append([])
+        elif item != "|":
+            pipelines[-1].append(item)
+    return [pipeline for pipeline in pipelines if pipeline]
+
+
+def _stage_denial(stage, policy, shellless, ast):
+    """Return why the executor would refuse one pipeline stage, or None."""
+    if shellless:
+        unsupported = utils.unsupported_parameter_reason(
+            stage
+        ) or utils.unsupported_runtime_syntax_reason(stage)
+        if unsupported:
+            return _deny(
+                reasons.UNKNOWN_SYNTAX,
+                ast,
+                command=f"unsupported shell syntax: {unsupported}",
+                line=ast.line,
+            )
+    try:
+        expanded = word_expansion.expand_stage(stage)
+    except sec.BraceExpansionLimit as exception:
+        return _deny(reasons.UNKNOWN_SYNTAX, ast, explanation=str(exception))
+    if shellless and expanded:
+        violation = word_expansion.policy_violation(expanded, policy)
+        if violation:
+            kind, _item = violation
+            return _deny(reasons.UNKNOWN_SYNTAX, ast, explanation=f"forbidden {kind}")
+    return None
+
+
+def execution_denial(canonical_ast, policy):
+    """Return why the executor would refuse an authorized command line, or None.
+
+    For diagnostics: it runs nothing, and sessions make these checks while they run.
+    """
+    variable = _forbidden_assignment(canonical_ast.line)
+    if variable:
+        return _deny(
+            reasons.FORBIDDEN_ENV_ASSIGNMENT,
+            canonical_ast,
+            variable=variable,
+            line=canonical_ast.line,
+        )
+
+    bash_compat = policy.get("runtime_executor") == schema.RUNTIME_EXECUTOR_BASH_COMPAT
+    for pipeline in _pipelines(canonical_ast.sequence):
+        # sudo and su always follow the shellless rules.
+        shellless = not bash_compat or utils._runs_sudo(" | ".join(pipeline))
+        for stage in pipeline:
+            denial = _stage_denial(stage, policy, shellless, canonical_ast)
+            if denial:
+                return denial
+    return None
+
+
 __all__ = [
     "AuthorizationDecision",
     "authorize",
     "authorize_line",
+    "execution_denial",
     "forbidden_chars_decision",
 ]

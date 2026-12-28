@@ -261,6 +261,8 @@ def policy_command_decision(command_line, policy):
         mode="policy",
         check_current_dir=False,
     )
+    if decision.allowed:
+        decision = engine_authorizer.execution_denial(canonical, policy) or decision
     return {
         "allowed": decision.allowed,
         "reason": engine_reasons.to_policy_message(decision.reason),

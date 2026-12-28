@@ -36,7 +36,10 @@ def to_policy_message(reason):
     if code == ALLOWED:
         return "allowed by final policy"
     if code == UNKNOWN_SYNTAX:
-        return f"unknown syntax '{details.get('command', '')}'"
+        command = details.get("command", "")
+        if command.startswith("unsupported shell syntax:"):
+            return command
+        return details.get("explanation") or f"unknown syntax '{command}'"
     if code == FORBIDDEN_CONTROL_CHAR:
         return "forbidden control character"
     if code == FORBIDDEN_CHARACTER:

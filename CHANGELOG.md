@@ -6,11 +6,10 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 ### v0.12.0 (UNRELEASED)
 - Packaging/CI: Raised minimum supported Python version to 3.10 (`requires-python >=3.10`), removed EOL Python versions from CI, and aligned docs/package metadata with the new baseline; CI/classifiers now track active CPython release branches 3.10-3.14 (Python 3.6 reached EOL on 23/12/2021).
 - Security: Removed regex-driven shell parsing from the authorization flow.
-- Security: `LSHELL_ARGS` is no longer read, so users cannot replace the policy of an `lshell` started from their session.
-- Security: Users can no longer set variables that change how `lshell` behaves or runs code, including `HOME`, `USER`, `LOGNAME`, `SHELL`, `SSH_CLIENT` and `PYTHON*`. This applies to assignments, `export`, `source` and `env_vars_files`.
-- Security: Arguments that name an existing file or directory are checked against the path policy, so bare symlink and subdirectory names can no longer bypass it.
+- Security: `LSHELL_ARGS` is no longer read, so users cannot replace the policy of an `lshell` started from their session. Thank you Mahdi Amirimatin (@amirimatin) for reporting this and proposing a fix (#286).
+- Security: Users can no longer set variables that change how `lshell` behaves or runs code, including `HOME`, `USER`, `LOGNAME`, `SHELL`, `SSH_CLIENT` and `PYTHON*`. This applies to assignments, `export`, `source` and `env_vars_files`. Thank you Mahdi Amirimatin for reporting this and proposing a fix (#286).
+- Security: Arguments that name an existing file or directory are checked against the path policy, so bare symlink and subdirectory names can no longer bypass it. Thank you Mahdi Amirimatin for reporting this and proposing a fix (#286).
 - Breaking: `$SHELL -c` escapes only work with the default configuration file. Sessions started with another `--config` get `SHELL=/usr/bin/false`.
-- Thanks to Mahdi Amirimatin (@amirimatin), who reported and proposed fixes for the `LSHELL_ARGS`, environment variable and bareword path issues in #286.
 - Engine: Migrated security parsing to a deterministic scanner.
 - Refactor: Removed legacy `lshell.parser` compatibility wrapper; runtime and diagnostics now rely on canonical `lshell.engine.*` parsing paths only.
 - Refactor: Reorganized configuration code into `lshell/config/` with focused modules (`runtime.py`, `diagnostics.py`, `resolve.py`, `schema.py`) and updated imports accordingly.
@@ -21,6 +20,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `$?` is expanded inside double quotes and other text, unquoted `#` comments are ignored, and commands killed by a signal return 128 + N.
 - Runtime: A command line has at most 32,768 characters.
 - Runtime: `help`, `history`, `jobs` and `lshow` can be piped to a command.
+- Runtime: A pipe after a `sudo` command works: `sudo dmesg | less` sends the output to `less`. The `|` was passed to the command as an argument. Thank you @yaserdashti for reporting this (#287).
 - Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
@@ -81,7 +81,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: The `sudo_noexec.so` library is now checked without a shell and applies to every command that does not use `sudo`, in both executor modes. Allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts, including `login_script`) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
-- SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written.
+- SSH: `scp` and `rsync` over SSH only accept the commands sent by transfer clients (`scp -t`, `scp -f`, `rsync --server`). List any other `rsync` command in full in `overssh`. `scp_upload`, `scp_download` and `scpforce` apply however the flags are written. Thank you Dickson Wu (SEAL & CertiK) for reporting this.
 - Hardening: The `rsync-backup` and `deploy-minimal` profiles offer transfers over SSH only, and `harden-init` warns when `sudo_noexec.so` is not found.
 - Breaking: Removed `policy_commands`, which could hide the policy commands (`policy-show`, `lpath`, `lsudo`...) from users. Their replacement, `lshow`, is always available. The key is ignored in configuration files, and the `--policy_commands` option is rejected.
 - CLI: Restored split diagnostics naming: `policy-show` as the external subcommand and `lshow` as the in-shell builtin.
@@ -89,6 +89,8 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - CLI: `policy-show` and `lshow` also apply the rules of the configured `runtime_executor`. A redirection is denied in `shellless`, for example.
 - UX: Extended `policy-show` output to include path allow/deny details and sudo policy details directly.
 - Tests: Added runtime-vs-diagnostics parity coverage for precedence, include overlays, `allowed=all` minus operations, and schema error behavior.
+
+Thank you to everyone who reported issues fixed in this release: Mahdi Amirimatin (@amirimatin), @yaserdashti and Dickson Wu (SEAL & CertiK).
 
 ### v0.11.1 21/03/2026
 - Feature: Added `lshell setup-system` to provision logging paths/permissions and user/group wiring for deployments.

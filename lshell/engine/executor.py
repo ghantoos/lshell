@@ -467,6 +467,7 @@ def execute(decisions, runtime):
                     conf=shell_context.conf,
                     log=shell_context.log,
                     stdin=builtin_output,
+                    trusted_protocol=trusted_protocol,
                 )
         else:
             retcode = _unknown_syntax_retcode(shell_context, full_command)

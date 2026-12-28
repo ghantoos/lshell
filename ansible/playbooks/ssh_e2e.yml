@@ -251,6 +251,7 @@
         - { user: "{{ test_user_scp_off }}" }
         - { user: "{{ test_user_winscp }}" }
         - { user: "{{ test_user_alias }}" }
+        - { user: "{{ test_user_shellless }}" }
         - { user: "{{ test_user_bash_compat }}" }
         - { user: "{{ test_user_scp_over }}" }
         - { user: "{{ test_user_scp_force }}" }
@@ -824,6 +825,39 @@
         that:
           - "'hello from txt' in (sftp_downloaded_file.content | b64decode)"
         fail_msg: "sftp downloaded file content mismatch"
+
+    - name: Transfer files in both executor modes, without a path that has sftp-server
+      ansible.builtin.shell: >-
+        rm -f /tmp/lshell_transfer.txt;
+        {{ item.command }} && cat /tmp/lshell_transfer.txt
+      args:
+        executable: /bin/bash
+      changed_when: false
+      register: transfer_by_executor
+      failed_when: >-
+        transfer_by_executor.rc != 0
+        or 'hello from ltest' not in transfer_by_executor.stdout
+      loop:
+        - name: sftp with shellless
+          command: >-
+            printf 'get readme.txt /tmp/lshell_transfer.txt\n'
+            | sshpass -p ltestshelllesspass sftp {{ ssh_common_opts }}
+            ltestshellless@{{ ssh_host }}
+        - name: sftp with bash_compat
+          command: >-
+            printf 'get readme.txt /tmp/lshell_transfer.txt\n'
+            | sshpass -p ltestbashcompatpass sftp {{ ssh_common_opts }}
+            ltestbashcompat@{{ ssh_host }}
+        - name: scp with bash_compat, which uses the sftp protocol
+          command: >-
+            sshpass -p ltestbashcompatpass scp {{ ssh_common_opts }}
+            ltestbashcompat@{{ ssh_host }}:readme.txt /tmp/lshell_transfer.txt
+        - name: scp with bash_compat and the old protocol
+          command: >-
+            sshpass -p ltestbashcompatpass scp -O {{ ssh_common_opts }}
+            ltestbashcompat@{{ ssh_host }}:readme.txt /tmp/lshell_transfer.txt
+      loop_control:
+        label: "{{ item.name }}"
 
     - name: Run sftp session when sftp is disabled for user profile
       ansible.builtin.shell: >-

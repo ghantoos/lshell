@@ -155,11 +155,15 @@ def _needs_bash(raw):
 class _Renderer:
     """Rewrite one command line for bash."""
 
-    def __init__(self, conf, bash_path, environment, noexec_library):
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(
+        self, conf, bash_path, environment, noexec_library, check_arguments=True
+    ):
         self.conf = conf or {}
         self.bash_path = bash_path
         self.environment = environment
         self.noexec_library = noexec_library
+        self.check_arguments = check_arguments
         self.limits = containment.get_runtime_limits(self.conf)
         self.evaluating_builtins = set()
 
@@ -364,6 +368,9 @@ class _Renderer:
         return [os.fsdecode(word) for word in output.split(b"\0")[:-1]]
 
     def _check_words(self, argv, targets):
+        # Redirection targets are always checked, as bash opens them itself.
+        if not self.check_arguments:
+            argv = []
         # pylint: disable=protected-access
         paths = sec._argv_path_tokens(argv) if argv else []
         violation = word_expansion.path_violation(paths + targets, self.conf)
@@ -374,13 +381,20 @@ class _Renderer:
 
 
 def build_script(
-    command, conf, bash_path, environment, noexec_library=None, stdin=True
+    command,
+    conf,
+    bash_path,
+    environment,
+    noexec_library=None,
+    stdin=True,
+    check_arguments=True,
 ):
     """Return the text bash must run for an authorized pipeline.
 
     Substitutions run now, with the given environment. noexec_library is preloaded in
     every command that is not in allowed_shell_escape. stdin tells whether substitutions
-    may read the standard input of the session.
+    may read the standard input of the session. check_arguments is False when the policy
+    does not apply to the arguments of the commands.
     """
-    renderer = _Renderer(conf, bash_path, environment, noexec_library)
+    renderer = _Renderer(conf, bash_path, environment, noexec_library, check_arguments)
     return renderer.script(renderer.sequence(command, inherit_stdin=stdin))

@@ -799,8 +799,20 @@ def _report_timeout(cmd, command_timeout, conf, log):
     sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
 
 
-def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=None):
-    """Execute command(s) with shell=False, including manual pipeline wiring."""
+def exec_cmd(
+    cmd,
+    background=False,
+    extra_env=None,
+    conf=None,
+    log=None,
+    stdin=None,
+    trusted_protocol=False,
+):
+    """Execute command(s) with shell=False, including manual pipeline wiring.
+
+    The arguments of a trusted protocol command come from the SSH server, so the path
+    and file-extension policies do not apply to them.
+    """
     proc = None
     pipeline_processes = []
     detached_session = True
@@ -852,6 +864,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                 bash_env,
                 noexec_library=noexec_library,
                 stdin=stdin is None and not background,
+                check_arguments=not trusted_protocol,
             )
         except bash_compat.PolicyViolation as violation:
             return _deny_expanded_command(cmd, violation.kind, violation.item, conf)
@@ -897,7 +910,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None, stdin=N
                 return 1
 
             violation = word_expansion.policy_violation(stage, conf)
-            if violation:
+            if violation and not trusted_protocol:
                 return _deny_expanded_command(cmd, *violation, conf)
 
             stage_env = dict(exec_env)

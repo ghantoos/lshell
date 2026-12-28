@@ -884,6 +884,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
             conf=unittest.mock.ANY,
             log=unittest.mock.ANY,
             stdin=None,
+            trusted_protocol=True,
         )
 
     @patch("lshell.utils.exec_cmd", side_effect=[1, 0])

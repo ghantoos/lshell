@@ -35,7 +35,7 @@ tar -C /app \
   .
 
 cp /app/rpm/lshell.spec "${TOPDIR}/SPECS/"
-cp /app/rpm/preinstall /app/rpm/postinstall /app/rpm/postuninstall "${TOPDIR}/SOURCES/"
+cp /app/rpm/postinstall /app/rpm/postuninstall "${TOPDIR}/SOURCES/"
 
 rpmbuild -ba --define "_topdir ${TOPDIR}" "${TOPDIR}/SPECS/lshell.spec"
 

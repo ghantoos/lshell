@@ -15,6 +15,4 @@ if [ -f /etc/shells ]; then
     rm -f "${tmpfile}"
 fi
 
-rm -f /etc/lshell.conf-rpm
-
 exit 0

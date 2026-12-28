@@ -6,9 +6,8 @@ Summary:        Limited shell implementation in Python
 License:        GPL-3.0-or-later
 URL:            https://github.com/ghantoos/lshell
 Source0:        %{name}-%{version}.tar.gz
-Source1:        preinstall
-Source2:        postinstall
-Source3:        postuninstall
+Source1:        postinstall
+Source2:        postuninstall
 
 BuildArch:      noarch
 BuildRequires:  python3-devel
@@ -17,6 +16,11 @@ BuildRequires:  pyproject-rpm-macros
 Requires:       python3
 Requires:       python3-pyparsing >= 3.0.0
 Requires:       bash-completion
+Requires(post): coreutils
+Requires(post): grep
+Requires(post): shadow-utils
+Requires(postun): coreutils
+Requires(postun): grep
 
 %description
 lshell is a shell coded in Python that lets you restrict a user's environment
@@ -41,11 +45,9 @@ mkdir -p %{buildroot}%{_sysconfdir}
 mv %{buildroot}%{_prefix}/etc/* %{buildroot}%{_sysconfdir}/
 rmdir %{buildroot}%{_prefix}/etc
 
-%pre -f %{SOURCE1}
+%post -f %{SOURCE1}
 
-%post -f %{SOURCE2}
-
-%postun -f %{SOURCE3}
+%postun -f %{SOURCE2}
 
 %files
 %license COPYING
@@ -62,6 +64,7 @@ rmdir %{buildroot}%{_prefix}/etc
 * Sun Dec 27 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc2-1
 - Use the version of lshell for the package
 - Install the configuration files in /etc
+- Declare what the scripts need, and stop copying /etc/lshell.conf
 
 * Wed Mar 11 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.11.0-1
 - Refresh spec for Python 3 packaging and current project metadata

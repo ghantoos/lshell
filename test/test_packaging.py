@@ -46,6 +46,15 @@ class TestPackageVersion(unittest.TestCase):
         self.assertIn("%config(noreplace) %{_sysconfdir}/lshell.conf", files)
         self.assertNotIn("%{_prefix}/etc", files)
 
+    def test_rpm_scripts(self):
+        """The spec declares their commands, and they leave other files alone."""
+        spec = read("rpm", "lshell.spec")
+        self.assertIn("Requires(post): shadow-utils", spec)
+        build = read("rpm", "scripts", "fedora-rpm-build.sh")
+        for name in re.findall(r"^Source[1-9]:\s*(\S+)", spec, re.M):
+            self.assertIn(f"/app/rpm/{name} ", build)
+            self.assertNotIn("lshell.conf", read("rpm", name))
+
     def test_deb_build_dependencies(self):
         """The build backend of pyproject.toml must be in Build-Depends."""
         backends = re.search(r"^requires = \[(.*?)\]", read("pyproject.toml"), re.M | re.S)[1]

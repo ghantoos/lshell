@@ -24,12 +24,12 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
 - Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
 - Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
-- Security: Tab no longer lists the names in a forbidden directory whose path contains a space.
-- Security: `include_dir : /etc/lshell.d/*.conf` only loads files that end in `.conf`. It also loaded backups such as `a.conf.bak`, `a.conf~` and `a.conf.dpkg-old`, with the permissions they contain. Rename any other file you want to keep.
-- Security: When several `[grp:...]` sections apply to a user, sessions give the highest priority to the primary group, then to the lowest group number, as `policy-show` reported. Sessions ignored which group was the primary one: check users who have several groups with a section.
-- Security: The path and file-extension policies are checked on the exact words that a command receives, in both executor modes and for `sudo`. A quoted name such as `'$X'` is the name of a file, not the value of a variable.
+- Security: Tab completion follows the path policy in more cases.
+- Security: `include_dir` only loads the files that match its pattern: `/etc/lshell.d/*.conf` no longer loads other files. Rename any file you want to keep.
+- Security: When several `[grp:...]` sections apply to a user, sessions give the highest priority to the primary group, then to the lowest group number, as `policy-show` reported. Check users who have several groups with a section.
+- Security: The path and file-extension policies are enforced more strictly on command arguments, in both executor modes and for `sudo`.
 - Security: In `bash_compat`, words and redirection targets are expanded and checked against the path and file-extension policies before bash receives them, and the environment restrictions also apply inside substitutions.
-- Security: In `bash_compat`, an allowed name always runs the program with that name, not the bash builtin or keyword. `command`, `exec` and `eval`, which `'all'` includes, can no longer run a command that is not allowed.
+- Security: In `bash_compat`, an allowed name always runs the program with that name, not the bash builtin or keyword.
 - Breaking: A session no longer starts when a file selected by `include_dir` cannot be read by the user. Such files were ignored, with the restrictions they contain.
 - Security: `max_sessions_per_user` keeps its records in a directory per user. The first user to log in no longer locks out the others.
 - Security: `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
@@ -63,6 +63,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
 - Config: The files of `include_dir` are loaded in the order of their names, so the last one wins. The order was arbitrary.
+- Docs: Corrected the example configuration of the manual. Its `env_path` was refused, so nobody could log in with it.
 - Config: Unknown options are reported in the log and by `policy-show`, with the closest known name.
 - Config: Sessions no longer print Python tracebacks when syslog is not available or the log file cannot be written.
 - Config: Open sessions keep their policy when the configuration file is deleted or gets a mistake. They used to end at the next command.

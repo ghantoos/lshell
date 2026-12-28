@@ -21,6 +21,7 @@ from lshell import variables
 from lshell import builtincmd
 from lshell import configschema
 from lshell import audit
+from lshell import configured_files
 from lshell import containment
 
 
@@ -148,6 +149,12 @@ class CheckConfig:
         # Check paths to files that contain env vars
         if "env_vars_files" in self.conf:
             for envfile in self.conf["env_vars_files"]:
+                path = os.path.expanduser(os.path.expandvars(envfile))
+                if configured_files.resolve(path, self.conf) is None:
+                    self.stderr.write(
+                        f"lshell: env_vars_files: {path} is a link to a forbidden path\n"
+                    )
+                    continue
                 builtincmd.cmd_source(envfile)
 
     def check_config_file(self, file):

@@ -135,6 +135,13 @@ class TestPaths(RestrictionTestCase):
             with self.subTest(word=word):
                 self.assertIn(f"content of {name}\n", self.run_lshell(f"cat {word}"))
 
+    def test_history_file(self):
+        """A link in its place must not be read nor overwritten."""
+        os.symlink(f"{self.secret}/file", os.path.join(self.home, ".lhistory"))
+        self.assertNotIn("SECRET", self.run_lshell("history"))
+        with open(f"{self.secret}/file", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "SECRET\n")
+
 
 class TestCommands(RestrictionTestCase):
     """Only allowed commands run."""

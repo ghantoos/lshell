@@ -9,6 +9,7 @@ import readline
 import signal
 
 # import lshell specifics
+from lshell import configured_files
 from lshell import variables
 from lshell import utils
 
@@ -100,13 +101,19 @@ def cmd_lsudo(conf):
 
 def cmd_history(conf, log):
     """print the commands history"""
+    path = configured_files.resolve(conf["history_file"], conf)
+    if path is None:
+        log.critical(
+            f"lshell: history file: {conf['history_file']} is a link to a forbidden path"
+        )
+        return 1
     try:
         try:
-            readline.write_history_file(conf["history_file"])
+            readline.write_history_file(path)
         except IOError:
             log.error(f"WARN: couldn't write history to file {conf['history_file']}\n")
             return 1
-        with open(conf["history_file"], "r", encoding="utf-8") as history_file:
+        with open(path, "r", encoding="utf-8") as history_file:
             i = 1
             for item in history_file.readlines():
                 sys.stdout.write(f"{i}:  {item}")

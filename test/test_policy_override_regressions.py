@@ -30,6 +30,10 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "SSH_CLIENT",
         "BASH_ENV",
         "BASHOPTS",
+        "GLOBIGNORE",
+        "IFS",
+        "PATH",
+        "PS4",
     )
 
     def test_export_refuses_forbidden_variables(self):

@@ -5,6 +5,9 @@ import unittest
 
 from test.support import LshellTestCase
 
+from lshell import bash_compat
+from lshell import utils
+
 EXECUTORS = ("shellless", "bash_compat")
 COMMANDS = (
     "['cat', 'cut', 'date', 'diff', 'echo', 'env', 'false', 'grep', 'ls', 'printf',"
@@ -330,6 +333,14 @@ class TestBashBuiltins(ExpandedWordsTestCase):
                     self.assertFalse(
                         os.path.exists(os.path.join(self.home, "created")), output
                     )
+
+    def test_keywords_are_not_given_to_bash(self):
+        """Without the noexec library, no variable comes before them."""
+        bash_path = utils.resolve_trusted_bash_path()
+        for name in ("if", "time"):
+            with self.subTest(name=name):
+                script = bash_compat.build_script(f"{name} touch created", {}, bash_path, {})
+                self.assertEqual(script, f"\\{name} touch created")
 
     def test_programs_with_the_name_of_a_builtin_run(self):
         """The usual ones exist as programs, and lose nothing."""

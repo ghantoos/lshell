@@ -1,5 +1,6 @@
 """Runtime execution path for v2 parse/authorize pipeline."""
 
+import contextlib
 import os
 import re
 import sys
@@ -12,6 +13,8 @@ from lshell import messages
 from lshell import sec
 from lshell import utils
 from lshell import variables
+from lshell import word_expansion
+from lshell.config import schema
 from lshell.engine import authorizer
 from lshell.engine import normalizer
 from lshell.engine import parser as engine_parser
@@ -40,11 +43,18 @@ def build_decisions(command_line, policy):
 
 
 def _unknown_syntax_retcode(shell_context, command):
-    ret, shell_context.conf = sec.warn_unknown_syntax(
-        command,
-        shell_context.conf,
-        strict=shell_context.conf["strict"],
-    )
+    if command.startswith("unsupported shell syntax:"):
+        ret, shell_context.conf = sec.warn_unsupported_shell_syntax(
+            command,
+            shell_context.conf,
+            strict=shell_context.conf["strict"],
+        )
+    else:
+        ret, shell_context.conf = sec.warn_unknown_syntax(
+            command,
+            shell_context.conf,
+            strict=shell_context.conf["strict"],
+        )
     audit.log_command_event(
         shell_context.conf,
         command,
@@ -199,7 +209,8 @@ def execute(decisions, runtime):
         )
 
     command_sequence = list(decisions.ast.sequence)
-    retcode = 0
+    # $? keeps the status of the previous command line.
+    retcode = getattr(shell_context, "retcode", 0)
 
     if trusted_protocol:
         trusted_check = _trusted_protocol_precheck(command_sequence, shell_context)
@@ -260,8 +271,12 @@ def execute(decisions, runtime):
             j += 2
 
         pipeline_parts = [utils.replace_exit_code(part, retcode) for part in pipeline_parts]
+        typed_parts = pipeline_parts
+        utils.sync_working_directory()
         pipeline_parts = [
-            utils.expand_vars_quoted(part, support_advanced_braced=False)
+            utils.expand_vars_quoted(
+                part, support_advanced_braced=False, escape_values=True
+            )
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)
@@ -301,7 +316,7 @@ def execute(decisions, runtime):
 
         for _executable_name, _argument, _split, assignments in parsed_parts:
             for var_name, _var_value in assignments:
-                if var_name in variables.FORBIDDEN_ENVIRON:
+                if variables.is_forbidden_environment_variable(var_name):
                     deny_decision = authorizer.AuthorizationDecision(
                         False,
                         reasons.make_reason(
@@ -318,9 +333,9 @@ def execute(decisions, runtime):
                     )
 
         executable, argument, _, assignments = parsed_parts[0]
-        if not executable and assignments:
-            for var_name, var_value in assignments:
-                os.environ[var_name] = var_value
+        if not executable and assignments and len(pipeline_parts) == 1:
+            line = word_expansion.expand_assignment_words(pipeline_parts[0])
+            os.environ.update(utils._parse_command(line)[3])
             audit.log_command_event(
                 shell_context.conf,
                 full_command,
@@ -331,6 +346,26 @@ def execute(decisions, runtime):
             i = j + (2 if background else 1)
             continue
 
+        runtime_executor = shell_context.conf.get(
+            "runtime_executor",
+            schema.RUNTIME_EXECUTOR_SHELLLESS,
+        )
+        if runtime_executor == schema.RUNTIME_EXECUTOR_SHELLLESS:
+            unsupported_reason = next(
+                filter(None, map(utils.unsupported_parameter_reason, typed_parts)), None
+            ) or next(
+                filter(
+                    None, map(utils.unsupported_runtime_syntax_reason, pipeline_parts)
+                ),
+                None,
+            )
+            if unsupported_reason:
+                retcode = _unknown_syntax_retcode(
+                    shell_context,
+                    f"unsupported shell syntax: {unsupported_reason}",
+                )
+                return ExecutionResult(retcode=retcode, audit_reason="unknown syntax")
+
         if not trusted_protocol:
             decision = authorizer.authorize_line(
                 full_command,
@@ -340,6 +375,8 @@ def execute(decisions, runtime):
             )
             if not decision.allowed:
                 retcode = _deny_with_reason(shell_context, full_command, decision)
+                if decision.reason.code == reasons.FORBIDDEN_PATH:
+                    builtincmd.leave_forbidden_directory(shell_context.conf)
                 if (
                     decision.reason.code == reasons.FORBIDDEN_PATH
                     and shell_context.conf.get("winscp")
@@ -351,13 +388,22 @@ def execute(decisions, runtime):
                     audit_reason=reasons.to_audit_reason(decision.reason),
                 )
 
-        if len(pipeline_parts) == 1 and executable in builtincmd.builtins_list and not background:
+        if (
+            len(pipeline_parts) == 1
+            and (
+                executable in builtincmd.builtins_list
+                or executable in builtincmd.OPTIONAL_BUILTINS
+            )
+            and not background
+        ):
             audit.log_command_event(
                 shell_context.conf,
                 full_command,
                 allowed=True,
                 reason="allowed builtin command",
             )
+            # exit returns the status of the last command.
+            shell_context.retcode = retcode
             retcode, shell_context.conf = utils.handle_builtin_command(
                 full_command,
                 executable,
@@ -370,13 +416,15 @@ def execute(decisions, runtime):
             for (executable_name, _, _, _), part in zip(parsed_parts, pipeline_parts)
         ):
             if not trusted_protocol:
+                names = [name for name, _, _, _ in parsed_parts]
+                if len(names) > 1 and names[0] in builtincmd.OUTPUT_BUILTINS:
+                    del names[0]
                 missing_executable = next(
                     (
-                        executable_name
-                        for executable_name, _, _, _ in parsed_parts
-                        if executable_name
-                        and executable_name not in builtincmd.builtins_list
-                        and not utils._command_exists(executable_name)
+                        name
+                        for name in names
+                        if name in builtincmd.INTERNAL_BUILTINS
+                        or not utils._command_exists(name)
                     ),
                     None,
                 )
@@ -397,12 +445,9 @@ def execute(decisions, runtime):
 
             extra_env = None
             allowed_shell_escape = set(shell_context.conf.get("allowed_shell_escape", []))
-            uses_shell_escape = any(
-                executable_name in allowed_shell_escape
-                for (executable_name, _, _, _) in parsed_parts
-                if executable_name
-            )
-            if "path_noexec" in shell_context.conf and not uses_shell_escape:
+            # exec_cmd leaves it out for the commands in allowed_shell_escape.
+            needs_noexec = not utils.command_names(full_command) <= allowed_shell_escape
+            if "path_noexec" in shell_context.conf and needs_noexec:
                 extra_env = {"LD_PRELOAD": shell_context.conf["path_noexec"]}
 
             audit.log_command_event(
@@ -411,13 +456,22 @@ def execute(decisions, runtime):
                 allowed=True,
                 reason="allowed by command and path policy",
             )
-            retcode = utils.exec_cmd(
-                full_command,
-                background=background,
-                extra_env=extra_env,
-                conf=shell_context.conf,
-                log=shell_context.log,
-            )
+            builtin_output = None
+            if len(pipeline_parts) > 1 and executable in builtincmd.OUTPUT_BUILTINS:
+                builtin_output = utils.capture_builtin_output(
+                    pipeline_parts[0], executable, argument, shell_context
+                )
+                full_command = " | ".join(pipeline_parts[1:])
+            with builtin_output or contextlib.nullcontext():
+                retcode = utils.exec_cmd(
+                    full_command,
+                    background=background,
+                    extra_env=extra_env,
+                    conf=shell_context.conf,
+                    log=shell_context.log,
+                    stdin=builtin_output,
+                    trusted_protocol=trusted_protocol,
+                )
         else:
             retcode = _unknown_syntax_retcode(shell_context, full_command)
             return ExecutionResult(retcode=retcode, audit_reason="unknown syntax")

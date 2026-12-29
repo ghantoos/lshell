@@ -2,6 +2,8 @@
 
 # pylint: disable=too-many-lines
 
+import contextlib
+import errno
 import re
 import subprocess
 import os
@@ -10,16 +12,23 @@ import random
 import string
 import shlex
 import shutil
+import tempfile
 import threading
 from getpass import getuser
-from time import strftime, gmtime
+from time import strftime, gmtime, monotonic
 import signal
 
 # import lshell specifics
 from lshell import variables
 from lshell import builtincmd
 from lshell import audit
+from lshell import bash_compat
 from lshell import containment
+from lshell import expansion_inspector
+from lshell import jobcontrol
+from lshell import sec
+from lshell import word_expansion
+from lshell.config import schema
 from lshell.engine import executor as engine_executor
 
 
@@ -45,35 +54,60 @@ def random_string(length):
     return randstring
 
 
+def _mask_quoted(line):
+    """Return the line with every quoted or escaped character replaced.
+
+    The result has the same length, so that positions are valid in both.
+    """
+    masked = []
+    quote = ""
+    escaped = False
+    for char in line:
+        plain = False
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        else:
+            plain = True
+        masked.append(char if plain else "\0")
+    return "".join(masked)
+
+
+def _replace_unquoted(pattern, replace, line):
+    """Replace the matches of a pattern that contain no quoted character.
+
+    replace is a function that returns the new text for a match.
+    """
+    result = []
+    end = 0
+    for match in re.finditer(pattern, _mask_quoted(line)):
+        result += [line[end : match.start()], replace(match)]
+        end = match.end()
+    return "".join(result) + line[end:]
+
+
+def _collapse_spaces(line):
+    """Replace every run of unquoted spaces by one space."""
+    return _replace_unquoted(" +", lambda _match: " ", line)
+
+
+# What comes before a command name. The "&" of "2>&1" and "&>" is not a separator.
+_COMMAND_START = r"^|;|&&|\|\||\||(?<![<>&])&(?![>&])"
+
+
 def get_aliases(line, aliases):
-    """Replace all configured aliases in the line"""
+    """Replace the aliases that are used as command names in the line."""
+    for name, value in aliases.items():
+        pattern = rf"({_COMMAND_START})\s*{re.escape(name)}(?=[ ;&|]|$)"
+        line = _replace_unquoted(pattern, lambda match, v=value: f"{match[1]} {v}", line)
 
-    for item in aliases.keys():
-        escaped_item = re.escape(item)
-        reg1 = rf"(^|;|&&|\|\||\|)\s*{escaped_item}([ ;&\|]+|$)(.*)"
-        reg2 = rf"(^|;|&&|\|\||\|)\s*{escaped_item}([ ;&\|]+|$)"
-
-        # in case alias begins with the same command
-        # (this is until i find a proper regex solution..)
-        aliaskey = random_string(10)
-
-        while re.findall(reg1, line):
-            (before, after, rest) = re.findall(reg1, line)[0]
-            linesave = line
-
-            line = re.sub(reg2, f"{before} {aliaskey}{after}", line, count=1)
-
-            # if line does not change after sub, exit loop
-            if linesave == line:
-                break
-
-        # replace the key by the actual alias
-        line = line.replace(aliaskey, aliases[item])
-
-    for char in [";"]:
-        # remove all remaining double char
-        line = line.replace(f"{char}{char}", f"{char}")
-    return line
+    # Two separators in a row count as one.
+    return _replace_unquoted(";;", lambda _match: ";", line)
 
 
 def split_commands(line):
@@ -265,108 +299,74 @@ def split_command_args(line):
 
 
 def replace_exit_code(line, retcode):
-    """Replace the exit code in the command line. Replaces all occurrences of
-    $? with the exit code."""
-    if re.search(r"[;&\|]", line):
-        pattern = re.compile(r"(\s|^)(\$\?)([\s|$]?[;&|].*)")
-    else:
-        pattern = re.compile(r"(\s|^)(\$\?)(\s|$)")
+    """Replace $? with the last exit code and $$ with the lshell process id."""
+    values = {"$?": str(retcode), "$$": str(os.getpid())}
+    result = []
+    position = 0
+    for index, _char, _in_double in expansion_inspector.active_characters(line):
+        value = values.get(line[index : index + 2])
+        if value is not None and index >= position:
+            result += [line[position:index], value]
+            position = index + 2
+    return "".join(result) + line[position:]
 
-    line = pattern.sub(rf" {retcode} \3", line)
 
+def strip_comment(line):
+    """Remove an unquoted # comment, which must start a word."""
+    previous = -1
+    for index, char, in_double in expansion_inspector.active_characters(line):
+        if char == "#" and not in_double:
+            if index == 0 or (previous == index - 1 and line[previous] in " \t;|&()<>"):
+                return line[:index]
+        previous = index
     return line
 
 
+def continuation(line):
+    """Return "quote" or "backslash" when a line goes on, or None when it is complete."""
+    line = strip_comment(line)
+    quote = None
+    escaped = False
+    for char in line:
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+    if escaped:
+        return "backslash"
+    return "quote" if quote else None
+
+
 _ENV_VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_SHELL_BUILTINS = {
-    ".",
-    ":",
-    "alias",
-    "bg",
-    "bind",
-    "break",
-    "builtin",
-    "caller",
-    "cd",
-    "command",
-    "compgen",
-    "complete",
-    "compopt",
-    "continue",
-    "declare",
-    "dirs",
-    "disown",
-    "echo",
-    "enable",
-    "eval",
-    "exec",
-    "exit",
-    "export",
-    "false",
-    "fc",
-    "fg",
-    "getopts",
-    "hash",
-    "help",
-    "history",
-    "jobs",
-    "kill",
-    "let",
-    "local",
-    "logout",
-    "mapfile",
-    "popd",
-    "printf",
-    "pushd",
-    "pwd",
-    "read",
-    "readonly",
-    "return",
-    "set",
-    "shift",
-    "shopt",
-    "source",
-    "suspend",
-    "test",
-    "times",
-    "trap",
-    "true",
-    "type",
-    "typeset",
-    "ulimit",
-    "umask",
-    "unalias",
-    "unset",
-    "wait",
-    "[",
-}
-
-
-_TRUSTED_SHELL_PATHS = (
-    "/opt/homebrew/bin/bash",
-    "/usr/local/bin/bash",
-    "/bin/bash",
+_TRUSTED_BASH_CANDIDATES = (
     "/usr/bin/bash",
-    "/opt/homebrew/bin/dash",
-    "/usr/local/bin/dash",
-    "/bin/dash",
-    "/usr/bin/dash",
-    "/bin/sh",
-    "/usr/bin/sh",
+    "/bin/bash",
+    "/usr/local/bin/bash",
+    "/opt/homebrew/bin/bash",
 )
-
-
-def _resolve_trusted_shell():
-    """Return an absolute trusted shell interpreter path, or None."""
-    for candidate in _TRUSTED_SHELL_PATHS:
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-    return None
 
 
 def _is_bash_function_env_name(name):
     """Return True for env vars used by Bash function import."""
     return name.startswith("BASH_FUNC_")
+
+
+def resolve_trusted_bash_path(candidates=None):
+    """Resolve a trusted absolute bash path without PATH lookup."""
+    if candidates is None:
+        candidates = _TRUSTED_BASH_CANDIDATES
+
+    for candidate in candidates:
+        if not os.path.isabs(candidate):
+            continue
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
 
 
 def _expand_braced_parameter(expr, support_advanced=True):
@@ -433,8 +433,20 @@ def _consume_env_var(text, start, support_advanced_braced=True):
     return None, 1
 
 
-def expand_vars_quoted(line, support_advanced_braced=True):
-    """Expand environment variables while preserving single-quoted literals."""
+def _escape_value(value, in_double_quotes):
+    """Escape what a shell would not interpret in the value of a variable.
+
+    Unquoted whitespace still separates words, and wildcards still match files.
+    """
+    special = r'["\\$`]' if in_double_quotes else r"""[|&;<>()$`"'\\#]"""
+    return re.sub(special, r"\\\g<0>", value)
+
+
+def expand_vars_quoted(line, support_advanced_braced=True, escape_values=False):
+    """Expand environment variables while preserving single-quoted literals.
+
+    Use escape_values when the result is parsed again, so that values stay data.
+    """
     if not line:
         return line
 
@@ -476,6 +488,8 @@ def expand_vars_quoted(line, support_advanced_braced=True):
                 line, i, support_advanced_braced=support_advanced_braced
             )
             if replacement is not None:
+                if escape_values:
+                    replacement = _escape_value(replacement, in_double)
                 expanded.append(replacement)
                 i += consumed
                 continue
@@ -516,18 +530,46 @@ def _parse_command(command):
     return executable, argument, split, assignments
 
 
+def join_words(words):
+    """Return words as one command, where every unquoted space separates two words."""
+    return " ".join(
+        shlex.quote(word) if not word or re.search(r"[\s'\"\\]", word) else word
+        for word in words
+    )
+
+
+def is_command_name_listed(name, entries):
+    """Tell whether entries allow the command with this name, whatever its arguments.
+
+    The entry 'cat a.txt' is a command with an argument, not a program named "cat a.txt".
+    An entry for such a program is quoted as in a command line: 'cat\\ a.txt'.
+    """
+    if not re.search(r"\s", name):
+        return name in entries
+    for entry in entries:
+        with contextlib.suppress(ValueError):
+            if shlex.split(entry) == [name]:
+                return True
+    return False
+
+
 def _is_allowed_command(executable, command, conf):
-    """Check command authorization from lshell config."""
-    return executable in conf["allowed"] or command in conf["allowed"]
+    """Check command authorization from lshell config.
+
+    allowed has names of commands, and whole commands with their arguments. The spaces
+    between the words of the latter do not matter.
+    """
+    allowed = conf["allowed"]
+    if is_command_name_listed(executable, allowed) or command in allowed:
+        return True
+    command = _collapse_spaces(command)
+    return any(" " in entry and _collapse_spaces(entry) == command for entry in allowed)
 
 
 def _command_exists(executable):
     """Return True when command token resolves to a runnable command."""
     if not executable:
         return False
-
-    if executable in _SHELL_BUILTINS:
-        return True
 
     if "/" in executable:
         return os.path.isfile(executable) and os.access(executable, os.X_OK)
@@ -547,21 +589,29 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     if executable == "help":
         shell_context.do_help(executable)
     elif executable == "lshow":
-        shell_context.do_lshow(argument)
+        retcode = shell_context.do_lshow(argument)
     elif executable == "exit":
-        shell_context.do_exit(full_command)
+        retcode = shell_context.do_exit(argument)
     elif executable == "history":
         retcode = builtincmd.cmd_history(shell_context.conf, shell_context.log)
+    elif executable == "clear":
+        retcode = builtincmd.cmd_clear()
     elif executable == "cd":
         retcode, shell_context.conf = builtincmd.cmd_cd(argument, shell_context.conf)
     elif executable == "ls":
         retcode = exec_cmd(full_command, conf=shell_context.conf, log=shell_context.log)
     elif executable == "export":
-        retcode, var = builtincmd.cmd_export(full_command)
-        if retcode == 1:
+        retcode, var = builtincmd.cmd_export(
+            word_expansion.expand_assignment_words(full_command)
+        )
+        if var:
             shell_context.log.critical(f"lshell: forbidden environment variable: {var}")
+    elif executable == "unset":
+        retcode = builtincmd.cmd_unset(argument)
+    elif executable == "umask":
+        retcode = builtincmd.cmd_umask(argument)
     elif executable == "source":
-        retcode = builtincmd.cmd_source(argument)
+        retcode = builtincmd.cmd_source(argument, conf)
     elif executable == "fg":
         retcode = builtincmd.cmd_bg_fg(executable, argument)
     elif executable == "bg":
@@ -569,7 +619,32 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
     elif executable == "jobs":
         retcode = builtincmd.cmd_jobs()
 
+    # The next command writes to the same output, without this buffer.
+    sys.stdout.flush()
     return retcode, conf
+
+
+def capture_builtin_output(full_command, executable, argument, shell_context):
+    """Run a built-in command and return its output as an open file."""
+    # The caller passes it to a process, which needs a real file.
+    output = tempfile.TemporaryFile(  # pylint: disable=consider-using-with
+        "w+", encoding="utf-8", errors="surrogateescape"
+    )
+    session_stdout = shell_context.stdout
+    shell_context.stdout = output
+    try:
+        with contextlib.redirect_stdout(output):
+            handle_builtin_command(full_command, executable, argument, shell_context)
+    finally:
+        shell_context.stdout = session_stdout
+    output.seek(0)
+    return output
+
+
+def sync_working_directory():
+    """Keep $PWD on the current directory, as commands rely on it."""
+    with contextlib.suppress(OSError):
+        os.environ["PWD"] = os.getcwd()
 
 
 def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
@@ -585,10 +660,196 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
     )
 
 
-def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
-    """Execute a command exactly as entered, with support for backgrounding via Ctrl+Z."""
+def _contains_unquoted_redirection(command):
+    """Return True when unquoted shell redirection markers are present."""
+    in_single = False
+    in_double = False
+    in_backtick = False
+    escaped = False
+
+    for char in command:
+        if escaped:
+            escaped = False
+            continue
+
+        if char == "\\" and not in_single:
+            escaped = True
+            continue
+
+        if char == "'" and not in_double and not in_backtick:
+            in_single = not in_single
+            continue
+
+        if char == '"' and not in_single and not in_backtick:
+            in_double = not in_double
+            continue
+
+        if char == "`" and not in_single:
+            in_backtick = not in_backtick
+            continue
+
+        if in_single or in_double or in_backtick:
+            continue
+
+        if char in {"<", ">"}:
+            return True
+
+    return False
+
+
+def _runtime_executor_from_conf(conf):
+    """Return normalized runtime executor mode from config."""
+    if not conf:
+        return schema.RUNTIME_EXECUTOR_SHELLLESS
+    mode = conf.get("runtime_executor", schema.RUNTIME_EXECUTOR_SHELLLESS)
+    if mode in schema.RUNTIME_EXECUTOR_VALUES:
+        return mode
+    return schema.RUNTIME_EXECUTOR_SHELLLESS
+
+
+def unsupported_runtime_syntax_reason(command):
+    """Return user-facing reason when command relies on unsupported shell syntax."""
+    expansion_info = expansion_inspector.inspect_shell_expansions(command)
+    if expansion_info.malformed:
+        return (
+            expansion_inspector.rejected_syntax_reason(command)
+            or "unsupported shell expansion syntax"
+        )
+
+    for expansion in expansion_info.executable_expansions:
+        if expansion.kind == "command_substitution":
+            return "command substitution ($(...))"
+        if expansion.kind == "backtick":
+            return "backtick command substitution (`...`)"
+        if expansion.kind == "process_substitution":
+            return "process substitution (<(...) or >(...))"
+
+    if _contains_unquoted_redirection(command):
+        return "redirection operators (<, >, <<, >>, <<<, 2>&1, ...)"
+
+    return None
+
+
+def unsupported_parameter_reason(command):
+    """Return user-facing reason for parameters only a shell could expand.
+
+    Must be given the text typed by the user: variable values may contain "$".
+    """
+    for index, char, _in_double in expansion_inspector.active_characters(command):
+        if char != "$":
+            continue
+        if command.startswith("$((", index):
+            return "arithmetic expansion ($((...)))"
+        if re.match(r"\$[0-9@*#!-]", command[index:]):
+            return (
+                f"special parameter {command[index : index + 2]} "
+                "(use single quotes for a literal $)"
+            )
+        if re.match(r"\$\{\w+:?[=?]", command[index:]):
+            return "parameter expansion ${NAME:=...} and ${NAME:?...}"
+    return None
+
+
+def command_names(command):
+    """Return the commands run by all stages and nested substitutions."""
+    names = {_parse_command(part)[0] for part in split_commands(command)}
+    for expansion in expansion_inspector.inspect_shell_expansions(
+        command
+    ).executable_expansions:
+        names |= command_names(expansion.body)
+    return names
+
+
+def _runs_sudo(command):
+    """Return True when sudo/su runs in any stage or nested substitution."""
+    return not command_names(command).isdisjoint(("sudo", "su"))
+
+
+def _split_pipeline_for_execution(command):
+    """Split one execution line into shellless pipeline stages."""
+    sequence = split_command_sequence(command)
+    if sequence is None:
+        return None
+    if not sequence:
+        return []
+
+    operators = {"&&", "||", ";", "&", "|"}
+    stages = []
+    expect_command = True
+
+    for token in sequence:
+        if expect_command:
+            if token in operators:
+                return None
+            stages.append(token)
+            expect_command = False
+            continue
+
+        if token != "|":
+            return None
+        expect_command = True
+
+    if expect_command:
+        return None
+
+    return stages
+
+
+def _deny_expanded_command(cmd, violation_type, violation_item, conf):
+    """Refuse a command because of what its words expand to."""
+    sec.warn_count(violation_type, violation_item, conf)
+    audit.log_command_event(
+        conf,
+        cmd,
+        allowed=False,
+        reason=audit.pop_decision_reason(
+            conf, f"forbidden {violation_type}: {violation_item}"
+        ),
+        level="warning",
+    )
+    return 126
+
+
+def _report_timeout(cmd, command_timeout, conf, log):
+    """Tell the user and the logs that a command ran for too long."""
+    if conf:
+        audit.log_command_event(
+            conf,
+            cmd,
+            allowed=False,
+            reason=containment.reason_with_details(
+                "runtime_limit.command_timeout_exceeded", timeout=command_timeout
+            ),
+            level="warning",
+        )
+    if log:
+        log.warning(
+            "lshell: runtime containment timed out command: "
+            f'timeout={command_timeout}s, command="{cmd}"'
+        )
+    sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
+
+
+def exec_cmd(
+    cmd,
+    background=False,
+    extra_env=None,
+    conf=None,
+    log=None,
+    stdin=None,
+    trusted_protocol=False,
+):
+    """Execute command(s) with shell=False, including manual pipeline wiring.
+
+    The arguments of a trusted protocol command come from the SSH server, so the path
+    and file-extension policies do not apply to them.
+    """
     proc = None
+    pipeline_processes = []
     detached_session = True
+    job_control = jobcontrol.controls_terminal()
+    terminal = None
+    stopped = False
     exec_env = dict(os.environ)
     runtime_limits = containment.get_runtime_limits(conf or {})
     command_timeout = runtime_limits.command_timeout
@@ -613,68 +874,209 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         if _is_bash_function_env_name(key):
             exec_env.pop(key, None)
 
+    runtime_executor = _runtime_executor_from_conf(conf)
+    # Bash could expand sudo arguments into a different, unauthorized command.
+    if runtime_executor == schema.RUNTIME_EXECUTOR_BASH_COMPAT and not _runs_sudo(cmd):
+        bash_path = resolve_trusted_bash_path()
+        if not bash_path:
+            sys.stderr.write(
+                "lshell: runtime_executor=bash_compat requires a trusted absolute bash path\n"
+            )
+            return 126
+        bash_env = dict(exec_env)
+        # Bash itself must be able to start the authorized commands, so only
+        # preload the noexec library in the programs it runs.
+        noexec_library = bash_env.pop("LD_PRELOAD", None)
+        try:
+            script = bash_compat.build_script(
+                cmd,
+                conf,
+                bash_path,
+                bash_env,
+                noexec_library=noexec_library,
+                stdin=stdin is None and not background,
+                check_arguments=not trusted_protocol,
+            )
+        except bash_compat.PolicyViolation as violation:
+            return _deny_expanded_command(cmd, violation.kind, violation.item, conf)
+        except bash_compat.UnsupportedSyntax as exception:
+            sys.stderr.write(
+                f"lshell: unsupported shell syntax in command execution: {exception}\n"
+            )
+            return 126
+        except sec.BraceExpansionLimit as exception:
+            sys.stderr.write(f"lshell: {exception}\n")
+            return 1
+        except bash_compat.ExpansionFailed as exception:
+            return exception.returncode
+        except subprocess.TimeoutExpired:
+            _report_timeout(cmd, command_timeout, conf, log)
+            return 124
+        except KeyboardInterrupt:
+            return 130
+        stage_specs = [{"argv": [bash_path, "-c", script], "env": bash_env}]
+    else:
+        stage_texts = _split_pipeline_for_execution(cmd)
+        if stage_texts is None or not stage_texts:
+            sys.stderr.write(f"lshell: unknown syntax: {cmd}\n")
+            return 1
+
+        stage_specs = []
+        for stage_text in stage_texts:
+            unsupported_reason = unsupported_runtime_syntax_reason(stage_text)
+            if unsupported_reason:
+                sys.stderr.write(
+                    "lshell: unsupported shell syntax in command execution: "
+                    f"{unsupported_reason}\n"
+                )
+                return 126
+
+            try:
+                stage = word_expansion.expand_stage(stage_text)
+            except sec.BraceExpansionLimit as exception:
+                sys.stderr.write(f"lshell: {exception}\n")
+                return 1
+            if stage is None:
+                sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
+                return 1
+
+            violation = word_expansion.policy_violation(stage, conf)
+            if violation and not trusted_protocol:
+                return _deny_expanded_command(cmd, *violation, conf)
+
+            stage_env = dict(exec_env)
+            stage_env.update(stage.assignments)
+            if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
+                stage_env.pop("LD_PRELOAD", None)
+            stage_specs.append({"argv": stage.argv, "env": stage_env})
+
+        # sudo and su need the terminal to ask for a password, in any stage.
+        if not background and any(
+            stage["argv"][0] in ("sudo", "su") for stage in stage_specs
+        ):
+            detached_session = False
+
     class CtrlZException(Exception):
         """Custom exception to handle Ctrl+Z (SIGTSTP)."""
 
         pass
 
+    def _pipeline_members(target):
+        return builtincmd._job_members(target) if target else []
+
+    def _running_pipeline_members(target):
+        return [member for member in _pipeline_members(target) if member.poll() is None]
+
+    def _may_stop():
+        """Return False, and tell why, when the command cannot become a job."""
+        maximum = runtime_limits.max_background_jobs
+        if (
+            maximum <= 0
+            or proc in builtincmd.BACKGROUND_JOBS
+            or len(builtincmd.jobs()) < maximum
+        ):
+            return True
+        sys.stderr.write(
+            "\nlshell: cannot stop this command: "
+            f"max_background_jobs={maximum} reached\n"
+        )
+        return False
+
     def handle_sigtstp(signum, frame):
         """Handle SIGTSTP (Ctrl+Z) by sending the process to the background."""
-        if proc and proc.poll() is None:  # Ensure process is running
-            if detached_session:
-                os.killpg(os.getpgid(proc.pid), signal.SIGSTOP)
-            else:
-                os.kill(proc.pid, signal.SIGSTOP)
-            # Keep one job entry per process to avoid duplicates on repeated suspend/resume.
-            if proc in builtincmd.BACKGROUND_JOBS:
-                job_id = builtincmd.BACKGROUND_JOBS.index(proc) + 1
-            else:
-                builtincmd.BACKGROUND_JOBS.append(proc)
-                job_id = len(builtincmd.BACKGROUND_JOBS)
-            sys.stdout.write(f"\n[{job_id}]+  Stopped        {cmd}\n")
-            sys.stdout.flush()
+        if proc and _running_pipeline_members(proc):  # Ensure process is running
+            if not _may_stop():
+                # A command that shares the terminal session got the signal too.
+                builtincmd._signal_job(proc, signal.SIGCONT)
+                return
+            builtincmd._signal_job(proc, signal.SIGSTOP)
             raise CtrlZException()  # Raise custom exception for SIGTSTP handling
 
     def handle_sigcont(signum, frame):
         """Handle SIGCONT to resume a stopped job in the foreground."""
-        if proc and proc.poll() is None:
-            if detached_session:
-                os.killpg(os.getpgid(proc.pid), signal.SIGCONT)
-            else:
-                os.kill(proc.pid, signal.SIGCONT)
+        if proc and _running_pipeline_members(proc):
+            builtincmd._signal_job(proc, signal.SIGCONT)
 
     def _kill_process_group(target):
-        if not target or target.poll() is not None:
-            return
-        try:
-            if detached_session:
-                os.killpg(os.getpgid(target.pid), signal.SIGKILL)
+        if target:
+            builtincmd._signal_job(target, signal.SIGKILL)
+
+    def _start_timeout_timer(remaining):
+        """Enforce command_timeout on a job that nothing waits for."""
+
+        def _expire():
+            if _running_pipeline_members(proc):
+                proc.lshell_timeout_triggered = True
+                _kill_process_group(proc)
+                _report_timeout(cmd, command_timeout, conf, log)
+
+        proc.lshell_timeout_timer = threading.Timer(max(remaining, 0), _expire)
+        proc.lshell_timeout_timer.daemon = True
+        proc.lshell_timeout_timer.start()
+
+    def _wait_process(target, timeout=None):
+        """Wait for a subprocess using wait(), with communicate() compatibility fallback."""
+        wait_method = getattr(target, "wait", None)
+        if callable(wait_method):
+            if timeout is None:
+                return wait_method()
+            return wait_method(timeout=timeout)
+
+        communicate_method = getattr(target, "communicate", None)
+        if callable(communicate_method):
+            if timeout is None:
+                communicate_method()
             else:
-                os.kill(target.pid, signal.SIGKILL)
-        except OSError:
-            return
+                try:
+                    communicate_method(timeout=timeout)
+                except TypeError:
+                    communicate_method()
+            return target.returncode
 
-    def _timeout_reason():
-        return containment.reason_with_details(
-            "runtime_limit.command_timeout_exceeded",
-            timeout=command_timeout,
-        )
+        raise AttributeError("process object has no wait() or communicate() method")
 
-    def _emit_timeout_event():
-        if conf:
-            audit.log_command_event(
-                conf,
-                cmd,
-                allowed=False,
-                reason=_timeout_reason(),
-                level="warning",
-            )
-        if log:
-            log.warning(
-                "lshell: runtime containment timed out command: "
-                f'timeout={command_timeout}s, command="{cmd}"'
-            )
-        sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
+    def _wait_pipeline():
+        """Wait for all stages, and return True when the command was stopped."""
+        if job_control:
+            while True:
+                remaining = None if deadline is None else max(deadline - monotonic(), 0)
+                if not jobcontrol.wait(proc, timeout=remaining):
+                    return False
+                if _may_stop():
+                    return True
+                builtincmd._signal_job(proc, signal.SIGCONT)
+
+        for member in (proc, *pipeline_processes[:-1]):
+            if deadline is None:
+                _wait_process(member)
+                continue
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(member.args, command_timeout)
+            _wait_process(member, timeout=remaining)
+        return False
+
+    def _terminate_pipeline_members(members):
+        """Force-stop and reap any already-started pipeline members."""
+        for member in members:
+            if member.poll() is not None:
+                continue
+            try:
+                if os.name == "posix" and (detached_session or job_control):
+                    os.killpg(os.getpgid(member.pid), signal.SIGKILL)
+                else:
+                    os.kill(member.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    os.kill(member.pid, signal.SIGKILL)
+                except OSError:
+                    continue
+
+        for member in members:
+            try:
+                _wait_process(member, timeout=1)
+            except (subprocess.TimeoutExpired, OSError, AttributeError):
+                continue
 
     previous_sigtstp_handler = signal.getsignal(signal.SIGTSTP)
     previous_sigcont_handler = signal.getsignal(signal.SIGCONT)
@@ -683,78 +1085,140 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         # Register SIGTSTP (Ctrl+Z) and SIGCONT (resume) signal handlers
         signal.signal(signal.SIGTSTP, handle_sigtstp)
         signal.signal(signal.SIGCONT, handle_sigcont)
-        try:
-            split_cmd = shlex.split(cmd, posix=True)
-        except ValueError:
-            split_cmd = []
-        if split_cmd and split_cmd[0] in ("sudo", "su"):
-            cmd_args = split_cmd
-            if not background:
-                detached_session = False
-        else:
-            shell_path = _resolve_trusted_shell()
-            if not shell_path:
-                sys.stderr.write(
-                    "Command execution failed: trusted system shell interpreter not found.\n"
+
+        if runtime_limits.max_processes > 0 and len(stage_specs) > runtime_limits.max_processes:
+            reason = containment.reason_with_details(
+                "runtime_limit.max_processes_exceeded",
+                requested=len(stage_specs),
+                limit=runtime_limits.max_processes,
+            )
+            if conf:
+                audit.log_command_event(
+                    conf,
+                    cmd,
+                    allowed=False,
+                    reason=reason,
+                    level="warning",
                 )
-                return 127
-            cmd_args = [shell_path, "-c", cmd]
-        preexec_fn = None
+            if log:
+                log.critical(
+                    "lshell: runtime containment denied command execution: "
+                    f"requested_processes={len(stage_specs)}, "
+                    f"limit={runtime_limits.max_processes}, command=\"{cmd}\""
+                )
+            sys.stderr.write(
+                "lshell: command denied: "
+                f"max_processes={runtime_limits.max_processes} "
+                "is lower than required pipeline stages\n"
+            )
+            return 126
+
         needs_resource_limits = runtime_limits.max_processes > 0
-        if os.name == "posix" and (detached_session or needs_resource_limits):
-            preexec_fn = containment.build_preexec_fn(detached_session, runtime_limits)
+        preexec_fn = None
+
+        def _enter_group():
+            leader = pipeline_processes[0].pid if pipeline_processes else None
+            jobcontrol.enter_process_group(leader, foreground=not background)
+
+        if job_control and not background:
+            terminal = jobcontrol.ForegroundTerminal()
+        if os.name == "posix" and (
+            job_control or detached_session or needs_resource_limits
+        ):
+            # Without job control, each stage leads its own session: a background
+            # process group of our own session would be stopped as soon as it uses
+            # the terminal.
+            preexec_fn = containment.build_preexec_fn(
+                detached_session, runtime_limits, _enter_group if job_control else None
+            )
+        previous_stdout = None
+        devnull_in = open(os.devnull, "r", encoding="utf-8") if background else None
+
+        try:
+            try:
+                for index, stage in enumerate(stage_specs):
+                    popen_kwargs = {"env": stage["env"]}
+                    if index == 0:
+                        if stdin is not None:
+                            popen_kwargs["stdin"] = stdin
+                        elif background and devnull_in is not None:
+                            popen_kwargs["stdin"] = devnull_in
+                    else:
+                        popen_kwargs["stdin"] = previous_stdout
+
+                    if index < len(stage_specs) - 1:
+                        popen_kwargs["stdout"] = subprocess.PIPE
+                    elif background:
+                        popen_kwargs["stdout"] = sys.stdout
+                        popen_kwargs["stderr"] = sys.stderr
+
+                    if preexec_fn is not None:
+                        popen_kwargs["preexec_fn"] = preexec_fn
+
+                    stage_proc = subprocess.Popen(stage["argv"], **popen_kwargs)
+                    pipeline_processes.append(stage_proc)
+
+                    if previous_stdout is not None:
+                        previous_stdout.close()
+                    previous_stdout = (
+                        stage_proc.stdout if index < len(stage_specs) - 1 else None
+                    )
+            except BaseException:
+                _terminate_pipeline_members(pipeline_processes)
+                raise
+        finally:
+            if previous_stdout is not None:
+                previous_stdout.close()
+            if devnull_in is not None:
+                devnull_in.close()
+
+        deadline = monotonic() + command_timeout if command_timeout > 0 else None
+        proc = pipeline_processes[-1]
+        proc.lshell_cmd = cmd
+        proc.lshell_pipeline = tuple(pipeline_processes)
+        proc.lshell_timeout_timer = None
+        proc.lshell_detached = detached_session and os.name == "posix"
+        proc.lshell_process_group = None
+        if job_control:
+            proc.lshell_detached = False
+            proc.lshell_process_group = pipeline_processes[0].pid
+
         if background:
-            with open(os.devnull, "r") as devnull_in:
-                popen_kwargs = {
-                    "stdin": devnull_in,
-                    "stdout": sys.stdout,
-                    "stderr": sys.stderr,
-                    "env": exec_env,
-                }
-                if preexec_fn is not None:
-                    popen_kwargs["preexec_fn"] = preexec_fn
-                proc = subprocess.Popen(cmd_args, **popen_kwargs)
-            proc.lshell_cmd = cmd
-            proc.lshell_timeout_timer = None
             if command_timeout > 0:
-
-                def _background_timeout():
-                    if proc and proc.poll() is None:
-                        proc.lshell_timeout_triggered = True
-                        _kill_process_group(proc)
-                        _emit_timeout_event()
-
-                timeout_timer = threading.Timer(command_timeout, _background_timeout)
-                timeout_timer.daemon = True
-                timeout_timer.start()
-                proc.lshell_timeout_timer = timeout_timer
+                _start_timeout_timer(command_timeout)
             # add to background jobs and return
             builtincmd.BACKGROUND_JOBS.append(proc)
             job_id = len(builtincmd.BACKGROUND_JOBS)
             print(f"[{job_id}] {cmd} (pid: {proc.pid})")
             retcode = 0
         else:
-            popen_kwargs = {"env": exec_env}
-            if preexec_fn is not None:
-                popen_kwargs["preexec_fn"] = preexec_fn
-            proc = subprocess.Popen(cmd_args, **popen_kwargs)
-            proc.lshell_cmd = cmd
-            if command_timeout > 0:
-                proc.communicate(timeout=command_timeout)
-            else:
-                proc.communicate()
+            while True:
+                try:
+                    if _wait_pipeline():
+                        raise CtrlZException()
+                    break
+                except KeyboardInterrupt:
+                    # The program decides what Ctrl+C does: keep waiting for it.
+                    if not builtincmd._signal_job(proc, signal.SIGINT):
+                        raise
             retcode = proc.returncode if proc.returncode is not None else 0
 
-    except FileNotFoundError:
-        sys.stderr.write(
-            "Command execution failed: required shell interpreter not found.\n"
+    except FileNotFoundError as exception:
+        missing = (
+            str(exception.filename)
+            if getattr(exception, "filename", None)
+            else (proc.args[0] if proc and getattr(proc, "args", None) else cmd)
         )
+        sys.stderr.write(f'lshell: command not found: "{missing}"\n')
         retcode = 127
     except subprocess.TimeoutExpired:
         _kill_process_group(proc)
-        if proc:
-            proc.communicate()
-        _emit_timeout_event()
+        for member in _pipeline_members(proc):
+            try:
+                _wait_process(member, timeout=1)
+            except (subprocess.TimeoutExpired, OSError, AttributeError):
+                continue
+        _report_timeout(cmd, command_timeout, conf, log)
         retcode = 124
     except subprocess.SubprocessError as exception:
         reason = containment.reason_with_details(
@@ -777,26 +1241,37 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
             "lshell: command denied: unable to apply runtime containment limits\n"
         )
         retcode = 126
+    except OSError as exception:
+        # e.g. a script without a "#!" line, or an argument list that is too long
+        target = exception.filename or cmd
+        sys.stderr.write(f'lshell: cannot execute "{target}": {exception.strerror}\n')
+        if exception.errno == errno.ENOEXEC:
+            sys.stderr.write("lshell: scripts must start with a '#!' interpreter line\n")
+        retcode = 126
     except CtrlZException:  # Handle Ctrl+Z
+        if command_timeout > 0:
+            # Stopping a command does not extend its time.
+            _start_timeout_timer(deadline - monotonic())
+        stopped = True
         retcode = 0
     except KeyboardInterrupt:  # Handle Ctrl+C
-        if proc and proc.poll() is None:
-            if detached_session:
-                os.killpg(os.getpgid(proc.pid), signal.SIGINT)
-            else:
-                os.kill(proc.pid, signal.SIGINT)
         retcode = 130
     finally:
+        if terminal:
+            terminal.take_back(proc, stopped)
+        if stopped:
+            builtincmd.suspend_job(proc)
         if (
             proc is not None
             and getattr(proc, "lshell_timeout_timer", None) is not None
-            and proc.poll() is not None
+            and not _running_pipeline_members(proc)
         ):
             proc.lshell_timeout_timer.cancel()
         signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
         signal.signal(signal.SIGCONT, previous_sigcont_handler)
 
-    return retcode
+    # Popen reports a process killed by a signal as -N, shells as 128 + N.
+    return 128 - retcode if retcode < 0 else retcode
 
 
 def parse_ps1(ps1):

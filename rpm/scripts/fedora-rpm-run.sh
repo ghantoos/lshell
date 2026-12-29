@@ -17,10 +17,6 @@ fi
 EOF
 fi
 
-if [ -f /usr/etc/lshell.conf ] && [ ! -f /etc/lshell.conf ]; then
-  cp -a /usr/etc/lshell.conf /etc/lshell.conf
-fi
-
 install -m 0644 /app/rpm/lshell.rpm-test.conf /etc/lshell.rpm-test.conf
 
 if [ "${MODE}" = "tests" ]; then

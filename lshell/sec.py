@@ -3,6 +3,7 @@ user. It checks if the command is allowed, if the path is allowed, if the
 command contains forbidden characters, etc.
 """
 
+import getopt
 import sys
 import re
 import os
@@ -24,6 +25,61 @@ MAX_EXPANSION_RECURSION = expansion_inspector.MAX_EXPANSION_RECURSION
 _ShellExpansion = expansion_inspector._ShellExpansion
 _scan_shell_expansions = expansion_inspector._scan_shell_expansions
 inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
+rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
+
+# Options of GNU and BSD grep; those followed by ":" or "=" take a value.
+_GREP_COMMANDS = {"grep", "egrep", "fgrep", "rgrep"}
+_GREP_SHORT_OPTIONS = "0123456789A:B:C:D:EFGHILOPRSTUVX:abcd:e:f:hilm:nopqrsuvwxyzZ"
+_GREP_LONG_OPTIONS = [
+    "after-context=",
+    "basic-regexp",
+    "before-context=",
+    "binary",
+    "binary-files=",
+    "byte-offset",
+    "color",
+    "colour",
+    "context=",
+    "count",
+    "dereference-recursive",
+    "devices=",
+    "directories=",
+    "exclude=",
+    "exclude-dir=",
+    "exclude-from=",
+    "extended-regexp",
+    "file=",
+    "files-with-matches",
+    "files-without-match",
+    "fixed-strings",
+    "group-separator=",
+    "help",
+    "ignore-case",
+    "include=",
+    "initial-tab",
+    "invert-match",
+    "label=",
+    "line-buffered",
+    "line-number",
+    "line-regexp",
+    "max-count=",
+    "no-filename",
+    "no-group-separator",
+    "no-ignore-case",
+    "no-messages",
+    "null",
+    "null-data",
+    "only-matching",
+    "perl-regexp",
+    "quiet",
+    "recursive",
+    "regexp=",
+    "silent",
+    "text",
+    "version",
+    "with-filename",
+    "word-regexp",
+]
 
 _EXTGLOB_OPENERS = ("@(", "!(", "+(", "*(", "?(")
 
@@ -97,14 +153,43 @@ def _split_command_for_auth(command_line):
 
     command = tokens[index]
     args = tokens[index + 1 :]
-    full_command = " ".join([command] + args).strip()
+    full_command = utils.join_words([command] + args)
     return command, args, full_command
+
+
+def _count_violation(conf, primary_message):
+    """Report a violation and end the session when no warnings are left.
+
+    A negative warning_counter only warns the user.
+    """
+    log = conf["logpath"]
+    log.critical(primary_message)
+    if conf["warning_counter"] < 0:
+        log.error("lshell: user warned, counter disabled")
+        return
+
+    conf["warning_counter"] -= 1
+    remaining = conf["warning_counter"]
+    if remaining < 0:
+        log.critical(messages.get_message(conf, "session_terminated"))
+        sys.exit(1)
+
+    violation_label = "violation" if remaining == 1 else "violations"
+    sys.stderr.write(
+        messages.get_message(
+            conf,
+            "warning_remaining",
+            remaining=remaining,
+            violation_label=violation_label,
+        )
+        + "\n"
+    )
+    log.error(f"lshell: user warned, counter: {remaining}")
 
 
 def warn_count(messagetype, command, conf, strict=None, ssh=None):
     """Update the warning_counter, log and display a warning to the user"""
 
-    log = conf["logpath"]
     if messagetype == "unknown syntax":
         primary_message = messages.get_message(
             conf, "unknown_syntax", command=command
@@ -118,25 +203,7 @@ def warn_count(messagetype, command, conf, strict=None, ssh=None):
     if ssh:
         return 1, conf
 
-    conf["warning_counter"] -= 1
-    if conf["warning_counter"] < 0:
-        log.critical(primary_message)
-        log.critical(messages.get_message(conf, "session_terminated"))
-        sys.exit(1)
-
-    log.critical(primary_message)
-    remaining = conf["warning_counter"]
-    violation_label = "violation" if remaining == 1 else "violations"
-    sys.stderr.write(
-        messages.get_message(
-            conf,
-            "warning_remaining",
-            remaining=remaining,
-            violation_label=violation_label,
-        )
-        + "\n"
-    )
-    log.error(f"lshell: user warned, counter: {remaining}")
+    _count_violation(conf, primary_message)
 
     # Return 1 to indicate a warning was triggered.
     return 1, conf
@@ -152,6 +219,29 @@ def warn_unknown_syntax(command, conf, strict=None, ssh=None):
     audit.set_decision_reason(conf, f"unknown syntax: {command}")
     # Keep legacy UX: unknown syntax is always printed to stderr.
     sys.stderr.write(messages.get_message(conf, "unknown_syntax", command=command) + "\n")
+    return 1, conf
+
+
+def warn_unsupported_shell_syntax(command, conf, strict=None, ssh=None):
+    """Warn on unsupported shell syntax with explicit non-unknown-syntax wording."""
+    log = conf["logpath"]
+    detail = str(command).strip()
+    prefix = "unsupported shell syntax:"
+    if detail.startswith(prefix):
+        detail = detail[len(prefix) :].strip()
+
+    primary_message = f"lshell: unsupported shell syntax: {detail}"
+    audit.set_decision_reason(conf, f"unsupported shell syntax: {detail}")
+
+    if ssh:
+        return 1, conf
+
+    if strict:
+        _count_violation(conf, primary_message)
+        return 1, conf
+
+    log.warning(f'INFO: unsupported shell syntax -> "{detail}"')
+    sys.stderr.write(primary_message + "\n")
     return 1, conf
 
 
@@ -299,6 +389,15 @@ def _find_expandable_brace_group(pattern):
     return None, None, None, False
 
 
+class BraceExpansionLimit(ValueError):
+    """A {a,b} or {1..9} pattern stands for too many words."""
+
+    def __init__(self, pattern):
+        super().__init__(
+            f"{pattern} gives more than {MAX_BRACE_EXPANSIONS} words, which is the limit"
+        )
+
+
 def _expand_brace_patterns(pattern, limit=MAX_BRACE_EXPANSIONS):
     """Perform shell-style brace expansion for one pattern, with fan-out limits."""
     expanded = []
@@ -309,8 +408,7 @@ def _expand_brace_patterns(pattern, limit=MAX_BRACE_EXPANSIONS):
         if malformed:
             return
         if len(expanded) >= limit:
-            malformed = True
-            return
+            raise BraceExpansionLimit(pattern)
 
         start, end, options, group_malformed = _find_expandable_brace_group(current)
         if group_malformed:
@@ -342,7 +440,10 @@ def expand_shell_wildcards(item):
     if expanded_item is None:
         return []
 
-    expanded_patterns = _expand_brace_patterns(expanded_item)
+    try:
+        expanded_patterns = _expand_brace_patterns(expanded_item)
+    except BraceExpansionLimit:
+        return []
     if expanded_patterns is None:
         return []
 
@@ -436,6 +537,14 @@ def _is_path_allowed(candidate, allowed_roots, denied_roots):
     return best_allow > best_deny
 
 
+def path_allowed(path, conf):
+    """Return True when the path policy allows a resolved path."""
+    allow, deny = conf.get("path") or ("", "")
+    return _is_path_allowed(
+        path, _split_path_acl_entries(allow), _split_path_acl_entries(deny)
+    )
+
+
 def _format_path_for_message(path):
     """Format path in user-facing messages with historical trailing-slash behavior."""
     if os.path.isdir(path) and not path.endswith("/"):
@@ -456,48 +565,117 @@ def _looks_like_path_token(token):
     return False
 
 
+def _grouped_option_values(argument):
+    """Return the paths that may follow grouped short options, as in -xzfNAME.
+
+    lshell does not know which letters take a value, so only text that can name a
+    file is returned: `sed -es/a/b/` contains no path.
+    """
+    if not argument.startswith("-") or argument.startswith("--"):
+        return []
+    values = []
+    for index in range(3, len(argument)):
+        if not argument[index - 1].isalnum():
+            break
+        value = argument[index:]
+        if not value.strip("/"):
+            continue
+        parent = os.path.dirname(value)
+        may_be_created = (
+            value.startswith(("/", "."))
+            and not value.endswith("/")
+            and parent.strip("/")
+            and os.path.isdir(parent)
+        )
+        if may_be_created or os.path.lexists(value):
+            values.append(value)
+    return values
+
+
+def _argument_path_tokens(argument):
+    """Return the parts of a command argument that must pass the path policy.
+
+    Besides path-looking text, any name that exists on disk is checked: a bare name
+    can be a symlink, or a denied subdirectory.
+    """
+    values = []
+    if "=" in argument:  # --file=NAME, if=NAME
+        values.append(argument.split("=", 1)[1])
+    if argument.startswith("-") and not argument.startswith("--"):  # -fNAME
+        values.append(argument[2:])
+    # A lone "/" attached to an option is a delimiter, as in `cut -d/`.
+    values = [value for value in values if value != "/"]
+
+    tokens = [argument] if _looks_like_path_token(argument) else []
+    values += _grouped_option_values(argument)
+    if not argument.startswith("-"):
+        values.append(argument)
+    return tokens + [
+        value
+        for value in values
+        if value not in tokens
+        and (_looks_like_path_token(value) or os.path.lexists(value))
+    ]
+
+
 def _grep_implicit_pattern_index(args):
-    """Return the grep implicit PATTERN arg index, or None when explicit patterns are used."""
-    has_explicit_pattern = False
-    index = 0
+    """Return the index of grep's PATTERN operand, or None when every operand is a file.
 
-    while index < len(args):
-        token = args[index]
-
-        if token == "--":
-            if not has_explicit_pattern and index + 1 < len(args):
-                return index + 1
-            return None
-
-        if token in {"-e", "--regexp", "-f", "--file"}:
-            has_explicit_pattern = True
-            index += 2
-            continue
-
-        if token.startswith("--regexp=") or token.startswith("--file="):
-            has_explicit_pattern = True
-            index += 1
-            continue
-
-        # Handle compact short forms like -ePATTERN / -fFILE.
-        if len(token) > 2 and token.startswith("-") and token[1] in {"e", "f"}:
-            has_explicit_pattern = True
-            index += 1
-            continue
-
-        if token.startswith("-") and token != "-":
-            index += 1
-            continue
-
-        if not has_explicit_pattern:
-            return index
+    The first operand is only a pattern when no option gives one, and options may
+    follow operands. Unknown options also return None, so all arguments are checked.
+    """
+    arguments = list(args)
+    for index, arg in enumerate(arguments):
+        if arg == "--":
+            break
+        if arg.startswith(("--color=", "--colour=")):
+            # getopt has no optional values: use an option without one instead.
+            arguments[index] = "--color"
+    try:
+        options, operands = getopt.gnu_getopt(
+            arguments, _GREP_SHORT_OPTIONS, _GREP_LONG_OPTIONS
+        )
+    except getopt.GetoptError:
         return None
 
-    return None
+    if not operands or any(
+        name in {"-e", "-f", "--regexp", "--file"} for name, _value in options
+    ):
+        return None
+    return args.index(operands[0])
 
 
-def _path_tokens_from_line(line):
-    """Extract path-like tokens from command segments, excluding bare command names."""
+def _argv_path_tokens(argv):
+    """Return the parts of a command's arguments that must pass the path policy.
+
+    The command itself is left out, as the allow-list takes care of it.
+    """
+    command, args = argv[0], argv[1:]
+    if not args:
+        return []
+
+    if command == "cd":
+        # `cd var` style operands are path targets even without slashes.
+        position = 1 if args[0] == "--" and len(args) > 1 else 0
+        return [args[position]]
+
+    pattern_index = None
+    if command in _GREP_COMMANDS:
+        pattern_index = _grep_implicit_pattern_index(args)
+    return [
+        path
+        for index, argument in enumerate(args)
+        if index != pattern_index
+        for path in _argument_path_tokens(argument)
+    ]
+
+
+def _path_tokens_from_line(line, lone_path=True):
+    """Extract path-like tokens from command segments, excluding bare command names.
+
+    lone_path tells what a word without arguments is: a path to check, or a command
+    such as /usr/bin/id, which only the allow-list has to accept.
+    """
     segments = utils.split_commands(line)
     if not segments:
         return []
@@ -517,45 +695,27 @@ def _path_tokens_from_line(line):
         if index >= len(tokens):
             continue
 
-        command = tokens[index]
-        args = tokens[index + 1 :]
-
-        if command == "cd" and args:
-            # `cd var` style operands are path targets even without slashes.
-            path_tokens.append(args[0])
-            continue
-
-        if args:
-            skip_indices = set()
-            if command in {"grep", "egrep", "fgrep", "rgrep"}:
-                implicit_pattern_index = _grep_implicit_pattern_index(args)
-                if implicit_pattern_index is not None:
-                    skip_indices.add(implicit_pattern_index)
-
-            path_tokens.extend(
-                token
-                for idx, token in enumerate(args)
-                if idx not in skip_indices and _looks_like_path_token(token)
-            )
-            continue
-
-        # Single token mode (used by completion/policy path checks):
-        # only treat it as a path when it looks path-like.
-        if _looks_like_path_token(command):
-            path_tokens.append(command)
+        argv = tokens[index:]
+        if len(argv) > 1:
+            path_tokens.extend(_argv_path_tokens(argv))
+        elif lone_path and _looks_like_path_token(argv[0]):
+            path_tokens.append(argv[0])
 
     return path_tokens
 
 
-def check_path(line, conf, completion=None, ssh=None, strict=None):
+def check_path(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    line, conf, completion=None, ssh=None, strict=None, lone_path=True
+):
     """Check if a path is entered in the line. If so, it checks if user
     are allowed to see this path. If user is not allowed, it calls
     warn_count. In case of completion, it only returns 0 or 1.
+    See _path_tokens_from_line() for lone_path.
     """
     allowed_roots = _split_path_acl_entries(conf["path"][0])
     denied_roots = _split_path_acl_entries(conf["path"][1])
 
-    path_tokens = _path_tokens_from_line(line)
+    path_tokens = _path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
         candidates = expand_shell_wildcards(item)
@@ -646,6 +806,9 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
 
     expansion_inspection = inspect_shell_expansions(line)
     if expansion_inspection.malformed:
+        reason = rejected_syntax_reason(line)
+        if reason and not ssh:
+            return warn_unsupported_shell_syntax(reason, conf, strict=strict)
         return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
 
     for variable in expansion_inspection.parameter_path_probes:
@@ -657,7 +820,9 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         if not inner:
             continue
         if expansion.kind in {"command_substitution", "process_substitution"}:
-            ret_check_path, conf = check_path(inner, conf, strict=strict, ssh=ssh)
+            ret_check_path, conf = check_path(
+                inner, conf, strict=strict, ssh=ssh, lone_path=False
+            )
             returncode += ret_check_path
 
         ret_check_secure, conf = check_secure(
@@ -698,7 +863,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
                 sudocmd = command_args_list[2]
             else:
                 sudocmd = command_args_list[0]
-            if sudocmd not in conf["sudo_commands"] and command_args_list:
+            if not utils.is_command_name_listed(sudocmd, conf["sudo_commands"]):
                 ret, conf = warn_count(
                     "sudo command", oline, conf, strict=strict, ssh=ssh
                 )
@@ -714,11 +879,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         #     return ret, conf
 
         # Check if the full command (with arguments) or just the command is allowed
-        if (
-            full_command not in conf["allowed"]
-            and command not in conf["allowed"]
-            and command
-        ):
+        if command and not utils._is_allowed_command(command, full_command, conf):
             if strict:
                 ret, conf = warn_count("command", command, conf, strict=strict, ssh=ssh)
             else:
@@ -746,8 +907,11 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
     return 0, conf
 
 
-def check_allowed_file_extensions(command_line, allowed_extensions):
-    """Checks if file arguments in the command line use allowed extensions."""
+def check_allowed_file_extensions(command_line, allowed_extensions, literal=False):
+    """Checks if file arguments in the command line use allowed extensions.
+
+    literal tells that words are already expanded, so "$" and "~" are plain text.
+    """
     # Split the command using shlex to handle quotes and escape characters
     try:
         tokens = shlex.split(command_line)
@@ -759,17 +923,27 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
     if not tokens:
         return True, None
 
+    pattern_index = None
+    if tokens[0] in _GREP_COMMANDS:
+        pattern_index = _grep_implicit_pattern_index(tokens[1:])
+
     candidates = []
-    for token in tokens[1:]:
+    for index, token in enumerate(tokens[1:]):
         if _is_assignment_word(token):
             continue
 
         # Parse option values such as `--include=*.log` as potential file globs.
         if token.startswith("-"):
-            if "=" not in token:
-                continue
-            _, value = token.split("=", 1)
-            values_to_check = [value] if value else []
+            if "=" in token:
+                value = token.split("=", 1)[1]
+                values_to_check = [value] if value else []
+            else:
+                attached = [] if token.startswith("--") else [token[2:]]
+                values_to_check = [
+                    value
+                    for value in attached + _grouped_option_values(token)
+                    if os.path.isfile(value)
+                ]
         else:
             values_to_check = [token]
 
@@ -783,7 +957,7 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
             extension = os.path.splitext(basename)[1]
             # Existing directories are valid SCP/SFTP targets and do not
             # represent file-extension risk on their own.
-            expanded_value = _safe_expand_path(value)
+            expanded_value = value if literal else _safe_expand_path(value)
             resolved_value = (
                 _safe_realpath(expanded_value) if expanded_value is not None else None
             )
@@ -791,7 +965,10 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
             has_path_markers = any(
                 char in value for char in ["/", "\\", "*", "?", "[", "]"]
             ) or value.startswith(("~", "."))
-            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename))
+            # A name that exists is a file, unless grep takes it as its pattern.
+            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename)) and (
+                index == pattern_index or not os.path.lexists(value)
+            )
 
             candidates.append(
                 {

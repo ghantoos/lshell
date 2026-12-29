@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from lshell import builtincmd
 from lshell import completion
@@ -34,6 +34,26 @@ class FakeJob:
         return self.returncode
 
 
+class FakePipelineMember:
+    """Simple fake process object representing one pipeline stage."""
+
+    def __init__(self, poll_value=None, returncode=0, pid=20000):
+        self._poll_value = poll_value
+        self.returncode = returncode
+        self.pid = pid
+        self.wait_called = False
+
+    def poll(self):
+        """Return the configured running/completed state."""
+        return self._poll_value
+
+    def wait(self):
+        """Mark member as completed when waited."""
+        self.wait_called = True
+        self._poll_value = self.returncode
+        return self.returncode
+
+
 class FakeProcess:
     """Simple fake subprocess object used by exec_cmd signal tests."""
 
@@ -50,13 +70,18 @@ class FakeProcess:
         """Report running state until the fake process completes."""
         return self._poll_value
 
-    def communicate(self):
+    def wait(self, timeout=None):  # pylint: disable=unused-argument
         """Simulate command execution, optionally triggering Ctrl+Z."""
         if self.trigger_suspend:
             handler = self._signal_handlers.get(utils.signal.SIGTSTP)
             if handler is not None:
                 handler(utils.signal.SIGTSTP, None)
         self._poll_value = self.returncode
+        return self.returncode
+
+    def communicate(self):
+        """Simulate command execution, optionally triggering Ctrl+Z."""
+        self.wait()
 
 
 class TestParserUtilities(unittest.TestCase):
@@ -173,7 +198,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(tmpdir, "alpha"), "w", encoding="utf-8").close()
             conf = {"home_path": tmpdir, "path": ["", ""]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(
                     conf, "bl", "tail -f bl", 8, 10
@@ -194,7 +219,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = line.rfind(token)
             endidx = len(line)
             conf = {"home_path": tmpdir, "path": ["", ""]}
-            with patch("lshell.completion.sec.check_path", return_value=(0, conf)):
+            with patch("lshell.completion.sec.path_allowed", return_value=True):
                 result = completion.complete_list_dir(
                     conf, token, line, begidx, endidx
                 )
@@ -212,7 +237,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(tmpdir, "123"), "w", encoding="utf-8").close()
             conf = {"home_path": tmpdir, "path": ["", ""]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(
                     conf, "", "tail -f ", 8, 8
@@ -236,7 +261,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = len(line)
             endidx = len(line)
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(conf, "", line, begidx, endidx)
 
@@ -257,7 +282,7 @@ class TestParserUtilities(unittest.TestCase):
             begidx = len("tail -f lshell/")
             endidx = len(line)
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
-                "lshell.completion.sec.check_path", return_value=(0, conf)
+                "lshell.completion.sec.path_allowed", return_value=True
             ):
                 result = completion.complete_list_dir(conf, "rp", line, begidx, endidx)
 
@@ -267,7 +292,7 @@ class TestParserUtilities(unittest.TestCase):
         """Denied paths should return an empty completion list."""
         conf = {"home_path": "/tmp", "path": ["", ""]}
         with patch(
-            "lshell.completion.sec.check_path", return_value=(1, conf)
+            "lshell.completion.sec.path_allowed", return_value=False
         ), patch("lshell.completion.os.getcwd", return_value="/tmp"):
             result = completion.complete_list_dir(conf, "bl", "tail -f bl", 8, 10)
 
@@ -280,7 +305,7 @@ class TestParserUtilities(unittest.TestCase):
             "path": ["/var/log/|", ""],
         }
         with patch("lshell.completion.os.getcwd", return_value="/home/testuser"), patch(
-            "lshell.completion.sec.check_path", return_value=(1, conf)
+            "lshell.completion.sec.path_allowed", return_value=False
         ):
             result = completion.complete_change_dir(
                 conf, "", "cd /var/log/", len("cd "), len("cd /var/log/")
@@ -331,11 +356,11 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertEqual(ret, 1)
         self.assertIn("lshell: invalid job ID", stdout.getvalue())
 
-    @patch("os.getpgid", return_value=4242)
-    @patch("os.killpg")
-    def test_cmd_bg_fg_resumes_and_removes_job(self, mock_killpg, _mock_getpgid):
+    @patch("lshell.builtincmd.os.killpg")
+    def test_cmd_bg_fg_resumes_and_removes_job(self, mock_killpg):
         """Resume a running job in foreground and remove it once completed."""
         job = FakeJob(poll_value=None, returncode=0, pid=9876, cmd="sleep 10")
+        job.lshell_detached = True
         builtincmd.BACKGROUND_JOBS.append(job)
         stdout = io.StringIO()
 
@@ -346,13 +371,13 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertTrue(job.wait_called)
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 0)
         self.assertIn("sleep 10", stdout.getvalue())
-        mock_killpg.assert_called_once()
+        mock_killpg.assert_called_once_with(9876, utils.signal.SIGCONT)
 
-    @patch("lshell.builtincmd.os.getpgid", return_value=4242)
     @patch("lshell.builtincmd.os.killpg")
-    def test_cmd_bg_fg_ctrl_z_keeps_single_job_entry(self, mock_killpg, _mock_getpgid):
+    def test_cmd_bg_fg_ctrl_z_keeps_single_job_entry(self, mock_killpg):
         """Ctrl+Z during fg should not duplicate the same job or raise."""
         job = FakeJob(poll_value=None, returncode=0, pid=9876, cmd="tail -f blabla")
+        job.lshell_detached = True
         builtincmd.BACKGROUND_JOBS.append(job)
         stdout = io.StringIO()
         handlers = {}
@@ -378,12 +403,15 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 1)
         self.assertIn("Stopped", stdout.getvalue())
         self.assertEqual(mock_killpg.call_count, 2)
+        mock_killpg.assert_has_calls(
+            [
+                call(9876, utils.signal.SIGCONT),
+                call(9876, utils.signal.SIGSTOP),
+            ]
+        )
 
-    @patch("lshell.utils.os.getpgid", return_value=4242)
     @patch("lshell.utils.os.killpg")
-    def test_exec_cmd_ctrl_z_restores_handlers_and_deduplicates_job(
-        self, _mock_killpg, _mock_getpgid
-    ):
+    def test_exec_cmd_ctrl_z_restores_handlers_and_deduplicates_job(self, _mock_killpg):
         """exec_cmd should restore original handlers and avoid duplicate job entries."""
         fake_proc = FakeProcess(pid=9876, trigger_suspend=True)
         builtincmd.BACKGROUND_JOBS.append(fake_proc)
@@ -428,9 +456,9 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
 
         self.assertEqual(ret, 0)
         output = stdout.getvalue()
-        self.assertIn("[1]   Stopped        sleep 1", output)
-        self.assertIn("[2]-  Stopped        sleep 2", output)
-        self.assertIn("[3]+  Stopped        sleep 3", output)
+        self.assertIn("[1]   Running        sleep 1", output)
+        self.assertIn("[2]-  Running        sleep 2", output)
+        self.assertIn("[3]+  Running        sleep 3", output)
 
     def test_check_background_jobs_removes_completed_job(self):
         """Drop completed jobs and print completion status."""
@@ -474,6 +502,156 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
         self.assertEqual(output.count("Done"), 2)
         self.assertEqual(output.count("Failed"), 1)
 
+    def test_check_background_jobs_keeps_pipeline_until_all_members_finish(self):
+        """Do not mark a pipeline done while any earlier stage is still running."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2001)
+        consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2002)
+        job = FakeJob(poll_value=0, returncode=0, pid=2002, cmd="sleep 10 | cat")
+        job.lshell_pipeline = (producer, consumer)
+        builtincmd.BACKGROUND_JOBS.append(job)
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            builtincmd.check_background_jobs()
+
+        self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 1)
+        self.assertIs(builtincmd.BACKGROUND_JOBS[0], job)
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_jobs_keeps_pipeline_listed_while_any_member_is_running(self):
+        """jobs() must not prune a pipeline when only its last stage has exited."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2101)
+        consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2102)
+        job = FakeJob(poll_value=0, returncode=0, pid=2102, cmd="sleep 5 | cat")
+        job.lshell_pipeline = (producer, consumer)
+        builtincmd.BACKGROUND_JOBS.append(job)
+
+        joblist = builtincmd.jobs()
+
+        self.assertEqual(joblist, [[1, "Running", "sleep 5 | cat"]])
+        self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 1)
+        self.assertIs(builtincmd.BACKGROUND_JOBS[0], job)
+
+    @patch("lshell.builtincmd.os.kill")
+    @patch("lshell.builtincmd.os.killpg")
+    def test_cmd_bg_fg_waits_running_pipeline_members_when_tail_already_exited(
+        self, mock_killpg, mock_kill
+    ):
+        """fg should still manage a pipeline if only an earlier stage remains alive."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2201)
+        consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2202)
+        job = FakeJob(poll_value=0, returncode=0, pid=2202, cmd="sleep 15 | cat")
+        job.lshell_pipeline = (producer, consumer)
+        job.lshell_detached = True
+        builtincmd.BACKGROUND_JOBS.append(job)
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            ret = builtincmd.cmd_bg_fg("fg", "1")
+
+        self.assertEqual(ret, 0)
+        self.assertTrue(producer.wait_called)
+        self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 0)
+        self.assertIn("sleep 15 | cat", stdout.getvalue())
+        mock_killpg.assert_called_once_with(2201, utils.signal.SIGCONT)
+        mock_kill.assert_not_called()
+
+    @patch("lshell.builtincmd.os.kill")
+    @patch("lshell.builtincmd.os.killpg")
+    def test_cmd_bg_fg_non_detached_pipeline_signals_running_members_only(
+        self, mock_killpg, mock_kill
+    ):
+        """fg on non-detached jobs must signal running members by PID only."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2301)
+        consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2302)
+        job = FakeJob(poll_value=0, returncode=0, pid=2302, cmd="sudo whoami | cat")
+        job.lshell_pipeline = (producer, consumer)
+        builtincmd.BACKGROUND_JOBS.append(job)
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            ret = builtincmd.cmd_bg_fg("fg", "1")
+
+        self.assertEqual(ret, 0)
+        self.assertTrue(producer.wait_called)
+        self.assertFalse(consumer.wait_called)
+        self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 0)
+        mock_killpg.assert_not_called()
+        mock_kill.assert_called_once_with(2301, utils.signal.SIGCONT)
+
+    @patch("lshell.builtincmd.os.kill")
+    @patch("lshell.builtincmd.os.killpg")
+    def test_signal_job_detached_pipeline_signals_each_member_group(
+        self, mock_killpg, mock_kill
+    ):
+        """Each member of a detached pipeline leads its own process group."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2401)
+        consumer = FakePipelineMember(poll_value=None, returncode=0, pid=2402)
+        job = FakeJob(poll_value=None, returncode=0, pid=2402, cmd="sleep 1 | cat")
+        job.lshell_pipeline = (producer, consumer)
+        job.lshell_detached = True
+
+        builtincmd._signal_job(job, utils.signal.SIGCONT)
+
+        self.assertEqual(
+            mock_killpg.call_args_list,
+            [
+                call(2401, utils.signal.SIGCONT),
+                call(2402, utils.signal.SIGCONT),
+            ],
+        )
+        mock_kill.assert_not_called()
+
+    @patch("lshell.builtincmd.os.kill")
+    @patch(
+        "lshell.builtincmd.os.killpg",
+        side_effect=OSError("failed process-group signal"),
+    )
+    def test_signal_job_falls_back_to_member_kill_when_killpg_fails(
+        self, mock_killpg, mock_kill
+    ):
+        """Detached jobs should still signal running members if killpg fails."""
+        producer = FakePipelineMember(poll_value=None, returncode=0, pid=2501)
+        consumer = FakePipelineMember(poll_value=0, returncode=0, pid=2502)
+        job = FakeJob(poll_value=0, returncode=0, pid=2502, cmd="sleep 2 | cat")
+        job.lshell_pipeline = (producer, consumer)
+        job.lshell_detached = True
+
+        builtincmd._signal_job(job, utils.signal.SIGSTOP)
+
+        mock_killpg.assert_called_once_with(2501, utils.signal.SIGSTOP)
+        mock_kill.assert_called_once_with(2501, utils.signal.SIGSTOP)
+
+    @patch("lshell.builtincmd.os.kill")
+    @patch("lshell.builtincmd.os.killpg")
+    def test_signal_job_member_fallback_continues_after_partial_kill_errors(
+        self, mock_killpg, mock_kill
+    ):
+        """Per-member fallback should continue signaling remaining running members."""
+        first = FakePipelineMember(poll_value=None, returncode=0, pid=2601)
+        second = FakePipelineMember(poll_value=None, returncode=0, pid=2602)
+        job = FakeJob(poll_value=None, returncode=0, pid=2602, cmd="sudo sleep 60")
+        job.lshell_pipeline = (first, second)
+
+        def _kill_side_effect(pid, signum):
+            if pid == 2601:
+                raise OSError("first member already gone")
+            self.assertEqual(signum, utils.signal.SIGINT)
+            return None
+
+        mock_kill.side_effect = _kill_side_effect
+
+        builtincmd._signal_job(job, utils.signal.SIGINT)
+
+        mock_killpg.assert_not_called()
+        self.assertEqual(
+            mock_kill.call_args_list,
+            [
+                call(2601, utils.signal.SIGINT),
+                call(2602, utils.signal.SIGINT),
+            ],
+        )
+
     def test_jobs_prunes_finished_and_reindexes_running(self):
         """jobs() should drop non-running jobs and reindex active ones from 1."""
         builtincmd.BACKGROUND_JOBS.extend(
@@ -486,6 +664,6 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
 
         joblist = builtincmd.jobs()
 
-        self.assertEqual(joblist, [[1, "Stopped", "running job"]])
+        self.assertEqual(joblist, [[1, "Running", "running job"]])
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 1)
         self.assertEqual(builtincmd.BACKGROUND_JOBS[0].lshell_cmd, "running job")

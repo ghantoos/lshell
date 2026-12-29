@@ -61,6 +61,28 @@ class DummySSHWarnContext:
         self.log = DummyLog()
 
 
+class InterruptedProcess:
+    """A foreground process that ends when Ctrl+C is passed on to it."""
+
+    def __init__(self, pid):
+        self.returncode = None
+        self.pid = pid
+        self.args = ["command"]
+        self.interrupted = False
+
+    def wait(self, timeout=None):  # pylint: disable=unused-argument
+        """Get interrupted once, then report the end of the process."""
+        if not self.interrupted:
+            self.interrupted = True
+            raise KeyboardInterrupt
+        self.returncode = -utils.signal.SIGINT
+        return self.returncode
+
+    def poll(self):
+        """Report whether the process still runs."""
+        return self.returncode
+
+
 class TestAttackSurfacePart2(unittest.TestCase):
     """Continuation tests for parser/auth attack-surface scenarios."""
 
@@ -81,24 +103,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
     ):
         """On Ctrl+C, sudo command should receive SIGINT directly by PID."""
 
-        class FakeProc:
-            """Simulate a running foreground process interrupted by Ctrl+C."""
-
-            def __init__(self):
-                self.returncode = None
-                self.pid = 4242
-                self.args = ["sudo", "ls"]
-                self.lshell_cmd = ""
-
-            def communicate(self):
-                """Raise keyboard interrupt while waiting for process I/O."""
-                raise KeyboardInterrupt
-
-            def poll(self):
-                """Report process still running to trigger signal handling."""
-                return None
-
-        mock_popen.return_value = FakeProc()
+        mock_popen.return_value = InterruptedProcess(4242)
 
         ret = utils.exec_cmd("sudo ls")
 
@@ -106,7 +111,6 @@ class TestAttackSurfacePart2(unittest.TestCase):
         mock_kill.assert_called_once_with(4242, utils.signal.SIGINT)
         mock_killpg.assert_not_called()
 
-    @patch("lshell.utils.os.getpgid", return_value=7777)
     @patch("lshell.utils.os.killpg")
     @patch("lshell.utils.os.kill")
     @patch("lshell.utils.signal.getsignal", return_value=None)
@@ -119,33 +123,15 @@ class TestAttackSurfacePart2(unittest.TestCase):
         _mock_getsignal,
         _mock_kill,
         mock_killpg,
-        _mock_getpgid,
     ):
         """On Ctrl+C, regular commands should receive SIGINT at process-group level."""
 
-        class FakeProc:
-            """Simulate a detached foreground process interrupted by Ctrl+C."""
-
-            def __init__(self):
-                self.returncode = None
-                self.pid = 5252
-                self.args = ["bash", "-c", "sleep 60"]
-                self.lshell_cmd = ""
-
-            def communicate(self):
-                """Raise keyboard interrupt while waiting for process I/O."""
-                raise KeyboardInterrupt
-
-            def poll(self):
-                """Report process still running to trigger signal handling."""
-                return None
-
-        mock_popen.return_value = FakeProc()
+        mock_popen.return_value = InterruptedProcess(5252)
 
         ret = utils.exec_cmd("sleep 60")
 
         self.assertEqual(ret, 130)
-        mock_killpg.assert_called_once_with(7777, utils.signal.SIGINT)
+        mock_killpg.assert_called_once_with(5252, utils.signal.SIGINT)
 
     @patch("lshell.utils.signal.getsignal", return_value=None)
     @patch("lshell.utils.signal.signal")
@@ -164,12 +150,12 @@ class TestAttackSurfacePart2(unittest.TestCase):
             def __init__(self):
                 self.returncode = 0
                 self.pid = 3131
-                self.args = ["bash", "-c", "echo ok"]
+                self.args = ["echo", "ok"]
                 self.lshell_cmd = ""
 
-            def communicate(self):
+            def wait(self, timeout=None):  # pylint: disable=unused-argument
                 """Simulate a successful foreground command run."""
-                return None
+                return self.returncode
 
             def poll(self):
                 """Report completed process state."""
@@ -897,6 +883,8 @@ class TestAttackSurfacePart2(unittest.TestCase):
             extra_env=unittest.mock.ANY,
             conf=unittest.mock.ANY,
             log=unittest.mock.ANY,
+            stdin=None,
+            trusted_protocol=True,
         )
 
     @patch("lshell.utils.exec_cmd", side_effect=[1, 0])

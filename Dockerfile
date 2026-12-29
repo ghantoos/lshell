@@ -7,7 +7,7 @@ RUN \
     # For Debian/Ubuntu
     if [ -f /etc/debian_version ]; then \
         apt-get update && \
-        apt-get install -y python3 python3-pip python3-dev build-essential clang libclang-rt-dev git flake8 pylint python3-pytest python3-pexpect python3-setuptools python3-pyparsing vim procps sudo && \
+        apt-get install -y python3 python3-pip python3-dev build-essential clang libclang-rt-dev git flake8 pylint python3-pytest python3-pexpect python3-setuptools python3-pyparsing vim procps bsdextrautils sudo && \
         apt-get clean; \
         groupadd -f testuser; \
         useradd -m -d /home/testuser -s /bin/bash -g testuser testuser; \
@@ -16,7 +16,7 @@ RUN \
         echo 'testuser ALL=(ALL:ALL) ALL' > /etc/sudoers.d/testuser && chmod 0440 /etc/sudoers.d/testuser; \
     # For Fedora
     elif [ -f /etc/fedora-release ]; then \
-        dnf install -y python3 python3-pip python3-pytest git flake8 pylint python3-pexpect python3-setuptools python3-pyparsing vim sudo; \
+        dnf install -y python3 python3-pip python3-pytest git flake8 pylint python3-pexpect python3-setuptools python3-pyparsing vim procps-ng diffutils util-linux sudo; \
         groupadd -f testuser; \
         useradd -m -d /home/testuser -s /bin/bash -g testuser testuser; \
         echo 'root:password' | chpasswd; \

@@ -10,7 +10,10 @@ It handles:
 The functions are callback-driven so callers control parsing, errors, and logs.
 """
 
+import configparser
+import contextlib
 import glob
+import grp
 import os
 import re
 
@@ -27,6 +30,69 @@ MERGE_LIST_KEYS = {
 }
 
 _MERGE_TOKEN_SPLIT = re.compile(r"((?:\+|-)\s*\[[^\]]+\])")
+
+
+def read_files(parser, files):
+    """Read configuration files, and raise ValueError when one is invalid."""
+    try:
+        parser.read(files)
+    except (configparser.Error, UnicodeDecodeError) as exception:
+        # Some messages have several lines, and not all of them name the file.
+        reason = " ".join(str(exception).split())
+        if isinstance(exception, UnicodeDecodeError):
+            reason = f"{files}: {reason}"
+        raise ValueError(f"invalid config file: {reason}") from exception
+
+
+def _glob(pattern, start_directory):
+    """Return the sorted paths that match a pattern relative to start_directory."""
+    return [
+        os.path.join(start_directory, path)
+        for path in sorted(glob.glob(pattern, root_dir=start_directory or None))
+    ]
+
+
+def include_files(include_dir, start_directory=""):
+    """Return the files selected by include_dir, sorted by name.
+
+    A relative value starts from start_directory, by default the current directory.
+
+    Raise OSError when one of them cannot be read: ConfigParser would skip it, and
+    the restrictions it contains.
+    """
+    if not include_dir.strip():
+        return []
+
+    directory = os.path.dirname(include_dir)
+    if directory:
+        directory = os.path.join(start_directory, directory)
+        if os.path.isdir(directory):
+            os.listdir(directory)
+
+    # Without a wildcard, the value is a directory or the start of file names.
+    has_wildcard = any(char in include_dir for char in "*?[")
+    pattern = include_dir if has_wildcard else f"{include_dir}*"
+    files = []
+    for path in _glob(pattern, start_directory):
+        if os.path.isdir(path):
+            continue
+        with contextlib.suppress(FileNotFoundError):  # a dangling link
+            with open(path, "rb"):
+                files.append(path)
+    return files
+
+
+def group_names(primary_gid, group_ids):
+    """Return the names of a user's groups, the one with the highest priority first.
+
+    The primary group comes first, then the others by increasing number.
+    """
+    names = []
+    for gid in [primary_gid] + sorted(set(group_ids) - {primary_gid}):
+        with contextlib.suppress(KeyError):
+            names.append(grp.getgrgid(gid)[0])
+    return names
+
 
 _SHELL_BUILTINS_FOR_ALL = [
     "bg",
@@ -75,6 +141,7 @@ def minusplus(
     extra,
     parse_value,
     on_missing_remove=None,
+    start_directory="",
 ):
     """Apply +/- list merge operation for a single token."""
     if key in conf_raw:
@@ -88,14 +155,14 @@ def minusplus(
     if extra.startswith("+"):
         if key == "path":
             for path in sublist:
-                current[0] += os.path.realpath(path) + "/|"
+                current[0] += os.path.realpath(os.path.join(start_directory, path)) + "/|"
         else:
             for item in sublist:
                 current.append(item)
     elif extra.startswith("-"):
         if key == "path":
             for path in sublist:
-                current[1] += os.path.realpath(path) + "/|"
+                current[1] += os.path.realpath(os.path.join(start_directory, path)) + "/|"
         else:
             for item in sublist:
                 if item in current:
@@ -116,8 +183,12 @@ def merge_section(
     trace=None,
     key_sources=None,
     on_missing_remove=None,
+    start_directory="",
 ):
-    """Merge one section into conf_raw with optional trace recording."""
+    """Merge one section into conf_raw with optional trace recording.
+
+    Relative entries of path start from start_directory, by default the current one.
+    """
     for key, value in section_items:
         source = None
         if key_sources is not None:
@@ -157,6 +228,7 @@ def merge_section(
                             token,
                             parse_value,
                             on_missing_remove=on_missing_remove,
+                            start_directory=start_directory,
                         )
                     )
                     _trace_event(token[0], token[1:])
@@ -177,7 +249,7 @@ def merge_section(
                 if key == "path":
                     allow_deny = ["", ""]
                     for path_pattern in parse_value(token, key):
-                        for item in glob.glob(path_pattern):
+                        for item in _glob(path_pattern, start_directory):
                             allow_deny[0] += os.path.realpath(item) + "/|"
                     allow_deny[0] = allow_deny[0].replace("//", "/")
                     conf_raw.update({key: str(allow_deny)})
@@ -204,7 +276,7 @@ def merge_section(
         if key == "path":
             allow_deny = ["", ""]
             for path_pattern in parse_value(value, key):
-                for item in glob.glob(path_pattern):
+                for item in _glob(path_pattern, start_directory):
                     allow_deny[0] += os.path.realpath(item) + "/|"
             allow_deny[0] = allow_deny[0].replace("//", "/")
             conf_raw.update({key: str(allow_deny)})

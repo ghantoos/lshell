@@ -10,3 +10,4 @@ test.lsh
 .pylint_cache/
 .pylint.d/
 .hypothesis/
+.DS_Store

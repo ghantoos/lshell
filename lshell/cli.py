@@ -1,6 +1,5 @@
 """CLI entry points for lshell."""
 
-import ast
 import os
 import signal
 import sys
@@ -11,6 +10,7 @@ from lshell import systemsetup as system_setup
 from lshell import hardeninit as harden_init
 from lshell import audit
 from lshell import containment
+from lshell import variables
 from lshell.config.runtime import CheckConfig
 from lshell.shellcmd import LshellTimeOut, ShellCmd
 
@@ -24,26 +24,23 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "harden-init":
         sys.exit(harden_init.main(sys.argv[2:]))
 
-    # Set SHELL and process LSHELL_ARGS env variables.
-    os.environ["SHELL"] = os.path.realpath(sys.argv[0])
-    if "LSHELL_ARGS" in os.environ:
-        try:
-            parsed_args = ast.literal_eval(os.environ["LSHELL_ARGS"])
-        except (ValueError, SyntaxError):
-            parsed_args = []
-        if not isinstance(parsed_args, (list, tuple)) or not all(
-            isinstance(item, str) for item in parsed_args
-        ):
-            parsed_args = []
-        args = sys.argv[1:] + list(parsed_args)
-    else:
-        args = sys.argv[1:]
-
+    args = sys.argv[1:]
     userconf = CheckConfig(args).returnconf()
+
+    # Programs started from lshell may run "$SHELL -c". That child lshell only reads
+    # the default configuration file: options are never passed on through the
+    # environment, which users control. With another --config, disable the escape
+    # instead of letting it apply a different policy.
+    default_config = os.path.realpath(variables.configfile)
+    if os.path.realpath(userconf["configfile"]) == default_config:
+        os.environ["SHELL"] = os.path.realpath(sys.argv[0])
+    else:
+        os.environ["SHELL"] = "/usr/bin/false"
+
     userconf["session_id"] = os.environ.get("LSHELL_SESSION_ID", uuid.uuid4().hex)
     os.environ["LSHELL_SESSION_ID"] = userconf["session_id"]
-    session_accountant = containment.SessionAccountant(userconf)
     try:
+        session_accountant = containment.SessionAccountant(userconf)
         session_accountant.acquire()
     except containment.ContainmentViolation as exception:
         logger = userconf.get("logpath")
@@ -61,10 +58,13 @@ def main():
         sys.stderr.write(exception.user_message + "\n")
         sys.exit(1)
 
-    def disable_ctrl_z(_signum, _frame):
+    # Ctrl+Z and Ctrl+\ at the prompt do nothing. Unlike SIG_IGN, a handler is
+    # not inherited by the commands.
+    def ignore_signal(_signum, _frame):
         return None
 
-    signal.signal(signal.SIGTSTP, disable_ctrl_z)
+    for signum in (signal.SIGTSTP, signal.SIGQUIT):
+        signal.signal(signum, ignore_signal)
 
     cli = ShellCmd(userconf, args)
     try:

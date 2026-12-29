@@ -4,9 +4,10 @@ set -euo pipefail
 
 dnf install -y rpm-build python3-devel python3-setuptools python3-wheel
 
-VERSION="$(awk '/^Version:/{print $2; exit}' /app/rpm/lshell.spec)"
-if [[ -z "${VERSION}" ]]; then
-  echo "Unable to read Version from /app/rpm/lshell.spec" >&2
+VERSION="$(python3 /app/scripts/package_version.py)"
+SPEC_VERSION="$(awk '/^Version:/{print $2; exit}' /app/rpm/lshell.spec)"
+if [[ "${SPEC_VERSION}" != "${VERSION}" ]]; then
+  echo "rpm/lshell.spec has version '${SPEC_VERSION}' instead of '${VERSION}'" >&2
   exit 1
 fi
 TOPDIR="/tmp/rpmbuild"
@@ -34,7 +35,7 @@ tar -C /app \
   .
 
 cp /app/rpm/lshell.spec "${TOPDIR}/SPECS/"
-cp /app/rpm/preinstall /app/rpm/postinstall /app/rpm/postuninstall "${TOPDIR}/SOURCES/"
+cp /app/rpm/postinstall /app/rpm/postuninstall "${TOPDIR}/SOURCES/"
 
 rpmbuild -ba --define "_topdir ${TOPDIR}" "${TOPDIR}/SPECS/lshell.spec"
 

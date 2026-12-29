@@ -3,7 +3,7 @@
 import sys
 import os
 
-__version__ = "0.12.0rc1"
+__version__ = "0.12.0rc2"
 
 # Required config variable list per user
 required_config = ["allowed", "forbidden", "warning_counter"]
@@ -104,9 +104,9 @@ configparams = [
     "path_noexec=",
     "umask=",
     "allowed_shell_escape=",
+    "runtime_executor=",
     "winscp=",
     "disable_exit=",
-    "policy_commands=",
     "include_dir=",
     "security_audit_json=",
     "max_sessions_per_user=",
@@ -141,7 +141,40 @@ FORBIDDEN_ENVIRON = (
     "LD_AUDIT",
     "NIS_PATH",
     "PATH",
+    # Shell startup and parsing
+    "BASHOPTS",
+    "BASH_ENV",
+    "CDPATH",
+    "ENV",
+    "GLOBIGNORE",
+    "IFS",
+    "PROMPT_COMMAND",
+    "PS4",
+    "SHELL",
+    "SHELLOPTS",
+    # Identity and session: a child lshell reads these to select its policy
+    "HOME",
+    "LNAME",
+    "LOGNAME",
+    "LSHELL_ARGS",
+    "LSHELL_SESSION_DIR",
+    "LSHELL_SESSION_ID",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_ORIGINAL_COMMAND",
+    "SSH_TTY",
+    "USER",
+    "USERNAME",
 )
+
+# lshell is a Python program, so PYTHON* variables can inject code into it.
+FORBIDDEN_ENVIRON_PREFIXES = ("BASH_FUNC_", "PYTHON")
+
+
+def is_forbidden_environment_variable(name):
+    """Return True when users must not be able to set this variable."""
+    return name in FORBIDDEN_ENVIRON or name.startswith(FORBIDDEN_ENVIRON_PREFIXES)
+
 
 # Single source of truth for trusted SFTP protocol executables.
 TRUSTED_SFTP_PROTOCOL_BINARIES = (
@@ -150,4 +183,20 @@ TRUSTED_SFTP_PROTOCOL_BINARIES = (
     "/usr/lib/ssh/sftp-server",
     "/usr/lib/openssh/sftp-server",
     "/usr/libexec/openssh/sftp-server",
+)
+
+# Standard locations of the sudo_noexec.so library.
+NOEXEC_LIBRARIES = (
+    "/lib/sudo_noexec.so",
+    "/usr/lib/sudo_noexec.so",
+    "/usr/lib/sudo/sudo_noexec.so",
+    "/usr/libexec/sudo_noexec.so",
+    "/usr/libexec/sudo/sudo_noexec.so",
+    "/usr/local/lib/sudo_noexec.so",
+    "/usr/local/lib/sudo/sudo_noexec.so",
+    "/usr/local/libexec/sudo_noexec.so",
+    "/usr/local/libexec/sudo/sudo_noexec.so",
+    "/usr/pkg/libexec/sudo_noexec.so",
+    "/lib64/sudo_noexec.so",
+    "/usr/lib64/sudo/sudo_noexec.so",
 )

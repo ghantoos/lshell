@@ -1,14 +1,17 @@
 """ This module contains the built-in commands of lshell """
 
+import contextlib
 import glob
 import sys
 import os
+import re
 import shlex
 import readline
 import signal
-import re
 
 # import lshell specifics
+from lshell import configured_files
+from lshell import jobcontrol
 from lshell import variables
 from lshell import utils
 from lshell import sec as sec_policy
@@ -16,10 +19,6 @@ from lshell import sec as sec_policy
 
 # Store background jobs
 BACKGROUND_JOBS = []
-
-POLICY_COMMANDS = [
-    "lshow",
-]
 
 builtins_list = [
     "cd",
@@ -36,14 +35,15 @@ builtins_list = [
     "source",
 ]
 
-_BASH_FUNCTION_ENV_RE = re.compile(r"^BASH_FUNC_.*$")
+# lshell runs these itself, and never a program that has the same name: Fedora has a
+# /usr/bin/jobs that gives its arguments to bash.
+INTERNAL_BUILTINS = frozenset(builtins_list) - {"clear", "ls"}
 
+# Shell builtins without an executable, available when listed in 'allowed'.
+OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
 
-def _is_forbidden_env_name(name):
-    """Return True when env var name is blocked for security reasons."""
-    if name in variables.FORBIDDEN_ENVIRON:
-        return True
-    return bool(_BASH_FUNCTION_ENV_RE.match(name))
+# Builtins whose output can be piped to a command.
+OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
 
 
 def _cancel_job_timeout(job):
@@ -53,18 +53,100 @@ def _cancel_job_timeout(job):
         timer.cancel()
 
 
+def _job_members(job):
+    """Return every process member that belongs to a tracked job."""
+    members = getattr(job, "lshell_pipeline", None)
+    if not members:
+        return [job]
+    return [member for member in members if member is not None]
+
+
+def _job_is_running(job):
+    """Return True while any pipeline member is still alive."""
+    return any(member.poll() is None for member in _job_members(job))
+
+
+def _job_returncode(job):
+    """Return the job's terminal stage return code once known."""
+    members = _job_members(job)
+    if not members:
+        return getattr(job, "returncode", None)
+
+    terminal = members[-1]
+    if terminal.returncode is not None:
+        return terminal.returncode
+
+    poll_value = terminal.poll()
+    if poll_value is not None:
+        return terminal.returncode if terminal.returncode is not None else poll_value
+
+    return getattr(job, "returncode", None)
+
+
+def _signal_job(job, signum):
+    """Send a signal to all running members of a job.
+
+    Members of a detached job each lead their own process group. With job control, all
+    members share one. Return False when nothing received the signal.
+    """
+    detached = getattr(job, "lshell_detached", False)
+    process_group = getattr(job, "lshell_process_group", None)
+    if process_group and _job_is_running(job):
+        with contextlib.suppress(OSError):
+            os.killpg(process_group, signum)
+            return True
+
+    delivered = False
+    for member in _job_members(job):
+        if member.poll() is not None:
+            continue
+        if detached:
+            try:
+                os.killpg(member.pid, signum)
+                delivered = True
+                continue
+            except OSError:
+                pass
+        try:
+            os.kill(member.pid, signum)
+            delivered = True
+        except OSError:
+            continue
+    return delivered
+
+
+def suspend_job(job):
+    """Add a stopped job to the list, or keep its entry, and tell the user."""
+    job.lshell_stopped = True
+    if job not in BACKGROUND_JOBS:
+        BACKGROUND_JOBS.append(job)
+    job_id = BACKGROUND_JOBS.index(job) + 1
+    sys.stdout.write(f"\n[{job_id}]+  Stopped        {_job_command(job)}\n")
+    sys.stdout.flush()
+
+
+def _wait_job_members(job):
+    """Wait for every still-running process in a job."""
+    for member in _job_members(job):
+        if member.poll() is not None:
+            continue
+        wait_method = getattr(member, "wait", None)
+        if callable(wait_method):
+            wait_method()
+
+
+def leave_forbidden_directory(conf):
+    """Go back to the home directory when the current one is not allowed."""
+    if sec_policy.path_allowed(os.path.realpath(os.getcwd()), conf):
+        return
+    os.chdir(conf["home_path"])
+    conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
+
+
 def cmd_lpath(conf):
     """Show path policy in a concise, readable format."""
     current_dir = os.path.realpath(os.getcwd())
-    path_acl = conf.get("path", ["", ""])
-    allow = path_acl[0] if len(path_acl) > 0 else ""
-    deny = path_acl[1] if len(path_acl) > 1 else ""
-    allowed_roots = sec_policy._split_path_acl_entries(allow)
-    denied_roots = sec_policy._split_path_acl_entries(deny)
-    current_allowed = sec_policy._is_path_allowed(
-        current_dir, allowed_roots, denied_roots
-    )
-    current_status = "allowed" if current_allowed else "denied"
+    current_status = "allowed" if sec_policy.path_allowed(current_dir, conf) else "denied"
 
     sys.stdout.write("Path Policy\n")
     sys.stdout.write("-----------\n")
@@ -103,15 +185,28 @@ def cmd_lsudo(conf):
     return 1
 
 
+def cmd_clear():
+    """Clear the terminal and its scrollback."""
+    if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":
+        sys.stdout.write("\033[H\033[2J\033[3J")
+    return 0
+
+
 def cmd_history(conf, log):
     """print the commands history"""
+    path = configured_files.resolve(conf["history_file"], conf)
+    if path is None:
+        log.critical(
+            f"lshell: history file: {conf['history_file']} is a link to a forbidden path"
+        )
+        return 1
     try:
         try:
-            readline.write_history_file(conf["history_file"])
+            readline.write_history_file(path)
         except IOError:
             log.error(f"WARN: couldn't write history to file {conf['history_file']}\n")
             return 1
-        with open(conf["history_file"], "r", encoding="utf-8") as history_file:
+        with open(path, "r", encoding="utf-8") as history_file:
             i = 1
             for item in history_file.readlines():
                 sys.stdout.write(f"{i}:  {item}")
@@ -127,25 +222,65 @@ def cmd_history(conf, log):
 
 
 def cmd_export(args):
-    """export environment variables"""
+    """Export environment variables.
+
+    Return the status, and the name of the variable that users cannot set, if any.
+    """
     try:
         tokens = shlex.split(args, posix=True)
     except ValueError:
         return 0, None
 
-    if len(tokens) >= 2 and "=" in tokens[1]:
-        var, value = tokens[1].split("=", 1)
-        # disallow dangerous variable
-        if _is_forbidden_env_name(var):
+    # Every variable of the session is exported already, so names alone change nothing.
+    words = tokens[tokens.index("export") + 1 :] if "export" in tokens else []
+    assignments = [word.split("=", 1) for word in words if "=" in word]
+    # Check all of them before setting any.
+    for var, _value in assignments:
+        if variables.is_forbidden_environment_variable(var):
             return 1, var
-        os.environ.update({var: value})
+    if any(not var for var, _value in assignments):
+        sys.stderr.write("lshell: export: a variable has no name\n")
+        return 1, None
+    os.environ.update(assignments)
     return 0, None
 
 
-def cmd_source(envfile):
-    """Source a file in the current shell context"""
-    envfile = envfile.strip().strip("'").strip('"')
-    envfile = os.path.expanduser(os.path.expandvars(envfile))
+def cmd_unset(names):
+    """Remove environment variables, except those users cannot set."""
+    retcode = 0
+    for name in names.split():
+        if variables.is_forbidden_environment_variable(name):
+            sys.stderr.write(f"lshell: forbidden environment variable: {name}\n")
+            retcode = 1
+        else:
+            os.environ.pop(name, None)
+    return retcode
+
+
+def cmd_umask(mask):
+    """Show the umask. Only the lshell configuration can change it."""
+    if mask:
+        sys.stderr.write("lshell: umask: changing the umask is not supported\n")
+        return 1
+    current = os.umask(0o077)
+    os.umask(current)
+    sys.stdout.write(f"{current:04o}\n")
+    return 0
+
+
+def cmd_source(envfile, conf=None):
+    """Source a file in the current shell context.
+
+    conf is given for the source command. Variables are already expanded then, and the
+    file that is really opened must pass the path policy.
+    """
+    if conf is None:
+        envfile = os.path.expandvars(envfile)
+    envfile = os.path.expanduser(envfile)
+    target = os.path.realpath(envfile)
+    if conf and not sec_policy.path_allowed(target, conf):
+        sec_policy.warn_count("path", target, conf)
+        return 126
     retcode = 0
     try:
         with open(envfile, encoding="utf-8") as env_vars:
@@ -167,12 +302,16 @@ def cmd_source(envfile):
 
 
 def cmd_cd(directory, conf):
-    """implementation of the "cd" command"""
+    """implementation of the "cd" command
+
+    The caller has already removed quotes: any quote left belongs to the name.
+    """
+    # "--" ends the options, unless it is the start of a name with a space.
+    if directory.split(" ", 1)[0] == "--" and not os.path.isdir(directory):
+        directory = directory[2:].lstrip(" ")
+
     # expand user's ~
     directory = os.path.expanduser(directory)
-
-    # remove quotes if present
-    directory = directory.strip("'").strip('"')
 
     if len(directory) >= 1:
         # add wildcard completion support to cd
@@ -193,18 +332,29 @@ def cmd_cd(directory, conf):
         if directory == "-":
             directory = conf["oldpwd"]
 
+        # Check the directory that is really entered, whatever was typed.
+        target = os.path.realpath(directory)
+        if not sec_policy.path_allowed(target, conf):
+            _, conf = sec_policy.warn_count(
+                "path", sec_policy._format_path_for_message(target), conf
+            )
+            return 126, conf
+
         # store current directory in oldpwd variable
         conf["oldpwd"] = os.getcwd()
+        os.environ["OLDPWD"] = conf["oldpwd"]
 
         # change directory
         try:
-            os.chdir(os.path.realpath(directory))
+            os.chdir(target)
             conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
         except OSError as excp:
-            sys.stdout.write(f"lshell: {directory}: {excp.strerror}\n")
-            return excp.errno, conf
+            sys.stderr.write(f"lshell: {directory}: {excp.strerror}\n")
+            return 1, conf
     else:
+        previous = os.getcwd()
         os.chdir(conf["home_path"])
+        conf["oldpwd"] = os.environ["OLDPWD"] = previous
         conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
 
     return 0, conf
@@ -214,7 +364,7 @@ def check_background_jobs():
     """Check the status of background jobs and print a completion message if done."""
     active_jobs = []
     for idx, job in enumerate(BACKGROUND_JOBS, start=1):
-        if job.poll() is None:
+        if _job_is_running(job):
             active_jobs.append(job)
             continue
 
@@ -223,10 +373,11 @@ def check_background_jobs():
             print(f"[{idx}]+  Timed Out               {_job_command(job)}")
             continue
 
-        status = "Done" if job.returncode == 0 else "Failed"
+        returncode = _job_returncode(job)
+        status = "Done" if returncode == 0 else "Failed"
         args = _job_command(job)
         # only print if the job has not been interrupted by the user
-        if job.returncode != -2:
+        if returncode != -2:
             print(f"[{idx}]+  {status}                    {args}")
 
     BACKGROUND_JOBS[:] = active_jobs
@@ -236,9 +387,9 @@ def get_job_status(job):
     """Return the status of a background job."""
     if getattr(job, "lshell_timeout_triggered", False):
         return "Timed Out"
-    if job.poll() is None:
-        status = "Stopped"
-    elif job.poll() == 0:
+    if _job_is_running(job):
+        status = "Stopped" if jobcontrol.is_stopped(job) else "Running"
+    elif _job_returncode(job) == 0:
         status = "Completed"  # Process completed successfully
     else:
         status = "Killed"  # Process was killed or terminated with a non-zero code
@@ -255,7 +406,7 @@ def jobs():
     joblist = []
     active_jobs = []
     for job in BACKGROUND_JOBS:
-        if job.poll() is not None:
+        if not _job_is_running(job):
             _cancel_job_timeout(job)
             continue
 
@@ -292,11 +443,81 @@ def cmd_jobs():
     return 0
 
 
+def _wait_foreground_job(job):
+    """Wait for a resumed job, and return True when it stopped again."""
+    while True:
+        try:
+            if getattr(job, "lshell_process_group", None):
+                return jobcontrol.wait(job)
+            _wait_job_members(job)
+            return False
+        except KeyboardInterrupt:
+            # The program decides what Ctrl+C does.
+            if not _signal_job(job, signal.SIGINT):
+                raise
+
+
+def _resume_in_foreground(job):
+    """Continue a job, wait for it, and return its exit status."""
+
+    class CtrlZForeground(Exception):
+        """Raised when the foreground job is suspended with Ctrl+Z."""
+
+    def handle_sigtstp(signum, frame):
+        """Suspend the foreground job."""
+        if _job_is_running(job):
+            _signal_job(job, signal.SIGSTOP)
+        raise CtrlZForeground()
+
+    terminal = None
+    if getattr(job, "lshell_process_group", None) and jobcontrol.controls_terminal():
+        terminal = jobcontrol.ForegroundTerminal()
+
+    stopped = False
+    previous_sigtstp_handler = signal.getsignal(signal.SIGTSTP)
+    try:
+        signal.signal(signal.SIGTSTP, handle_sigtstp)
+        print(_job_command(job))
+        # Bring it to the foreground and wait
+        if terminal:
+            terminal.lend(job)
+        _signal_job(job, signal.SIGCONT)
+        job.lshell_stopped = False
+        stopped = _wait_foreground_job(job)
+    except CtrlZForeground:
+        stopped = _job_is_running(job)
+    except KeyboardInterrupt:
+        if job in BACKGROUND_JOBS:
+            BACKGROUND_JOBS.remove(job)
+        return 130
+    finally:
+        signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
+        if terminal:
+            terminal.take_back(job, stopped)
+
+    if stopped:
+        suspend_job(job)
+        return 0
+    _cancel_job_timeout(job)
+    if job in BACKGROUND_JOBS:
+        BACKGROUND_JOBS.remove(job)
+    if getattr(job, "lshell_timeout_triggered", False):
+        return 124
+    returncode = _job_returncode(job) or 0
+    return 128 - returncode if returncode < 0 else returncode
+
+
 def cmd_bg_fg(job_type, job_id):
     """Resume a backgrounded job."""
     if job_type == "bg":
         print("lshell: bg not supported")
         return 1
+
+    # %1 is job 1, as in other shells. %% and %+ are the last one.
+    if job_id in ("%%", "%+"):
+        job_id = ""
+    elif re.fullmatch(r"%\d+", job_id or ""):
+        job_id = job_id[1:]
 
     if job_id:
         # Check if job ID is valid
@@ -315,47 +536,9 @@ def cmd_bg_fg(job_type, job_id):
 
     if 0 < job_id <= len(BACKGROUND_JOBS):
         job = BACKGROUND_JOBS[job_id - 1]
-        if job.poll() is None:
+        if _job_is_running(job):
             if job_type == "fg":
-                class CtrlZForeground(Exception):
-                    """Raised when the foreground job is suspended with Ctrl+Z."""
-
-                    pass
-
-                def handle_sigtstp(signum, frame):
-                    """Suspend the foreground job and keep/update its jobs list entry."""
-                    if job.poll() is None:
-                        os.killpg(os.getpgid(job.pid), signal.SIGSTOP)
-                        if job in BACKGROUND_JOBS:
-                            current_job_id = BACKGROUND_JOBS.index(job) + 1
-                        else:
-                            BACKGROUND_JOBS.append(job)
-                            current_job_id = len(BACKGROUND_JOBS)
-                        sys.stdout.write(
-                            f"\n[{current_job_id}]+  Stopped        {_job_command(job)}\n"
-                        )
-                        sys.stdout.flush()
-                    raise CtrlZForeground()
-
-                previous_sigtstp_handler = signal.getsignal(signal.SIGTSTP)
-                try:
-                    signal.signal(signal.SIGTSTP, handle_sigtstp)
-                    print(_job_command(job))
-                    # Bring it to the foreground and wait
-                    os.killpg(os.getpgid(job.pid), signal.SIGCONT)
-                    job.wait()
-                    # Remove the job from the list if it has completed
-                    if job.poll() is not None:
-                        BACKGROUND_JOBS.pop(job_id - 1)
-                    return 0
-                except CtrlZForeground:
-                    return 0
-                except KeyboardInterrupt:
-                    os.killpg(os.getpgid(job.pid), signal.SIGINT)
-                    BACKGROUND_JOBS.pop(job_id - 1)
-                    return 130
-                finally:
-                    signal.signal(signal.SIGTSTP, previous_sigtstp_handler)
+                return _resume_in_foreground(job)
             # bg not supported at the moment
             # elif job_type == "bg":
             #     print(f"lshell: bg not supported")

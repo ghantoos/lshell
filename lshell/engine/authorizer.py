@@ -5,6 +5,10 @@ import re
 from typing import NamedTuple
 
 from lshell import sec
+from lshell import utils
+from lshell import variables
+from lshell import word_expansion
+from lshell.config import schema
 from lshell.engine import normalizer
 from lshell.engine import parser as engine_parser
 from lshell.engine import reasons
@@ -43,8 +47,8 @@ def _is_path_allowed(policy, candidate):
     return sec._is_path_allowed(candidate, allowed_roots, denied_roots)
 
 
-def _first_path_violation(line, policy, check_current_dir=False):
-    path_tokens = sec._path_tokens_from_line(line)
+def _first_path_violation(line, policy, check_current_dir=False, lone_path=True):
+    path_tokens = sec._path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
         candidates = sec.expand_shell_wildcards(item)
@@ -157,10 +161,11 @@ def authorize(
 
     expansion_inspection = sec.inspect_shell_expansions(line)
     if expansion_inspection.malformed:
+        rejected = sec.rejected_syntax_reason(line)
         return _deny(
             reasons.UNKNOWN_SYNTAX,
             canonical_ast,
-            command=oline,
+            command=f"unsupported shell syntax: {rejected}" if rejected else oline,
             line=oline,
         )
 
@@ -182,7 +187,7 @@ def authorize(
             continue
 
         if expansion.kind in {"command_substitution", "process_substitution"}:
-            violation = _first_path_violation(inner, policy, check_current_dir=False)
+            violation = _first_path_violation(inner, policy, lone_path=False)
             if violation:
                 return _deny(
                     reasons.FORBIDDEN_PATH,
@@ -216,7 +221,9 @@ def authorize(
             else:
                 sudocmd = command_args_list[0]
 
-            if sudocmd not in policy.get("sudo_commands", []):
+            if not utils.is_command_name_listed(
+                sudocmd, policy.get("sudo_commands", [])
+            ):
                 return _deny(
                     reasons.FORBIDDEN_SUDO_COMMAND,
                     canonical_ast,
@@ -225,10 +232,8 @@ def authorize(
                     missing_target=False,
                 )
 
-        if (
-            full_command not in allowed_commands
-            and command not in allowed_commands
-            and command
+        if command and not utils._is_allowed_command(
+            command, full_command, {"allowed": allowed_commands}
         ):
             if policy.get("strict"):
                 return _deny(
@@ -262,6 +267,7 @@ def authorize(
         oline,
         policy,
         check_current_dir=bool(check_current_dir),
+        lone_path=False,
     )
     if violation:
         return _deny(
@@ -295,9 +301,88 @@ def authorize_line(
     )
 
 
+def _forbidden_assignment(line):
+    """Return a variable that line sets and users cannot, also inside substitutions."""
+    for part in utils.split_commands(line):
+        executable, _argument, words, assignments = utils._parse_command(part)
+        names = [name for name, _value in assignments or []]
+        if executable == "export":
+            names += [word.split("=", 1)[0] for word in words if "=" in word]
+        for name in names:
+            if variables.is_forbidden_environment_variable(name):
+                return name
+    for expansion in sec.inspect_shell_expansions(line).executable_expansions:
+        name = _forbidden_assignment(expansion.body)
+        if name:
+            return name
+    return None
+
+
+def _pipelines(sequence):
+    """Group the stages of each pipeline."""
+    pipelines = [[]]
+    for item in sequence:
+        if item in ("&&", "||", ";", "&"):
+            pipelines.append([])
+        elif item != "|":
+            pipelines[-1].append(item)
+    return [pipeline for pipeline in pipelines if pipeline]
+
+
+def _stage_denial(stage, policy, shellless, ast):
+    """Return why the executor would refuse one pipeline stage, or None."""
+    if shellless:
+        unsupported = utils.unsupported_parameter_reason(
+            stage
+        ) or utils.unsupported_runtime_syntax_reason(stage)
+        if unsupported:
+            return _deny(
+                reasons.UNKNOWN_SYNTAX,
+                ast,
+                command=f"unsupported shell syntax: {unsupported}",
+                line=ast.line,
+            )
+    try:
+        expanded = word_expansion.expand_stage(stage)
+    except sec.BraceExpansionLimit as exception:
+        return _deny(reasons.UNKNOWN_SYNTAX, ast, explanation=str(exception))
+    if shellless and expanded:
+        violation = word_expansion.policy_violation(expanded, policy)
+        if violation:
+            kind, _item = violation
+            return _deny(reasons.UNKNOWN_SYNTAX, ast, explanation=f"forbidden {kind}")
+    return None
+
+
+def execution_denial(canonical_ast, policy):
+    """Return why the executor would refuse an authorized command line, or None.
+
+    For diagnostics: it runs nothing, and sessions make these checks while they run.
+    """
+    variable = _forbidden_assignment(canonical_ast.line)
+    if variable:
+        return _deny(
+            reasons.FORBIDDEN_ENV_ASSIGNMENT,
+            canonical_ast,
+            variable=variable,
+            line=canonical_ast.line,
+        )
+
+    bash_compat = policy.get("runtime_executor") == schema.RUNTIME_EXECUTOR_BASH_COMPAT
+    for pipeline in _pipelines(canonical_ast.sequence):
+        # sudo and su always follow the shellless rules.
+        shellless = not bash_compat or utils._runs_sudo(" | ".join(pipeline))
+        for stage in pipeline:
+            denial = _stage_denial(stage, policy, shellless, canonical_ast)
+            if denial:
+                return denial
+    return None
+
+
 __all__ = [
     "AuthorizationDecision",
     "authorize",
     "authorize_line",
+    "execution_denial",
     "forbidden_chars_decision",
 ]

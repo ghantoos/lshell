@@ -119,6 +119,9 @@ touch /path/to/lshell.conf
 .LP
 .RE
 .fi
+Open sessions keep their policy while the configuration file is missing or
+contains a mistake. New sessions do not start until it is corrected.
+.LP
 \fBlshell\fR configuration has 4 types of sections:
 .RS
 .ft 3
@@ -144,7 +147,21 @@ Preference loading priority:
 .LP
 .RE
 .fi
+When several group sections apply to a user, the primary group has the highest
+priority, then the group with the lowest number.
 .SS [global]
+.TP
+.I path_noexec
+set path to sudo noexec library. This path is usually autodetected, only set
+this variable to use alternate path. If set and the shared object is not found,
+lshell will exit immediately. Otherwise, please check your logs to verify that
+a standard path is detected.
+
+while this should not be a common practice, setting this variable to an empty
+string will disable LD_PRELOAD prepend of the commands. This is done at your
+own risk, as lshell becomes easily breached using some commands like find(1)
+using the -exec flag.
+
 .TP
 .I logpath
 config path (default is /var/log/lshell/)
@@ -179,26 +196,53 @@ config path (default is /var/log/lshell/)
 .I syslogname
 in case you are using syslog, set your logname (default: lshell)
 .TP
+.I security_audit_json
+emit structured security audit events in JSON format (ECS-aligned fields).
+Set to 1 to enable and 0 to disable (default).
+.TP
 .I include_dir
 include a directory containing multiple configuration files.
 These files can only contain default/user/group configuration. The
 global configuration will only be loaded from the default configuration
 file. This variable will be expanded (e.g. /path/*.conf).
-.TP
-.I path_noexec
-set path to sudo noexec library. This path is usually autodetected, only set
-this variable to use alternate path. If set and the shared object is not found,
-lshell will exit immediately. Otherwise, please check your logs to verify that
-a standard path is detected.
+The files are loaded in the order of their names: when two of them set the same
+option of a section, the last one wins.
+Without a wildcard, every file of the directory (e.g. /path/) is loaded, including
+backup files.
+Users of lshell must be able to read the directory and these files: a session does
+not start when one of them cannot be read.
 
-while this should not be a common practice, setting this variable to an empty
-string will disable LD_PRELOAD prepend of the commands. This is done at your
-own risk, as lshell becomes easily breached using some commands like find(1)
-using the -exec flag.
 .SS [default] and/or [username] and/or [grp:groupname]
+A user section can be named \fB[username]\fR or \fB[user:username]\fR. When both
+exist, \fB[user:username]\fR is applied last.
 .TP
-.I aliases
-command aliases list (similar to bash's alias directive)
+.I runtime_executor
+runtime command executor mode.
+.RS
+\fBshellless\fR -> hardened default; does not rely on external shell parsing.
+Wildcards, {a,b} lists and a leading ~ are expanded in arguments, except for
+sudo and su. A list or a {1..9} range gives at most 256 words. Redirections and command or process substitution are rejected,
+and scripts must start with a #! line.
+.RE
+.RS
+\fBbash_compat\fR -> compatibility mode for legacy behavior. Use only with a
+trusted absolute bash path; this mode enables shell features such as command
+and process substitution and increases escape risk. Words are expanded and checked
+against the path policy before bash receives them. Commands that use sudo or
+su still run in shellless mode.
+.RE
+.RS
+A command line has at most 32768 characters in both modes.
+.RE
+.TP
+.I strict
+logging strictness. If set to 1, any unknown command is considered as \
+forbidden, and user's warning counter is decreased. If set to 0, command is \
+considered as unknown, and user is only warned (i.e. *** unknown syntax)
+.TP
+.I warning_counter
+number of warnings when user enters a forbidden value before getting exited \
+from lshell. Set to \fB\-1\fR  to disable the counter, and just warn the user.
 .TP
 .I allowed
 A list of allowed commands, or set to 'all' to allow all commands in the user's PATH.
@@ -209,6 +253,7 @@ If a command is specified without arguments (e.g., 'echo'), the command is allow
 .RS
 .BR \ \ \ \ -
 If a command is specified with exact arguments (e.g., 'echo asd'), only that specific command with those arguments will be allowed.
+If the name of a program contains a space, write it as in a command line (e.g., '"/opt/my tool"').
 .RE
 .RS
 .BR \ \ \ \ -
@@ -218,12 +263,39 @@ Local executables must be explicitly listed with a relative path (e.g., './deplo
 .BR \ \ \ \ -
 To allow all commands in the user's PATH, use the value 'all'.
 .RE
+.RS
+.BR \ \ \ \ -
+\&'ls' and the commands of SHELL BUILTIN COMMANDS, except 'export', are always allowed. Removing them with "\- ['ls']" has no effect.
+.RE
 if sudo(8) is installed and sudo_noexec.so is available, it will be loaded
 before running every command, preventing it from running further commands
-itself. If not available, beware of commands like vim/find/more/etc. that will
+itself. Commands run with sudo(8) are not covered, see 'sudo_commands'. If not available, beware of commands like vim/find/more/etc. that will
 allow users to execute code (e.g. /bin/sh) from within the application,
 thus easily escaping lshell. See variable 'path_noexec' to use an alternative
 path to library.
+
+Allowed commands that need to run other programs then fail with "Permission
+denied". This includes git over SSH, tar with compression, and scripts that call
+other programs. See 'allowed_shell_escape' to permit it for specific commands.
+.TP
+.I forbidden
+a list of forbidden characters or commands
+.TP
+.I sudo_commands
+a list of the allowed commands that can be used with sudo(8). If set to \
+\'all', all the 'allowed' commands will be accessible through sudo(8).
+
+It is possible to use the -u sudo flag in order to run a command as a \
+different user than the default root.
+
+Warning: sudo(8) removes the noexec library from the environment, so lshell cannot
+stop these commands from running other programs as root. Do not list pagers, editors
+or commands such as find(1), or use the NOEXEC tag of sudo in sudoers(5):
+.RS
+.nf
+alice ALL = (root) NOEXEC: /usr/bin/more
+.fi
+.RE
 .TP
 .I allowed_shell_escape
 a list of the allowed commands that are permitted to execute other programs
@@ -231,41 +303,105 @@ a list of the allowed commands that are permitted to execute other programs
 allowed. Warning: do not put here any command that can execute arbitrary
 commands (e.g. find, vim, xargs).
 
+For example, to serve git repositories over SSH:
+.RS
+.nf
+allowed_shell_escape : ['git-upload-pack','git-receive-pack']
+overssh              : ['git-upload-pack','git-receive-pack']
+.fi
+.RE
+
+git-receive-pack runs the hooks of the repository: make sure that users cannot
+write to them.
+
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
 .TP
 .I allowed_file_extensions
 a list of allowed file extensions that can be provided in the command line.
 If a list of allowed extensions is provided, all other file extensions will be disallowed.
+Files without an extension are disallowed too, unless the list contains '<none>'.
 .TP
-.I allowed_cmd_path
-a list of paths; all executable files inside these paths are allowed
+.I overssh
+list of command allowed to execute over ssh (e.g. rsync, rdiff-backup, scp, \
+etc.)
+
+For scp and rsync, only the commands sent by transfer clients are accepted
+(\fBscp -t\fR, \fBscp -f\fR and \fBrsync --server\fR). To allow another rsync
+command, list it in full, e.g. 'rsync --version'.
+
+Only the rsync options that clients send are accepted. \fB\-s\fR
+(\fB\-\-secluded\-args\fR, \fB\-\-protect\-args\fR) is refused, because it hides the other
+arguments: if a client sends it, add \fB\-\-no\-s\fR.
+
+When \fIpath\fR limits the user, rsync is started with \fB\-\-confine\-root\fR, and
+\fB\-L\fR, \fB\-K\fR, \fB\-k\fR, \fB\-\-copy\-unsafe\-links\fR and \fB\-\-temp\-dir\fR are refused.
+If the rsync of the server does not have \fB\-\-confine\-root\fR (added in 3.5.0),
+\fB\-\-files\-from\fR, \fB\-\-backup\-dir\fR, \fB\-\-link\-dest\fR, \fB\-\-copy\-dest\fR,
+\fB\-\-compare\-dest\fR, \fB\-\-no\-implied\-dirs\fR and \fB\-\-no\-relative\fR are refused too,
+and its verbose messages are turned off.
+
+Without \fB\-\-confine\-root\fR, a user can still see part of a file outside \fIpath\fR, usually
+its first line, with an rsync filter that reads it through a link. When \fIpath\fR is set, use
+an rsync that has this option: many distributions include it in their security updates of older
+versions. To check, run 'rsync --help'.
 .TP
-.I disable_exit
-disable user exit, this could be useful when lshell is spawned from another
-non-restricted shell (e.g. bash)
+.I scp
+allow or forbid the use of scp connection - set to 1 or 0
 .TP
-.I env_path
-update the environment variable $PATH of the user (optional)
+.I scp_upload
+set to 0 to forbid scp uploads (default is 1)
 .TP
-.I env_vars
-set environment variables (optional)
+.I scp_download
+set to 0 to forbid scp downloads (default is 1)
 .TP
-.I env_vars_files
-specify a list of files containing environment variables (optional)
+.I sftp
+allow or forbid the use of sftp connection - set to 1 or 0.
+
+WARNING: This option will not work if you are using OpenSSH's \
+internal-sftp service (e.g. when configured in chroot)
+
+WARNING: \fIpath\fR restrictions do not apply to SFTP file operations. To \
+confine SFTP users, set \fBChrootDirectory\fR and \fBForceCommand \
+internal-sftp\fR in sshd_config.
 .TP
-.I forbidden
-a list of forbidden characters or commands
+.I scpforce
+force files sent through scp to a specific directory
 .TP
-.I history_file
-set the history filename. A wildcard can be used:
+.I winscp
+enable support for WinSCP with scp mode (NOT sftp)
+
+When enabled, the following parameters will be overridden:
 .RS
-.BR \ \ \ \ %u
--> username (e.g. '/home/%u/.lhistory')
+.BR \ \ \ \ scp_upload  :
+1 (uses scp(1) from within session)
+.RE
+.RS
+.BR \ \ \ \ scp_download:
+1 (uses scp(1) from within session)
+.RE
+.RS
+.BR \ \ \ \ scpforce    :
+ignored (uses scp(1) from within session)
+.RE
+.RS
+.BR \ \ \ \ forbidden   :
+-[';']
+.RE
+.RS
+.BR \ \ \ \ allowed     :
++['scp', 'env', 'pwd', 'groups', 'unset', 'unalias']
 .RE
 .TP
-.I history_size
-set the maximum size (in lines) of the history file
+.I path
+list of path to restrict the user geographically. It is possible to use \
+wildcards (e.g. '/var/log/ap*').
+
+lshell checks the paths given to a command, not the files that the command opens
+by itself. Do not allow commands that read file names from a script, a list or
+another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
+these directories. Recursive commands can also follow symbolic links (e.g.
+\'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
 .I home_path (deprecated)
 set the home folder of your user. If not specified, the home directory is set \
@@ -277,57 +413,74 @@ directory. A wildcard can be used:
 -> username (e.g. '/home/%u')
 .RE
 .TP
+.I env_path
+directories to add before the environment variable $PATH of the user (optional), e.g.
+\&'/usr/local/bin:/usr/sbin'. The value cannot start with a colon.
+.TP
+.I allowed_cmd_path
+a list of paths; all executable files inside these paths are allowed
+.TP
+.I env_vars
+set environment variables (optional)
+.TP
+.I env_vars_files
+specify a list of files containing environment variables (optional)
+
+Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
+HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
+\fBexport\fR and assignments.
+.TP
+.I umask
+set process umask for the lshell session. Value must be octal (0000 to 0777),
+for example \fB0002\fR.
+.RS
+\fB0002\fR -> files 664 / directories 775
+.RE
+.RS
+\fB0022\fR -> files 644 / directories 755
+.RE
+.RS
+\fB0077\fR -> files 600 / directories 700
+.RE
+.TP
+.I max_sessions_per_user
+maximum concurrent lshell sessions for the same user.
+Set to \fB0\fR to disable this limit (default).
+.TP
+.I max_background_jobs
+maximum active background jobs (\fB&\fR) allowed in one lshell session.
+Set to \fB0\fR to disable this limit (default).
+.TP
+.I max_processes
+maximum processes per spawned command via \fBRLIMIT_NPROC\fR.
+Set to \fB0\fR to disable this limit (default).
+Best practice: keep \fBcommand_timeout\fR enabled whenever \fBmax_processes\fR
+is strict (especially \fB1\fR).
+.TP
+.I command_timeout
+wall-clock timeout in seconds applied per executed command. Commands exceeding
+this timeout are terminated and reported as denied by runtime containment.
+Set to \fB0\fR to disable this limit (default).
+.TP
+.I timer
+a value in seconds for the session timer
+.TP
+.I history_size
+set the maximum size (in lines) of the history file
+.TP
+.I history_file
+set the history filename. A wildcard can be used:
+.RS
+.BR \ \ \ \ %u
+-> username (e.g. '/home/%u/.lhistory')
+.RE
+
+The file is not used when it is a link that leaves the directories of
+\fIpath\fR, unless the link belongs to root. The same goes for the files of
+\fIenv_vars_files\fR.
+.TP
 .I intro
 set the introduction to print at login
-.TP
-.I messages
-optional dictionary used to customize user-facing shell messages. Unsupported
-keys and unsupported placeholders are rejected during configuration parsing.
-.RS
-\fBunknown_syntax\fR: \fB{command}\fR
-.RE
-.RS
-\fBforbidden_generic\fR: \fB{messagetype}\fR, \fB{command}\fR
-.RE
-.RS
-\fBforbidden_command\fR: \fB{command}\fR
-.RE
-.RS
-\fBforbidden_path\fR: \fB{command}\fR
-.RE
-.RS
-\fBforbidden_character\fR: \fB{command}\fR
-.RE
-.RS
-\fBforbidden_control_char\fR: \fB{command}\fR
-.RE
-.RS
-\fBforbidden_command_over_ssh\fR: \fB{message}\fR, \fB{command}\fR
-.RE
-.RS
-\fBforbidden_scp_over_ssh\fR: \fB{message}\fR
-.RE
-.RS
-\fBwarning_remaining\fR: \fB{remaining}\fR, \fB{violation_label}\fR
-.RE
-.RS
-\fBsession_terminated\fR: no placeholders
-.RE
-.RS
-\fBincident_reported\fR: no placeholders
-.RE
-.TP
-.I login_script
-define the script to run at user login. This script is executed in a child shell
-process, so shell state changes there (for example \fBumask\fR) do not persist
-in the lshell parent process.
-.TP
-.I passwd
-password of specific user (default is empty)
-.TP
-.I path
-list of path to restrict the user geographically. It is possible to use \
-wildcards (e.g. '/var/log/ap*').
 .TP
 .I prompt
 set the user's prompt format (default: username)
@@ -412,108 +565,67 @@ LShell supports prompt customization using the \fB$LPS1\fR environment variable,
 .BR \ \ \ \ d
 -> current date in Weekday Month Day format (e.g., Mon Mar 01)
 .RE
-.LP
-.I overssh
-list of command allowed to execute over ssh (e.g. rsync, rdiff-backup, scp, \
-etc.)
 .TP
-.I scp
-allow or forbid the use of scp connection - set to 1 or 0
+.I aliases
+command aliases list (similar to bash's alias directive)
 .TP
-.I scpforce
-force files sent through scp to a specific directory
+.I messages
+optional dictionary used to customize user-facing shell messages. Unsupported
+keys and unsupported placeholders are rejected during configuration parsing.
+.RS
+\fBunknown_syntax\fR: \fB{command}\fR
+.RE
+.RS
+\fBforbidden_generic\fR: \fB{messagetype}\fR, \fB{command}\fR
+.RE
+.RS
+\fBforbidden_command\fR: \fB{command}\fR
+.RE
+.RS
+\fBforbidden_path\fR: \fB{command}\fR
+.RE
+.RS
+\fBforbidden_character\fR: \fB{command}\fR
+.RE
+.RS
+\fBforbidden_control_char\fR: \fB{command}\fR
+.RE
+.RS
+\fBforbidden_command_over_ssh\fR: \fB{message}\fR, \fB{command}\fR
+.RE
+.RS
+\fBforbidden_scp_over_ssh\fR: \fB{message}\fR
+.RE
+.RS
+\fBwarning_remaining\fR: \fB{remaining}\fR, \fB{violation_label}\fR
+.RE
+.RS
+\fBsession_terminated\fR: no placeholders
+.RE
+.RS
+\fBincident_reported\fR: no placeholders
+.RE
 .TP
-.I scp_download
-set to 0 to forbid scp downloads (default is 1)
-.TP
-.I scp_upload
-set to 0 to forbid scp uploads (default is 1)
-.TP
-.I sftp
-allow or forbid the use of sftp connection - set to 1 or 0. 
+.I login_script
+define the script to run at user login. This script is executed in a child shell
+process, so shell state changes there (for example \fBumask\fR) do not persist
+in the lshell parent process.
 
-WARNING: This option will not work if you are using OpenSSH's \
-internal-sftp service (e.g. when configured in chroot)
-.TP
-.I sudo_commands
-a list of the allowed commands that can be used with sudo(8). If set to \
-\'all', all the 'allowed' commands will be accessible through sudo(8). 
-
-It is possible to use the -u sudo flag in order to run a command as a \
-different user than the default root.
-.TP
-.I timer
-a value in seconds for the session timer
-.TP
-.I max_sessions_per_user
-maximum concurrent lshell sessions for the same user.
-Set to \fB0\fR to disable this limit (default).
-.TP
-.I max_background_jobs
-maximum active background jobs (\fB&\fR) allowed in one lshell session.
-Set to \fB0\fR to disable this limit (default).
-.TP
-.I command_timeout
-wall-clock timeout in seconds applied per executed command. Commands exceeding
-this timeout are terminated and reported as denied by runtime containment.
-Set to \fB0\fR to disable this limit (default).
-.TP
-.I max_processes
-maximum processes per spawned command via \fBRLIMIT_NPROC\fR.
-Set to \fB0\fR to disable this limit (default).
-Best practice: keep \fBcommand_timeout\fR enabled whenever \fBmax_processes\fR
-is strict (especially \fB1\fR).
-.TP
-.I umask
-set process umask for the lshell session. Value must be octal (0000 to 0777),
-for example \fB0002\fR.
+The script follows the rules of a typed command. It must be listed in \fIallowed\fR,
+and it can only start other programs when it is listed in \fIallowed_shell_escape\fR,
+which also allows it. Users can then run it at any time, so make sure that they
+cannot write to it.
 .RS
-\fB0002\fR -> files 664 / directories 775
-.RE
-.RS
-\fB0022\fR -> files 644 / directories 755
-.RE
-.RS
-\fB0077\fR -> files 600 / directories 700
+.nf
+login_script         : '/etc/lshell/login.sh'
+allowed_shell_escape : ['/etc/lshell/login.sh']
+.fi
 .RE
 .TP
-.I strict
-logging strictness. If set to 1, any unknown command is considered as \
-forbidden, and user's warning counter is decreased. If set to 0, command is \
-considered as unknown, and user is only warned (i.e. *** unknown syntax)
-.TP
-.I warning_counter
-number of warnings when user enters a forbidden value before getting exited \
-from lshell. Set to \fB\-1\fR  to disable the counter, and just warn the user.
-.TP
-.I winscp
-enable support for WinSCP with scp mode (NOT sftp)
-
-When enabled, the following parameters will be overridden:
-.RS
-.BR \ \ \ \ scp_upload  :
-1 (uses scp(1) from within session)
-.RE
-.RS
-.BR \ \ \ \ scp_download:
-1 (uses scp(1) from within session)
-.RE
-.RS
-.BR \ \ \ \ scpforce    :
-ignored (uses scp(1) from within session)
-.RE
-.RS
-.BR \ \ \ \ forbidden   :
--[';']
-.RE
-.RS
-.BR \ \ \ \ allowed     :
-+['scp', 'env', 'pwd', 'groups', 'unset', 'unalias']
-.RE
-.TP
-.I policy_commands
-enable/disable policy introspection builtins. If set to 1 (default), users can
-run \fBlshow\fR. If set to 0, this command is hidden.
+.I disable_exit
+disable user exit, this could be useful when lshell is spawned from another
+non-restricted shell (e.g. bash). The session still ends when its input is not
+a terminal and has no more commands.
 
 .SH BEST PRACTICES
 .TP
@@ -572,16 +684,17 @@ print the commands history
 show resolved policy values including path and sudo sections. If a command is provided, also show allow/deny decision.
 .TP
 .I jobs
-list background jobs
+list background jobs. When the terminal closes, for example because an ssh
+connection drops, the running command ends and background jobs go on.
 .TP
 .I fg
-bring job to foreground
+bring job to foreground: the last one, or the one with the given number (1 or %1)
 .TP
 .I bg
 resume job in background (not currently supported)
 .TP
-.I exit, quit
-exit lshell
+.I exit [status], quit [status]
+exit lshell with the given status, or with the status of the last command
 
 .SH EXAMPLES
 .TP
@@ -645,6 +758,12 @@ echo "Hello World!"
 Ensure the script has a \fB.lsh\fR extension to indicate it is intended for lshell.
 
 This allows for limited shell commands to be executed within the script while maintaining restrictions.
+
+As at the prompt, a command can use several lines: end them with a backslash, or leave
+a quote open.
+
+The script returns the status of its last command, or the one given to \fBexit\fR.
+It can be started with arguments, but its commands cannot use them: \fB$1\fR is not supported.
 .RE
 
 .SH USE CASE
@@ -665,7 +784,7 @@ group:
 .B User bar:
 .RS
  - must be able to access /etc and /usr but not /usr/local
- - is allowed default commands plus 'ping' minus 'ls'
+ - is allowed default commands plus 'ping' minus 'pwd'
  - strictness is set to 1 (meaning he is not allowed to type an unknown command)
 .RE
 
@@ -698,7 +817,7 @@ messages        : {
                   }
 timer           : 0
 path            : ['/etc', '/usr']
-env_path        : ':/sbin:/usr/bin/'
+env_path        : '/sbin:/usr/bin'
 scp             : 1 # or 0
 sftp            : 1 # or 0
 overssh         : ['rsync','ls']
@@ -714,7 +833,7 @@ path            : ['/var', '/usr'] - ['/usr/local']
 home_path       : '/home/users'
 
 [bar]
-allowed         : + ['ping'] - ['ls'] 
+allowed         : + ['ping'] - ['pwd']
 path            : - ['/usr/local']
 strict          : 1
 scpforce        : '/home/bar/uploads/'

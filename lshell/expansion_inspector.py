@@ -265,6 +265,68 @@ def _read_arithmetic_expansion(line, start):
     return None, None
 
 
+def _hides_substitution(body):
+    """Return True when quotes in a ${...} or $((...)) body may hide a command.
+
+    Whether a shell honors these quotes depends on the text around the expansion:
+    it runs the command in "${NAME:-'$(command)'}".
+    """
+    return ("'" in body or "\\" in body) and ("$(" in body or "`" in body)
+
+
+def active_characters(line):
+    """Yield (index, char, in_double_quotes) for characters special to a shell.
+
+    Single-quoted and escaped characters are skipped, and so are the bodies of
+    substitutions and ${...}: only their first character is returned.
+    """
+    in_double = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        pair = line[index : index + 2]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "'" and not in_double:
+            end = line.find("'", index + 1)
+            if end == -1:
+                return
+            index = end + 1
+            continue
+        if char == '"':
+            in_double = not in_double
+            index += 1
+            continue
+
+        yield index, char, in_double
+
+        end = None
+        if char == "`":
+            end, _body = _read_backtick_expansion(line, index)
+        elif pair == "$(" or (pair in ("<(", ">(") and not in_double):
+            end, _body = _read_parenthesized_expansion(line, index)
+        elif pair == "${":
+            end, _body = _read_parameter_expansion(line, index)
+        index = end or index + 1
+
+
+def rejected_syntax_reason(line):
+    """Describe the syntax that makes a line malformed, or return None."""
+    if len(line) > MAX_EXPANSION_SCAN_CHARS:
+        return f"a command line of more than {MAX_EXPANSION_SCAN_CHARS} characters"
+    for index, char, in_double in active_characters(line):
+        if char == "$" and line[index + 1 : index + 2] in ("'", '"') and not in_double:
+            return "$'...' and $\"...\" quoting"
+        if line.startswith("<<", index) and not in_double:
+            return "here-documents and here-strings (<<, <<<)"
+        if line.startswith("${", index):
+            _end, body = _read_parameter_expansion(line, index)
+            if body is not None and not _analyze_parameter_expansion(body)[0]:
+                return f"parameter expansion ${{{body}}}"
+    return None
+
+
 def _scan_shell_expansions_with_status(
     line,
     command_context=True,
@@ -313,7 +375,7 @@ def _scan_shell_expansions_with_status(
             i += 1
             continue
 
-        if char == "$" and next_char in {"'", '"'}:
+        if char == "$" and next_char in {"'", '"'} and not in_double:
             malformed = True
             break
 
@@ -432,6 +494,9 @@ def inspect_shell_expansions(line, max_parameter_depth=MAX_EXPANSION_RECURSION):
 
             if expansion.kind == "arithmetic_expansion":
                 body = expansion.body.strip()
+                if _hides_substitution(body):
+                    malformed = True
+                    continue
                 if body:
                     _walk(
                         body,
@@ -445,7 +510,7 @@ def inspect_shell_expansions(line, max_parameter_depth=MAX_EXPANSION_RECURSION):
                 continue
 
             supported, probe = _analyze_parameter_expansion(expansion.body)
-            if not supported:
+            if not supported or _hides_substitution(expansion.body):
                 malformed = True
                 continue
 
@@ -507,6 +572,8 @@ __all__ = [
     "MAX_EXPANSION_RECURSION",
     "_ShellExpansion",
     "_scan_shell_expansions",
+    "active_characters",
+    "rejected_syntax_reason",
     "inspect_shell_expansions",
     "_parameter_expansion_path_probe",
 ]

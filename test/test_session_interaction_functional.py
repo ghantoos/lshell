@@ -184,13 +184,11 @@ class TestSessionInteractionFunctional(unittest.TestCase):
             self._safe_exit(child)
             child.close(force=True)
 
-    def test_lshow_denied_command_prints_decision_and_ends_session(self):
-        """Denied `lshow <command>` should print decision and terminate session."""
+    def test_lshow_denied_command_prints_decision_and_keeps_session(self):
+        """Denied `lshow <command>` should print decision and leave the session open."""
         child = self._spawn_shell('--forbidden "[]" --strict 0')
         try:
-            child.sendline("lshow id")
-            child.expect(pexpect.EOF)
-            output = child.before
+            output = self._run_command(child, "lshow id")
             self.assertIn("Command       : id", output)
             self.assertIn("Decision      :", output)
             self.assertIn("DENY", output)
@@ -418,6 +416,78 @@ class TestSessionInteractionFunctional(unittest.TestCase):
             self.assertIn("PROMPT_OK", child.before)
         finally:
             child.close(force=True)
+
+    def test_builtins_without_executable(self):
+        """umask and unset work when allowed, but cannot weaken the session."""
+        child = self._spawn_shell(
+            "--strict 0 --umask 0027 --forbidden \"[]\" "
+            "--allowed \"+['umask','unset','unalias','printenv']\""
+        )
+        try:
+            self.assertIn("0027", self._run_command(child, "umask"))
+            self.assertIn("not supported", self._run_command(child, "umask 0; umask"))
+            self.assertIn("0027", self._run_command(child, "umask"))
+            output = self._run_command(child, "A=here; unset A B; unalias x; echo [$A] $?")
+            self.assertIn("[] 0", output)
+            output = self._run_command(child, "unset SHELL; printenv SHELL")
+            self.assertIn("forbidden environment variable: SHELL", output)
+            self.assertIn("/", self._last_non_empty_line(output))
+        finally:
+            self._safe_exit(child)
+
+    def test_builtin_output_can_be_piped(self):
+        """lshell's own builtins can start a pipeline, in both executor modes."""
+        for mode in ("shellless", "bash_compat"):
+            with self.subTest(mode=mode):
+                child = self._spawn_shell(
+                    "--strict 0 --forbidden \"[]\" --allowed \"+['grep']\" "
+                    f"--runtime_executor {mode}"
+                )
+                try:
+                    self._run_command(child, "echo HISTORY_MARK")
+                    output = self._run_command(child, "history | grep HISTORY_MARK")
+                    self.assertRegex(output, r"\d+:  echo HISTORY_MARK")
+                    output = self._run_command(child, "help | grep -c lshow")
+                    self.assertEqual(self._last_non_empty_line(output), "1")
+                    output = self._run_command(child, "lshow | grep -ci policy")
+                    self.assertRegex(self._last_non_empty_line(output), r"^\d+$")
+                    output = self._run_command(child, "echo STILL_ON_TERMINAL")
+                    self.assertIn("STILL_ON_TERMINAL", output)
+                finally:
+                    self._safe_exit(child)
+
+    def test_pwd_follows_cd(self):
+        """PWD and OLDPWD are up to date for commands and expansions."""
+        child = self._spawn_shell(
+            "--forbidden \"[]\" --allowed \"+['printenv']\" --path \"['/']\""
+        )
+        try:
+            output = self._run_command(
+                child, "cd /tmp; printenv PWD OLDPWD; echo =$PWD=; cd"
+            )
+            home = os.path.realpath(os.path.expanduser("~"))
+            tmp = os.path.realpath("/tmp")
+            self.assertIn(f"{tmp}\r\n{home}\r\n={tmp}=", output)
+        finally:
+            self._safe_exit(child)
+
+    def test_winscp_command_sequence(self):
+        """Every WinSCP command must end with its numeric exit code."""
+        for mode in ("shellless", "bash_compat"):
+            with self.subTest(mode=mode):
+                child = self._spawn_shell(f"--winscp 1 --strict 0 --runtime_executor {mode}")
+                marker = 'echo "WinSCP: this is end-of-file:$?"'
+                try:
+                    for command, code in (
+                        ("unset nomatch", 0),
+                        ("unalias ls", 0),
+                        ("pwd", 0),
+                        ("ls nonexistent_file", 2),
+                    ):
+                        output = self._run_command(child, f"{command} ; {marker}")
+                        self.assertIn(f"WinSCP: this is end-of-file:{code}\r", output)
+                finally:
+                    self._safe_exit(child)
 
 
 if __name__ == "__main__":

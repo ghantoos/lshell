@@ -1,8 +1,10 @@
 """Functional tests for lshell terminal signals"""
 
 import os
+import subprocess
 import unittest
 import time
+import signal
 from getpass import getuser
 import pexpect
 
@@ -25,10 +27,55 @@ class TestFunctions(unittest.TestCase):
     def tearDown(self):
         self.child.close()
 
+    def _create_home_file(self, name):
+        """Create a file where lshell sessions start."""
+        path = os.path.join(os.path.expanduser("~"), name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"{name} content")
+        self.addCleanup(os.remove, path)
+
     def do_exit(self, child):
         """Exit the shell"""
         child.sendline("exit")
         child.expect(pexpect.EOF)
+
+    def _suspend_and_assert_stopped(self, child, stopped_pattern):
+        """Suspend foreground job; handle prompt-first redraw races in CI PTYs."""
+        self._suspend_with_signal(child)
+        try:
+            match = child.expect([stopped_pattern, PROMPT], timeout=5)
+            if match == 0:
+                self._expect_prompt(child, timeout=5)
+                return
+
+            # Some runner/readline combinations redraw the prompt before printing
+            # the stop notification. Validate stopped state through `jobs`.
+            child.sendline("jobs")
+            self._expect_prompt(child, timeout=5)
+            self.assertRegex(child.before.decode("utf-8"), stopped_pattern)
+        except pexpect.TIMEOUT:
+            # Another runner variant requires an extra newline to trigger
+            # prompt redraw after terminal signals.
+            self._expect_prompt(child, timeout=5)
+            child.sendline("jobs")
+            self._expect_prompt(child, timeout=5)
+            self.assertRegex(child.before.decode("utf-8"), stopped_pattern)
+
+    def _expect_prompt(self, child, timeout=5):
+        """Expect prompt; send newline once if readline did not redraw yet."""
+        try:
+            child.expect(PROMPT, timeout=timeout)
+        except pexpect.TIMEOUT:
+            child.sendline("")
+            child.expect(PROMPT, timeout=timeout)
+
+    def _suspend_with_signal(self, child):
+        """Trigger SIGTSTP directly to avoid PTY Ctrl+Z portability issues."""
+        os.kill(child.pid, signal.SIGTSTP)
+
+    def _interrupt_with_signal(self, child):
+        """Trigger SIGINT directly to avoid PTY Ctrl+C portability issues."""
+        os.kill(child.pid, signal.SIGINT)
 
     def test_keyboard_interrupt(self):
         """F25 | test cat(1) with KeyboardInterrupt, should not exit"""
@@ -105,8 +152,7 @@ class TestFunctions(unittest.TestCase):
 
         # Start a long-running command
         for file in ["file1", "file2", "file3"]:
-            with open(file, "w") as f:
-                f.write(f"{file} content")
+            self._create_home_file(file)
             child.sendline(f"tail -f {file}")
             time.sleep(1)
             child.sendcontrol("z")
@@ -163,9 +209,9 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]   Stopped        sleep 60\r\n"
-            "[2]-  Stopped        sleep 60\r\n"
-            "[3]+  Stopped        sleep 60"
+            "[1]   Running        sleep 60\r\n"
+            "[2]-  Running        sleep 60\r\n"
+            "[3]+  Running        sleep 60"
         )
 
         assert (
@@ -251,19 +297,16 @@ class TestFunctions(unittest.TestCase):
         # Run a background command
         child.sendline("sleep 60 &")
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
+        # Ctrl+C discards what is typed, so wait for the prompt before and after it.
+        child.expect(PROMPT, timeout=5)
 
         # Interrupt the foreground process (should not affect background)
         child.sendcontrol("c")
-        try:
-            child.expect(PROMPT, timeout=5)
-        except pexpect.TIMEOUT:
-            # Some PTY/readline combinations only redraw on next Enter.
-            child.sendline("")
-            child.expect(PROMPT, timeout=5)
+        child.expect(PROMPT, timeout=5)
 
         # Verify the background command is still running
         child.sendline("jobs")
-        child.expect(r"\[\d+\]\+  Stopped        sleep 60", timeout=5)
+        child.expect(r"\[\d+\]\+  Running        sleep 60", timeout=5)
 
     def test_jobs_after_completion(self):
         """F76 | Test that completed jobs are removed from the `jobs` list."""
@@ -298,6 +341,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
 
         # Start and stop a foreground command
+        self._create_home_file("file1")
         child.sendline("tail -f file1")
         time.sleep(1)
         child.sendcontrol("z")
@@ -309,7 +353,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]-  Stopped        sleep 60\r\n[2]+  Stopped        tail -f file1"
+            "[1]-  Running        sleep 60\r\n[2]+  Stopped        tail -f file1"
         )
 
         assert (
@@ -382,9 +426,115 @@ class TestFunctions(unittest.TestCase):
         child.sendline("jobs")
         child.expect(PROMPT)
         jobs_output = child.before.decode("utf-8")
-        self.assertNotIn("Stopped        sleep 60", jobs_output)
+        self.assertNotIn("        sleep 60", jobs_output)
 
         child.sendline("echo TIMEOUT_CLEANUP_OK")
         child.expect(PROMPT)
         self.assertIn("TIMEOUT_CLEANUP_OK", child.before.decode("utf-8"))
+        self.do_exit(child)
+
+    def test_fg_non_detached_sudo_ctrl_z_keeps_shell_responsive(self):
+        """`fg` on sudo jobs must not stop the shell process group itself."""
+        child = pexpect.spawn(
+            f"{LSHELL} --config {CONFIG} --forbidden \"[]\" "
+            "--allowed \"+['sudo','echo']\" --sudo_commands \"['sleep']\""
+        )
+        child.expect(PROMPT)
+
+        child.sendline("sudo sleep 60")
+        time.sleep(1)
+        stopped_pattern = r"\[\d+\]\+  Stopped        sudo sleep 60"
+        self._suspend_and_assert_stopped(child, stopped_pattern)
+
+        child.sendline("fg")
+        child.expect("sudo sleep 60", timeout=5)
+        time.sleep(1)
+        self._suspend_and_assert_stopped(child, stopped_pattern)
+
+        child.sendline("echo FG_SUDO_SIGNAL_BOUNDARY_OK")
+        child.expect(PROMPT, timeout=5)
+        self.assertIn(
+            "FG_SUDO_SIGNAL_BOUNDARY_OK",
+            child.before.decode("utf-8"),
+        )
+
+        child.sendline("fg")
+        child.expect("sudo sleep 60", timeout=5)
+        self._interrupt_with_signal(child)
+        self._expect_prompt(child, timeout=5)
+        self.do_exit(child)
+
+    def _spawn_with_pipes(self):
+        """Spawn a session where pipes and background jobs are allowed."""
+        child = pexpect.spawn(
+            f"{LSHELL} --config {CONFIG} --forbidden \"[]\" "
+            "--allowed \"+['cat','grep','head','sleep','true']\"",
+            timeout=10,
+        )
+        child.expect(PROMPT)
+        return child
+
+    @staticmethod
+    def _children_of(child):
+        """Return the running child processes of a session, without zombies."""
+        rows = []
+        if os.path.isdir("/proc/self"):
+            # Minimal images, such as Fedora's, do not ship ps.
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
+                        stat, ppid = handle.read().rpartition(")")[2].split()[:2]
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+                rows.append((ppid, stat, pid))
+        else:
+            listing = subprocess.run(
+                ["ps", "-A", "-o", "ppid=,stat=,pid="],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            rows = [line.split() for line in listing.splitlines()]
+        return [
+            pid for ppid, stat, pid in rows if int(ppid) == child.pid and "Z" not in stat
+        ]
+
+    def test_pipeline_reads_from_terminal(self):
+        """A pipeline reading the terminal must not be stopped by the kernel."""
+        child = self._spawn_with_pipes()
+        child.sendline("cat | grep foo")
+        time.sleep(0.5)
+        child.sendline("foo bar")
+        child.expect("foo bar\r\n.*foo bar\r\n")
+        child.sendeof()
+        child.expect(PROMPT)
+
+        child.sendline("head -1 | cat")
+        time.sleep(0.5)
+        child.sendline("typed line")
+        child.expect("typed line\r\n.*typed line\r\n")
+        child.expect(PROMPT)
+        self.do_exit(child)
+
+    def test_interrupted_pipeline_leaves_no_process(self):
+        """Ctrl+C must end every stage, not only the first one."""
+        child = self._spawn_with_pipes()
+        child.sendline("sleep 47 | cat")
+        time.sleep(0.5)
+        self.assertEqual(len(self._children_of(child)), 2)
+        self._interrupt_with_signal(child)
+        self._expect_prompt(child)
+        time.sleep(0.5)
+        self.assertEqual(self._children_of(child), [])
+        self.do_exit(child)
+
+    def test_exit_kills_pipeline_whose_last_stage_already_ended(self):
+        """A second exit must leave even if only an earlier stage still runs."""
+        child = self._spawn_with_pipes()
+        child.sendline("sleep 48 | true &")
+        child.expect(PROMPT)
+        time.sleep(0.5)
+        child.sendline("exit")
+        child.expect("There are running jobs")
+        child.expect(PROMPT)
         self.do_exit(child)

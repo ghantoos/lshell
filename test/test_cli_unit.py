@@ -23,7 +23,7 @@ class _DummyShell:
 class TestCliArgs(unittest.TestCase):
     """Validate CLI argument parsing from environment variables."""
 
-    def _run_main_and_capture_args(self, env_value):
+    def _run_main_and_capture_args(self, env_value, configfile=None):
         captured = {}
 
         class _DummyCheckConfig:
@@ -32,7 +32,10 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return the minimal config expected by cli.main()."""
-                return {"logpath": MagicMock()}
+                return {
+                    "logpath": MagicMock(),
+                    "configfile": configfile or cli.variables.configfile,
+                }
 
         env_patch = {}
         if env_value is not None:
@@ -45,25 +48,25 @@ class TestCliArgs(unittest.TestCase):
                         with patch("lshell.cli.sys.exit", side_effect=SystemExit):
                             with self.assertRaises(SystemExit):
                                 cli.main()
+            self.shell_env = os.environ["SHELL"]
 
         return captured["args"]
 
-    def test_main_appends_valid_lshell_args_from_env(self):
-        """Append safely parsed list arguments from LSHELL_ARGS env var."""
+    def test_main_ignores_lshell_args_from_env(self):
+        """LSHELL_ARGS is user-controlled and must never add options."""
         args = self._run_main_and_capture_args("['--config', '/tmp/lshell.conf']")
-        self.assertEqual(args, ["--quiet=1", "--config", "/tmp/lshell.conf"])
+        self.assertEqual(args, ["--quiet=1"])
 
-    def test_main_ignores_invalid_or_unsafe_lshell_args_env(self):
-        """Ignore malformed, non-sequence, or non-string entries in LSHELL_ARGS."""
-        invalid_values = [
-            "__import__('os').system('id')",
-            "'--config'",
-            "['--config', 123]",
-        ]
-        for value in invalid_values:
-            with self.subTest(value=value):
-                args = self._run_main_and_capture_args(value)
-                self.assertEqual(args, ["--quiet=1"])
+    def test_main_sets_shell_escape_only_for_the_default_config(self):
+        """A child lshell could not inherit a custom config, so disable the escape."""
+        default = cli.variables.configfile
+        for configfile, expected in (
+            (default, os.path.realpath("lshell")),
+            ("/tmp/custom.conf", "/usr/bin/false"),
+        ):
+            with self.subTest(configfile=configfile):
+                self._run_main_and_capture_args(None, configfile=configfile)
+                self.assertEqual(self.shell_env, expected)
 
     def test_main_routes_setup_system_subcommand(self):
         """Dispatch setup-system subcommand to dedicated handler."""
@@ -109,7 +112,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return minimal runtime config for startup-path tests."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": cli.variables.configfile}
 
         stderr = io.StringIO()
         with patch("lshell.cli.CheckConfig", _DummyCheckConfig):
@@ -159,7 +162,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return minimal runtime config for retry-loop tests."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": cli.variables.configfile}
 
         with patch("lshell.cli.CheckConfig", _DummyCheckConfig):
             with patch("lshell.cli.ShellCmd", _InterruptThenEOF):
@@ -183,7 +186,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return minimal runtime config for session-id tests."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": cli.variables.configfile}
 
         class _EOFShell:
             def __init__(self, userconf, _args):
@@ -201,12 +204,12 @@ class TestCliArgs(unittest.TestCase):
                     with patch(
                         "lshell.cli.containment.SessionAccountant",
                         return_value=accountant,
-                        ):
-                            with patch("lshell.cli.sys.argv", ["lshell", "--quiet=1"]):
-                                with patch("lshell.cli.sys.exit", side_effect=SystemExit):
-                                    with self.assertRaises(SystemExit):
-                                        cli.main()
-                            exported_session_id = os.environ["LSHELL_SESSION_ID"]
+                    ):
+                        with patch("lshell.cli.sys.argv", ["lshell", "--quiet=1"]):
+                            with patch("lshell.cli.sys.exit", side_effect=SystemExit):
+                                with self.assertRaises(SystemExit):
+                                    cli.main()
+                        exported_session_id = os.environ["LSHELL_SESSION_ID"]
 
         self.assertEqual(captured["session_id"], "fixed-session")
         self.assertEqual(exported_session_id, "fixed-session")
@@ -223,7 +226,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return minimal runtime config for generated session-id tests."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": cli.variables.configfile}
 
         class _EOFShell:
             def __init__(self, userconf, _args):
@@ -262,7 +265,7 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return minimal runtime config for timeout-path tests."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": cli.variables.configfile}
 
         class _TimeoutShell:
             def __init__(self, _userconf, _args):

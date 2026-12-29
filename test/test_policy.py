@@ -280,19 +280,16 @@ class TestPolicy(unittest.TestCase):
         )
         self.assertEqual([r["key"] for r in grouped["user:bleh"]], ["umask"])
 
-    @patch("lshell.config.diagnostics.grp.getgrall")
-    @patch("lshell.config.diagnostics.grp.getgrgid")
+    @patch("lshell.config.diagnostics.os.getgrouplist", return_value=[1000, 30, 20])
+    @patch("lshell.config.resolve.grp.getgrgid")
     @patch("lshell.config.diagnostics.pwd.getpwnam")
     def test_resolve_user_groups_auto_lookup(
-        self, mock_getpwnam, mock_getgrgid, mock_getgrall
+        self, mock_getpwnam, mock_getgrgid, _mock_getgrouplist
     ):
         """EX07 | when --group is omitted, user groups are auto-resolved."""
         mock_getpwnam.return_value = SimpleNamespace(pw_gid=1000)
-        mock_getgrgid.return_value = SimpleNamespace(gr_name="testuser")
-        mock_getgrall.return_value = [
-            SimpleNamespace(gr_name="wheel", gr_mem=["someone"]),
-            SimpleNamespace(gr_name="devops", gr_mem=["testuser"]),
-        ]
+        names = {1000: "testuser", 20: "devops"}
+        mock_getgrgid.side_effect = lambda gid: (names[gid], "x", gid, [])
 
         groups = policy._resolve_user_groups("testuser", [])
         self.assertEqual(groups, ["testuser", "devops"])

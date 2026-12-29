@@ -16,13 +16,12 @@ import string
 import re
 import getopt
 import logging
-import grp
 import time
-import glob
 import subprocess
 from logging.handlers import SysLogHandler
 
 # import lshell specifics
+from lshell import configured_files
 from lshell import utils
 from lshell import variables
 from lshell import builtincmd
@@ -32,8 +31,25 @@ from lshell import containment
 from lshell.config import resolve
 
 
+class InvalidConfig(SystemExit):
+    """The configuration files have a mistake, which was reported.
+
+    It ends lshell at login. An open session keeps its policy instead.
+    """
+
+
 class CheckConfig:
     """Load, resolve, validate, and apply runtime config for one session."""
+
+    _NOEXEC_PROBE_CANDIDATES = ("/usr/bin/true", "/bin/true")
+    _NOEXEC_PROBE_LAUNCHER = "/usr/bin/env"
+
+    def _resolve_noexec_probe_binary(self):
+        """Return an absolute probe binary path for noexec validation."""
+        for candidate in self._NOEXEC_PROBE_CANDIDATES:
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return None
 
     def noexec_library_usable(self, path_noexec):
         """Return True when a noexec library can be safely preloaded."""
@@ -41,21 +57,40 @@ class CheckConfig:
         probe_env["LD_PRELOAD"] = path_noexec
         probe_env.pop("BASH_ENV", None)
         probe_env.pop("ENV", None)
+        probe_binary = self._resolve_noexec_probe_binary()
+        if not probe_binary:
+            return False
 
-        try:
-            probe = subprocess.run(
-                ["bash", "-c", "/usr/bin/true"],
+        def probe(*command):
+            return subprocess.run(
+                list(command),
                 env=probe_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
-            )
+            ).returncode
+
+        try:
+            if probe(probe_binary) != 0:
+                return False
+            # The dynamic loader ignores a file that is not a library, so make sure
+            # that a command really cannot run another one.
+            launcher = self._NOEXEC_PROBE_LAUNCHER
+            if os.path.isfile(launcher) and os.access(launcher, os.X_OK):
+                return probe(launcher, probe_binary) != 0
         except OSError:
             return False
+        return True
 
-        return probe.returncode == 0
-
-    def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
+    def __init__(
+        self,
+        args,
+        refresh=None,
+        stdin=None,
+        stdout=None,
+        stderr=None,
+        start_directory=None,
+    ):
         """Force the calling of the methods below"""
         if stdin is None:
             self.stdin = sys.stdin
@@ -71,7 +106,7 @@ class CheckConfig:
             self.stderr = stderr
 
         self.refresh = refresh
-        self.conf = {}
+        self.conf = {"start_directory": start_directory or self.get_start_directory()}
         self.conf, self.arguments = self.getoptions(args, self.conf)
         configfile = self.conf["configfile"]
         self.check_config_file_exists(configfile)
@@ -89,13 +124,21 @@ class CheckConfig:
     def check_config_file_exists(self, configfile):
         """Check if the configuration file exists, else exit with error"""
         if not os.path.exists(configfile):
+            if self.refresh:
+                raise InvalidConfig(1)
             self.stderr.write("lshell: config file doesn't exist\n")
             utils.usage()
 
     def check_script(self):
         """Check if lshell is invoked with the correct binary and script extension"""
-        if sys.argv[0].endswith("bin/lshell") and sys.argv[-1].endswith(".lsh"):
-            script_path = os.path.realpath(sys.argv[-1])
+        # A relative path may not be valid any more when the configuration is
+        # reloaded, and the script is already running.
+        if self.refresh or not self.arguments:
+            return
+        # The script comes first, before its own arguments.
+        script = self.arguments[0]
+        if sys.argv[0].endswith("bin/lshell") and script.endswith(".lsh"):
+            script_path = os.path.realpath(script)
             self.log.debug(f"Detected script mode: {script_path}")
             if not os.path.isfile(script_path):
                 self.log.error(f"Script file not found: {script_path}")
@@ -120,9 +163,9 @@ class CheckConfig:
 
         for option, value in optlist:
             if option in ["--config"]:
-                conf["configfile"] = os.path.realpath(value)
+                conf["configfile"] = self.option_path(value)
             if option in ["--log"]:
-                conf["logpath"] = os.path.realpath(value)
+                conf["logpath"] = self.option_path(value)
             if f"{option[2:]}=" in variables.configparams:
                 conf[option[2:]] = value
             if option in ["-c"]:
@@ -132,19 +175,27 @@ class CheckConfig:
             if option in ["--version"]:
                 utils.version()
 
-        # put the expanded path of configfile and logpath (if exists) in
-        # LSHELL_ARGS environment variable
-        args = ["--config", conf["configfile"]]
-        if "logpath" in conf:
-            args += ["--log", conf["logpath"]]
-        os.environ["LSHELL_ARGS"] = str(args)
-
         # if lshell is invoked using shh autorized_keys file e.g.
         # command="/usr/bin/lshell", ssh-dss ....
         if "SSH_ORIGINAL_COMMAND" in os.environ:
             conf["ssh"] = os.environ["SSH_ORIGINAL_COMMAND"]
 
         return conf, args
+
+    @staticmethod
+    def get_start_directory():
+        """Return the directory lshell is started from, empty if it was deleted."""
+        try:
+            return os.getcwd()
+        except OSError:
+            return ""
+
+    def option_path(self, path):
+        """Resolve a path of the command line.
+
+        A reload reads the options again, when the user has changed directory.
+        """
+        return os.path.realpath(os.path.join(self.conf["start_directory"], path))
 
     def check_env(self):
         """Load environment variable set in configuration file"""
@@ -156,6 +207,12 @@ class CheckConfig:
         # Check paths to files that contain env vars
         if "env_vars_files" in self.conf:
             for envfile in self.conf["env_vars_files"]:
+                path = os.path.expanduser(os.path.expandvars(envfile))
+                if configured_files.resolve(path, self.conf) is None:
+                    self.stderr.write(
+                        f"lshell: env_vars_files: {path} is a link to a forbidden path\n"
+                    )
+                    continue
                 builtincmd.cmd_source(envfile)
 
     def check_config_file(self, file):
@@ -171,18 +228,16 @@ class CheckConfig:
     def get_global(self):
         """Loads the [global] parameters from the configuration file"""
         try:
-            self.config.read(self.conf["configfile"])
-        except (
-            configparser.MissingSectionHeaderError,
-            configparser.ParsingError,
-        ) as argument:
-            self.stderr.write(f"lshell: invalid config file: {argument}\n")
-            sys.exit(1)
+            resolve.read_files(self.config, self.conf["configfile"])
+        except ValueError as exception:
+            self.stderr.write(f"lshell: {exception}\n")
+            raise InvalidConfig(1) from exception
 
         if not self.config.has_section("global"):
             self.stderr.write("lshell: config file missing [global] section\n")
-            sys.exit(1)
+            raise InvalidConfig(1)
 
+        # check_log() is not ready yet to report the unknown ones.
         for item in self.config.items("global"):
             if item[0] not in self.conf:
                 self.conf[item[0]] = item[1]
@@ -196,6 +251,9 @@ class CheckConfig:
             3: logging.WARNING,
             4: logging.DEBUG,
         }
+
+        # A log that cannot be written must not print tracebacks in the session.
+        logging.raiseExceptions = False
 
         # create logger for lshell application
         if self.conf.get("syslogname"):
@@ -248,8 +306,8 @@ class CheckConfig:
             formatter = audit.EcsJsonFormatter()
             syslogformatter = audit.EcsJsonFormatter()
         else:
-            formatter = logging.Formatter(f"%(asctime)s ({getuser()}): %(message)s")
-            syslogformatter = logging.Formatter(
+            formatter = audit.TextFormatter(f"%(asctime)s ({getuser()}): %(message)s")
+            syslogformatter = audit.TextFormatter(
                 f"{logname}[{os.getpid()}]: {getuser()}: %(message)s"
             )
 
@@ -271,7 +329,7 @@ class CheckConfig:
         else:
             logfilename = getuser()
 
-        log_directory = self.conf["logpath"]
+        log_directory = os.path.join(self.conf["start_directory"], self.conf["logpath"])
 
         if self.conf["loglevel"] > 0:
             try:
@@ -311,16 +369,27 @@ class CheckConfig:
             2- Group section
             3- Default section
         """
-        self.config.read(self.conf["configfile"])
-
         # list the include_dir directory and read configuration files
         if "include_dir" in self.conf:
-            self.conf["include_dir_conf"] = glob.glob(f"{self.conf['include_dir']}*")
-            self.config.read(self.conf["include_dir_conf"])
+            try:
+                self.conf["include_dir_conf"] = resolve.include_files(
+                    self.conf["include_dir"], self.conf["start_directory"]
+                )
+                resolve.read_files(self.config, self.conf["include_dir_conf"])
+            except OSError as exception:
+                self.log.critical(
+                    f"lshell: config: cannot read {exception.filename}: "
+                    f"{exception.strerror}"
+                )
+                sys.exit(1)
+            except ValueError as exception:
+                self.log.critical(f"lshell: {exception}")
+                raise InvalidConfig(1) from exception
 
         self.user = getuser()
 
         self.conf_raw = {}
+        self._warn_unknown_options("global")
 
         # get 'default' configuration if any
         self.get_config_sub("default")
@@ -328,18 +397,12 @@ class CheckConfig:
         # get groups configuration if any.
         # for each group the user belongs to, check if specific configuration
         # exists.  The primary group has the highest priority.
-        grplist = os.getgroups()
-        grplist.reverse()
-        for gid in grplist:
-            try:
-                grpname = grp.getgrgid(gid)[0]
-                section = "grp:" + grpname
-                self.get_config_sub(section)
-            except KeyError:
-                pass
+        for group in reversed(resolve.group_names(os.getgid(), os.getgroups())):
+            self.get_config_sub(f"grp:{group}")
 
-        # get user configuration if any
+        # get user configuration if any: [username], then [user:username]
         self.get_config_sub(self.user)
+        self.get_config_sub(f"user:{self.user}")
 
     def get_config_sub(self, section):
         """this function is used to interpret the configuration +/-,
@@ -349,10 +412,11 @@ class CheckConfig:
         # merge them with the output of the config parser
         conf = []
         for key in self.conf:
-            if key not in ["config_mtime", "logpath"]:
+            if key not in ["config_mtime", "logpath", "start_directory"]:
                 conf.append((key, self.conf[key]))
 
         if self.config.has_section(section):
+            self._warn_unknown_options(section)
             conf = list(self.config.items(section)) + conf
             resolve.merge_section(
                 conf_raw=self.conf_raw,
@@ -362,12 +426,20 @@ class CheckConfig:
                 expand_all_value=self.expand_all,
                 on_error=self._merge_error,
                 on_missing_remove=self._on_minusplus_remove_missing,
+                start_directory=self.conf["start_directory"],
             )
+
+    def _warn_unknown_options(self, section):
+        """Log the options of a section that lshell does not know."""
+        for key in self.config.options(section):
+            warning = schema.unknown_option_warning(section, key)
+            if warning:
+                self.log.error(f"lshell: config: {warning}")
 
     def _merge_error(self, message):
         """Handle merge-time errors with legacy runtime fatal behavior."""
         self.log.critical(f"lshell: config: {message}")
-        sys.exit(1)
+        raise InvalidConfig(1)
 
     def _on_minusplus_remove_missing(self, key, item):
         """Keep legacy warning when removing a non-existing list item."""
@@ -385,6 +457,7 @@ class CheckConfig:
             extra=extra,
             parse_value=self._parse_config_value,
             on_missing_remove=self._on_minusplus_remove_missing,
+            start_directory=self.conf["start_directory"],
         )
 
     def expand_all(self):
@@ -400,7 +473,7 @@ class CheckConfig:
             return schema.parse_config_value(value, key)
         except ValueError as exception:
             self.log.critical(f"lshell: config: {exception}")
-            sys.exit(1)
+            raise InvalidConfig(1) from exception
 
     def _parse_history_file(self):
         """Parse and validate history_file from raw config."""
@@ -433,7 +506,7 @@ class CheckConfig:
                 self.log.critical(
                     f"lshell: add it in the [{self.user}] or [default] section of config file."
                 )
-                sys.exit(1)
+                raise InvalidConfig(1)
 
     def get_config_user(self):
         """Once all the checks above have passed, the configuration files
@@ -482,21 +555,16 @@ class CheckConfig:
             "login_script",
             "winscp",
             "disable_exit",
-            "policy_commands",
             "quiet",
             "security_audit_json",
             "max_sessions_per_user",
             "max_background_jobs",
             "command_timeout",
             "max_processes",
+            "runtime_executor",
         ]:
             try:
-                if len(self.conf_raw[item]) == 0:
-                    self.conf[item] = ""
-                else:
-                    self.conf[item] = self._parse_config_value(
-                        self.conf_raw[item], item
-                    )
+                self.conf[item] = self._parse_config_value(self.conf_raw[item], item)
             except KeyError:
                 if item in [
                     "allowed",
@@ -509,8 +577,8 @@ class CheckConfig:
                     self.conf[item] = []
                 elif item in ["history_size"]:
                     self.conf[item] = -1
-                elif item in ["policy_commands"]:
-                    self.conf[item] = 1
+                elif item in ["runtime_executor"]:
+                    self.conf[item] = schema.RUNTIME_EXECUTOR_SHELLLESS
                 # default scp is allowed
                 elif item in ["scp_upload", "scp_download"]:
                     self.conf[item] = 1
@@ -521,14 +589,15 @@ class CheckConfig:
                     continue
                 else:
                     self.conf[item] = 0
-            except TypeError:
-                self.log.critical(
-                    f"lshell: invalid value in '{item}'. Check the configuration file."
-                )
-                sys.exit(1)
 
         if self.conf["prompt_short"] not in [0, 1, 2]:
             self.log.critical("lshell: config: 'prompt_short' must be 0, 1, or 2")
+            sys.exit(1)
+
+        try:
+            schema.validate_runtime_executor(self.conf["runtime_executor"])
+        except ValueError as exception:
+            self.log.critical(f"lshell: config: {exception}")
             sys.exit(1)
 
         try:
@@ -592,7 +661,7 @@ class CheckConfig:
                 self.log.error("lshell: config: scpforce must be a string")
 
         if "intro" in self.conf_raw:
-            self.conf["intro"] = self._parse_config_value(self.conf_raw["intro"])
+            self.conf["intro"] = self._parse_config_value(self.conf_raw["intro"], "intro")
         else:
             self.conf["intro"] = variables.INTRO
 
@@ -641,14 +710,6 @@ class CheckConfig:
         # append default commands to allowed list
         self.conf["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
 
-        # Optionally hide policy introspection commands from users.
-        if self.conf.get("policy_commands") != 1:
-            self.conf["allowed"] = [
-                cmd
-                for cmd in self.conf["allowed"]
-                if cmd not in builtincmd.POLICY_COMMANDS
-            ]
-
         # in case sudo_commands is not empty, append sudo to allowed commands
         if self.conf["sudo_commands"]:
             self.conf["allowed"].append("sudo")
@@ -656,10 +717,19 @@ class CheckConfig:
         # add all commands present in allowed_cmd_path if specified
         if self.conf["allowed_cmd_path"]:
             for path in self.conf["allowed_cmd_path"]:
+                # lshell starts in the home, but a reload can happen anywhere.
+                path = os.path.join(self.conf["home_path"], path)
+                try:
+                    items = os.listdir(path)
+                except OSError as exception:
+                    self.log.error(
+                        f"lshell: config: allowed_cmd_path: {path}: {exception.strerror}"
+                    )
+                    continue
                 # add path to PATH env variable
                 os.environ["PATH"] += f":{path}"
                 # find executable file, and add them to allowed commands
-                for item in os.listdir(path):
+                for item in items:
                     cmd = os.path.join(path, item)
                     if os.access(cmd, os.X_OK):
                         self.conf["allowed"].append(item)
@@ -717,31 +787,31 @@ class CheckConfig:
 
     def set_noexec(self):
         """This method checks the existence of the sudo_noexec library."""
-        # list of standard sudo_noexec.so file location
-        possible_lib = [
-            "/lib/sudo_noexec.so",
-            "/usr/lib/sudo_noexec.so",
-            "/usr/lib/sudo/sudo_noexec.so",
-            "/usr/libexec/sudo_noexec.so",
-            "/usr/libexec/sudo/sudo_noexec.so",
-            "/usr/local/lib/sudo_noexec.so",
-            "/usr/local/lib/sudo/sudo_noexec.so",
-            "/usr/local/libexec/sudo_noexec.so",
-            "/usr/local/libexec/sudo/sudo_noexec.so",
-            "/usr/pkg/libexec/sudo_noexec.so",
-            "/lib64/sudo_noexec.so",
-            "/usr/lib64/sudo/sudo_noexec.so",
-        ]
+
+        # These commands are allowed whether the library is used or not.
+        self.conf["allowed"] += self.conf["allowed_shell_escape"]
 
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:
+            if not str(self.conf_raw["path_noexec"]).strip():
+                # Do not turn the protection off by accident.
+                self.log.critical(
+                    "lshell: config: 'path_noexec' has no value, use '' to disable it"
+                )
+                sys.exit(1)
             self.conf["path_noexec"] = self._parse_config_value(
-                self.conf_raw["path_noexec"]
+                self.conf_raw["path_noexec"], "path_noexec"
             )
             # if path_noexec is empty, disable LD_PRELOAD
             # /!\ this feature should be used at the administrator's own risks!
             if self.conf["path_noexec"] == "":
                 return
+            if not os.path.isabs(self.conf["path_noexec"]):
+                self.log.critical(
+                    "lshell: config: 'path_noexec' must be an absolute path: "
+                    f"{self.conf['path_noexec']}"
+                )
+                sys.exit(1)
             if not os.path.exists(self.conf["path_noexec"]):
                 self.log.critical(
                     "lshell: config: 'path_noexec': "
@@ -750,7 +820,7 @@ class CheckConfig:
                 sys.exit(2)
         else:
             # go through the list of standard lib locations
-            for path_lib in possible_lib:
+            for path_lib in variables.NOEXEC_LIBRARIES:
                 if os.path.exists(path_lib):
                     self.conf["path_noexec"] = path_lib
                     break
@@ -769,14 +839,15 @@ class CheckConfig:
             # but don't exit tp  prevent strict dependency on sudo noexec lib
             self.log.error("lshell: noexec library not found")
 
-        self.conf["allowed"] += self.conf["allowed_shell_escape"]
-
     def get_config_mtime(self, configfile):
         """get configuration file modification time, and store in the
         configuration dict. This should then be used to reload the
         configuration dynamically upon file changes
         """
-        return os.path.getmtime(configfile)
+        try:
+            return os.path.getmtime(configfile)
+        except OSError as exception:  # deleted just now
+            raise InvalidConfig(1) from exception
 
     def returnconf(self):
         """returns the configuration dict"""

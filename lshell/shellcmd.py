@@ -8,17 +8,22 @@ import cmd
 import sys
 import os
 import re
+import shlex
 import signal
 import readline
 
 # import lshell specifics
-from lshell.config.runtime import CheckConfig
+from lshell.config.runtime import CheckConfig, InvalidConfig
 from lshell import utils
 from lshell import builtincmd
+from lshell import jobcontrol
 from lshell import messages
 from lshell import sec
+from lshell import transfer
 from lshell import completion
+from lshell import configured_files
 from lshell import variables
+from lshell import word_expansion
 from lshell.config import diagnostics as policy_mode
 from lshell import audit
 
@@ -33,8 +38,6 @@ class ShellCmd(cmd.Cmd, object):
         stdin=None,
         stdout=None,
         stderr=None,
-        g_cmd=None,
-        g_line=None,
     ):
         if stdin is None:
             self.stdin = sys.stdin
@@ -52,6 +55,8 @@ class ShellCmd(cmd.Cmd, object):
         self.conf = userconf
         self.log = self.conf["logpath"]
         self.kill_jobs_at_exit = False
+        self.input_ended = False
+        self.end_of_input = False
 
         # Set timer
         if self.conf["timer"] > 0:
@@ -69,8 +74,7 @@ class ShellCmd(cmd.Cmd, object):
         self.conf["oldpwd"] = self.conf["home_path"]
 
         # initialize cli variables
-        self.g_cmd = g_cmd
-        self.g_line = g_line
+        self.current_command = ""
         self.args = args
 
         # initialize return code
@@ -79,45 +83,54 @@ class ShellCmd(cmd.Cmd, object):
         # run overssh, if needed
         self.run_overssh()
 
-    def __getattr__(self, attr):
-        """This method actually takes care of all the called method that are
-        not resolved (i.e not existing methods). It actually will simulate
-        the existence of any method    entered in the 'allowed' variable list.
+    def reload_config(self):
+        """Apply the configuration file again when it has changed.
 
-        e.g. You just have to add 'uname' in list of allowed commands in
-        the 'allowed' variable, and lshell will react as if you had
-        added a do_uname in the ShellCmd class!
+        The session keeps its policy while the file is missing or has a mistake, as
+        when it is being edited.
         """
+        try:
+            mtime = os.path.getmtime(self.conf["configfile"])
+        except OSError:
+            mtime = None
+        if self.conf["config_mtime"] == mtime:
+            return
 
-        # in case the configuration file has been modified, reload it
-        if self.conf["config_mtime"] != os.path.getmtime(self.conf["configfile"]):
-            session_id = self.conf.get("session_id")
-            self.conf = CheckConfig(
-                ["--config", self.conf["configfile"]], refresh=1
+        try:
+            # Command line options stay in force, as they may restrict the session.
+            conf = CheckConfig(
+                self.args, refresh=1, start_directory=self.conf["start_directory"]
             ).returnconf()
-            if session_id:
-                self.conf["session_id"] = session_id
-            self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
-            self.log = self.conf["logpath"]
+        except InvalidConfig:
+            # Try again after the next change only.
+            self.conf["config_mtime"] = mtime
+            self.log.error("lshell: config: not reloaded, the previous policy applies")
+            return
+
+        session_id = self.conf.get("session_id")
+        if session_id:
+            conf["session_id"] = session_id
+        self.conf = conf
+        self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
+        self.log = self.conf["logpath"]
+
+    def run_line(self, line):
+        """Check a command line against the policy, and run it."""
+
+        self.reload_config()
 
         if self.conf["timer"] > 0:
             self.mytimer(0)
 
-        # replace $? with the exit code
-        self.g_line = utils.replace_exit_code(self.g_line, self.retcode)
-
         if isinstance(self.conf["aliases"], dict):
-            self.g_line = utils.get_aliases(self.g_line, self.conf["aliases"])
+            line = utils.get_aliases(line, self.conf["aliases"])
 
-        self.log.info(f'CMD: "{self.g_line}"')
+        self.log.info(f'CMD: "{line}"')
 
-        self.retcode = utils.cmd_parse_execute(self.g_line, shell_context=self)
-
-        self.g_cmd, self.g_arg, self.g_line = ["", "", ""]
+        self.retcode = utils.cmd_parse_execute(line, shell_context=self)
 
         if self.conf["timer"] > 0:
             self.mytimer(self.conf["timer"])
-        return object.__getattribute__(self, attr)
 
     def run_overssh(self):
         """This method checks if the user is trying to SCP a file onto the
@@ -143,7 +156,7 @@ class ShellCmd(cmd.Cmd, object):
 
             if check_path:
                 ret_check_path, self.conf = sec.check_path(
-                    self.conf["ssh"], self.conf, strict=1, ssh=1
+                    self.conf["ssh"], self.conf, strict=1, ssh=1, lone_path=False
                 )
                 if ret_check_path == 1:
                     self.ssh_warn("path over SSH", self.conf["ssh"])
@@ -164,6 +177,44 @@ class ShellCmd(cmd.Cmd, object):
                 aliases = dict(aliases)
                 aliases.pop("ls", None)
             return aliases
+
+        def _enforce_transfer_policy(allowlist):
+            """Refuse scp/rsync commands that no transfer client would send."""
+            command = self.conf["ssh"]
+            try:
+                requests, self.conf["ssh"] = transfer.check_transfer_commands(
+                    command,
+                    allowlist,
+                    self.conf["sudo_commands"],
+                    word_expansion.path_roots(self.conf),
+                )
+            except transfer.TransferError as exception:
+                self.log.error(f"lshell: {exception}")
+                self.ssh_warn("transfer command over SSH", command)
+
+            for request in requests:
+                if not self.conf[f"scp_{request.direction}"]:
+                    self.log.error(f'SCP: {request.direction} forbidden: "{command}"')
+                    self.ssh_warn(
+                        f"SCP {request.direction}",
+                        command,
+                        "scp",
+                        reason=f"forbidden SCP {request.direction}",
+                    )
+
+            uploads = [item for item in requests if item.direction == "upload"]
+            if uploads and "scpforce" in self.conf:
+                if len(utils.split_commands(command)) != 1:
+                    self.ssh_warn("transfer command over SSH", command)
+                words = uploads[0].words
+                scppath = os.path.realpath(words[-1])
+                forcedpath = os.path.realpath(self.conf["scpforce"])
+                if scppath != forcedpath:
+                    self.log.error(f"SCP: forced SCP directory: {scppath}")
+                    self.conf["ssh"] = " ".join(
+                        shlex.quote(word) for word in words[:-1] + [forcedpath]
+                    )
+            return requests
 
         if "ssh" in self.conf:
             if "SSH_CLIENT" in os.environ and "SSH_TTY" not in os.environ:
@@ -195,54 +246,18 @@ class ShellCmd(cmd.Cmd, object):
                         )
                         sys.exit(1)
 
+                scp_requests = _enforce_transfer_policy(self.conf["overssh"])
+
                 # check if scp is requested and allowed
-                if self.conf["ssh"].startswith("scp "):
+                if (
+                    scp_requests
+                    and scp_requests[0].position == 0
+                    and scp_requests[0].words[0] == "scp"
+                ):
                     if self.conf["scp"] == 1 or "scp" in self.conf["overssh"]:
                         _with_protocol_in_overssh(["scp"])
-
-                        if " -f " in self.conf["ssh"]:
-                            # case scp download is allowed
-                            if self.conf["scp_download"]:
-                                self.log.error(f'SCP: GET "{self.conf["ssh"]}"')
-                            # case scp download is forbidden
-                            else:
-                                self.log.error(
-                                    f'SCP: download forbidden: "{self.conf["ssh"]}"'
-                                )
-                                audit.log_command_event(
-                                    self.conf,
-                                    self.conf["ssh"],
-                                    allowed=False,
-                                    reason="forbidden SCP download",
-                                )
-                                sys.exit(1)
-                        elif " -t " in self.conf["ssh"]:
-                            # case scp upload is allowed
-                            if self.conf["scp_upload"]:
-                                if "scpforce" in self.conf:
-                                    cmdsplit = self.conf["ssh"].split(" ")
-                                    scppath = os.path.realpath(cmdsplit[-1])
-                                    forcedpath = os.path.realpath(self.conf["scpforce"])
-                                    if scppath != forcedpath:
-                                        self.log.error(
-                                            f"SCP: forced SCP directory: {scppath}"
-                                        )
-                                        cmdsplit.pop(-1)
-                                        cmdsplit.append(forcedpath)
-                                        self.conf["ssh"] = " ".join(cmdsplit)
-                                self.log.error(f'SCP: PUT "{self.conf["ssh"]}"')
-                            # case scp upload is forbidden
-                            else:
-                                self.log.error(
-                                    f'SCP: upload forbidden: "{self.conf["ssh"]}"'
-                                )
-                                audit.log_command_event(
-                                    self.conf,
-                                    self.conf["ssh"],
-                                    allowed=False,
-                                    reason="forbidden SCP upload",
-                                )
-                                sys.exit(1)
+                        action = "GET" if scp_requests[0].direction == "download" else "PUT"
+                        self.log.error(f'SCP: {action} "{self.conf["ssh"]}"')
                         _validate_ssh_command()
                         retcode = _execute_trusted_ssh_protocol(trusted_protocol=False)
                         self.log.error("SCP disconnect")
@@ -270,10 +285,13 @@ class ShellCmd(cmd.Cmd, object):
                     self.ssh_warn("command over SSH", self.conf["ssh"])
             else:
                 # case of local shell escapes (e.g. pager/editor invoking
-                # the login shell with -c). Validate against normal policy.
+                # a shell with -c). Validate against normal policy.
                 self.conf["ssh"] = utils.get_aliases(
                     self.conf["ssh"], _aliases_for_ssh_command()
                 )
+                # "ssh -t" requests a terminal, and also ends up here.
+                if "SSH_CLIENT" in os.environ:
+                    _enforce_transfer_policy(self.conf["allowed"])
                 ret_check_secure, self.conf = sec.check_secure(
                     self.conf["ssh"],
                     self.conf,
@@ -299,13 +317,13 @@ class ShellCmd(cmd.Cmd, object):
                 sys.exit(retcode)
             return retcode
 
-    def ssh_warn(self, message, command="", key=""):
+    def ssh_warn(self, message, command="", key="", reason=None):
         """log and warn if forbidden action over SSH"""
         audit.log_command_event(
             self.conf,
             command,
             allowed=False,
-            reason=f"forbidden over SSH: {message}",
+            reason=reason or f"forbidden over SSH: {message}",
         )
         if key == "scp":
             self.log.critical(
@@ -327,15 +345,34 @@ class ShellCmd(cmd.Cmd, object):
 
     def run_script_mode(self, script):
         """Process commands from a script."""
+        partial_line = ""
         with open(script, "r") as script_file:
             for line in script_file:
-                line = line.strip()
-                if line:
-                    line = self.precmd(line)
-                    stop = self.onecmd(line)
-                    stop = self.postcmd(stop, line)
-                    if stop:
-                        sys.exit(1)
+                line = partial_line + line.rstrip("\r\n")
+                reason = utils.continuation(line)
+                if reason:
+                    # As at the prompt, the command goes on with the next line.
+                    partial_line = line[:-1] if reason == "backslash" else line
+                    continue
+                partial_line = ""
+                self._run_script_line(line)
+        if utils.continuation(partial_line):
+            self._report_open_quote()
+        else:
+            self._run_script_line(partial_line)
+        sys.exit(self.retcode)
+
+    def _run_script_line(self, line):
+        line = line.strip()
+        if line:
+            line = self.precmd(line)
+            stop = self.onecmd(line)
+            if self.postcmd(stop, line):
+                sys.exit(1)
+
+    def _report_open_quote(self):
+        self.stderr.write("lshell: unexpected end of input: missing quote\n")
+        self.retcode = 2
 
     def cmdloop(self, intro=None):
         """Repeatedly issue a prompt, accept input, parse an initial prefix
@@ -349,15 +386,7 @@ class ShellCmd(cmd.Cmd, object):
 
         self.preloop()
         if self.use_rawinput and self.completekey:
-            try:
-                readline.read_history_file(self.conf["history_file"])
-            except IOError:
-                # if history file does not exist
-                try:
-                    open(self.conf["history_file"], "w").close()
-                    readline.read_history_file(self.conf["history_file"])
-                except IOError:
-                    pass
+            self._read_history()
             readline.set_history_length(self.conf["history_size"])
             readline.set_completer_delims(
                 readline.get_completer_delims().replace("-", "")
@@ -381,6 +410,7 @@ class ShellCmd(cmd.Cmd, object):
                 try:
                     # Check background jobs after each command
                     builtincmd.check_background_jobs()
+                    end_of_input = False
                     if self.cmdqueue:
                         line = self.cmdqueue.pop(0)
                     else:
@@ -389,6 +419,7 @@ class ShellCmd(cmd.Cmd, object):
                                 line = input(self.conf["promptprint"])
                             except EOFError:
                                 line = "EOF"
+                                end_of_input = True
                             except KeyboardInterrupt:
                                 self.stdout.write("\n")
                                 if partial_line:
@@ -403,27 +434,30 @@ class ShellCmd(cmd.Cmd, object):
                             line = self.stdin.readline()
                             if not line:
                                 line = "EOF"
+                                end_of_input = True
                             else:
                                 # chop \n
                                 line = line[:-1]
-                        if len(line) > 1 and line.startswith("\\"):
-                            # implying previous partial line
-                            line = line[:1].replace("\\", "", 1)
-                        if partial_line:
+                        self.end_of_input = end_of_input
+                        # Only a terminal can give more input after Ctrl+D.
+                        self.input_ended = end_of_input and not self.stdin.isatty()
+                        if end_of_input and partial_line:
+                            # Nothing can complete the line any more.
+                            line = partial_line
+                            if utils.continuation(line):
+                                self._report_open_quote()
+                                line = ""
+                        else:
                             line = partial_line + line
-                        if line.endswith("\\"):
-                            # continuation character. First partial line.
-                            # We shall expect the command to continue in
-                            # a new line. Change to bash like PS2 prompt to
-                            # indicate this continuation to the user
-                            partial_line = line.strip("\\")
-                            self.conf["promptprint"] = self.prompt2  # switching to PS2
-                            continue
-                        elif line.count('"') % 2 != 0 or line.count("'") % 2 != 0:
-                            # unclosed quotes detected
-                            partial_line = line
-                            self.conf["promptprint"] = self.prompt2  # switching to PS2
-                            continue
+                            reason = utils.continuation(line)
+                            if reason:
+                                # Expect the rest of the command on the next line,
+                                # and show it with a bash like PS2 prompt.
+                                partial_line = (
+                                    line[:-1] if reason == "backslash" else line
+                                )
+                                self.conf["promptprint"] = self.prompt2
+                                continue
                         partial_line = ""
                         self.conf["promptprint"] = utils.updateprompt(
                             os.getcwd(), self.conf
@@ -451,12 +485,42 @@ class ShellCmd(cmd.Cmd, object):
                     readline.set_completer(self.old_completer)
                 except ImportError:
                     pass
+            self._write_history()
+
+    def _history_path(self):
+        """Return the file to open, or None when a user made it a forbidden link."""
+        path = configured_files.resolve(self.conf["history_file"], self.conf)
+        if path is None:
+            self.log.error(
+                f"WARN: history file {self.conf['history_file']} is a link to a "
+                "forbidden path\n"
+            )
+        return path
+
+    def _read_history(self):
+        path = self._history_path()
+        if path is None:
+            return
+        try:
+            readline.read_history_file(path)
+        except IOError:
+            # if history file does not exist
             try:
-                readline.write_history_file(self.conf["history_file"])
+                open(path, "w").close()
+                readline.read_history_file(path)
             except IOError:
-                self.log.error(
-                    f"WARN: couldn't write history to file {self.conf['history_file']}\n"
-                )
+                pass
+
+    def _write_history(self):
+        path = self._history_path()
+        if path is None:
+            return
+        try:
+            readline.write_history_file(path)
+        except IOError:
+            self.log.error(
+                f"WARN: couldn't write history to file {self.conf['history_file']}\n"
+            )
 
     def complete(self, text, state):
         """Return the next possible completion for 'text'.
@@ -464,10 +528,9 @@ class ShellCmd(cmd.Cmd, object):
         Otherwise try to call complete_<command> to get list of completions.
         """
         if state == 0:
-            origline = readline.get_line_buffer()
-            line = origline.lstrip()
-            # in case '|', ';', '&' used, take last part of line to complete
-            line = re.split(r"&|\||;", line)[-1].lstrip()
+            # Only what is before the cursor matters.
+            origline = readline.get_line_buffer()[: readline.get_endidx()]
+            line = completion.last_command(origline)
             stripped = len(origline) - len(line)
             begidx = readline.get_begidx() - stripped
             endidx = readline.get_endidx() - stripped
@@ -519,8 +582,7 @@ class ShellCmd(cmd.Cmd, object):
         """This method overrides the original default method.
         It was originally used to warn when an unknown command was entered
         (e.g. *** Unknown syntax: blabla).
-        It has been implemented in the __getattr__ method.
-        So it has no use here. Its output is now empty.
+        run_line() reports it, so its output is now empty.
         """
         self.stdout.write("")
 
@@ -528,32 +590,43 @@ class ShellCmd(cmd.Cmd, object):
         """Override the original completenames method."""
         return completion.completenames(self.conf, text, line, *ignored)
 
+    def parseline(self, line):
+        """Do not give a special meaning to "!", as there is no do_shell()."""
+        if line.strip().startswith("!"):
+            return "", "", line.strip()
+        return super().parseline(line)
+
     def onecmd(self, line):
-        """This method overrides the original onecmd method, to put the cmd,
-        arg and line variables in class global variables: self.g_cmd,
-        self.g_arg and self.g_line.
-        Those variables are then used by the __getattr__ method
+        """Run one command line.
+
+        Lines that only contain a command of the session itself call its do_*()
+        method. The policy engine takes care of all the others.
         """
         cmd, arg, line = self.parseline(line)
-        self.g_cmd, self.g_arg, self.g_line = [cmd, arg, line]
+        self.current_command = cmd
         if not line:
             return self.emptyline()
-        if cmd is None or cmd == "":
-            stripped = line.lstrip()
+        if not cmd:
             # Keep comment/shebang lines ignored (script compatibility),
             # but validate tokenization failures such as leading operators.
-            if stripped and not stripped.startswith("#"):
-                try:
-                    getattr(self, "do___lshell_dispatch")
-                except AttributeError:
-                    pass
-            return self.default(line)
+            if not line.startswith("#"):
+                self.run_line(line)
+            return None
         self.lastcmd = line
-        try:
-            func = getattr(self, "do_" + cmd)
-        except AttributeError:
-            return self.default(line)
-        return func(arg)
+        if cmd == "quit" and arg:
+            cmd, line = "exit", f"exit {arg}"
+        # The engine runs the rest of "help && ls" and expands "exit $?". The
+        # argument of lshow is a command line, unless its output is piped.
+        needs_engine = arg and cmd in ("exit", "help")
+        needs_engine = needs_engine or (cmd == "lshow" and arg.startswith("|"))
+        # Without the end of the input, "EOF" is only a word that was typed.
+        needs_engine = needs_engine or (cmd == "EOF" and not self.end_of_input)
+        if hasattr(self, f"do_{cmd}") and not needs_engine:
+            # The return value is an exit status: only do_exit() ends the session.
+            self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
+        else:
+            self.run_line(line)
+        return None
 
     def emptyline(self):
         """This method overrides the original emptyline method, so it doesn't
@@ -601,42 +674,61 @@ class ShellCmd(cmd.Cmd, object):
             return 0
         return 0 if decision["allowed"] else 2
 
-    def do_policy_show(self, arg=None):
-        """Compatibility shim for legacy internal command name."""
-        return self.do_lshow(arg)
+    def exit_status(self, arg):
+        """Return the status given to exit, or the one of the last command.
+
+        Return None when there are too many arguments.
+        """
+        try:
+            words = shlex.split(arg or "")
+        except ValueError:
+            words = [arg]
+        if not words:
+            return self.retcode
+        if not re.fullmatch(r"[+-]?[0-9]+", words[0]):
+            self.stderr.write(f"lshell: exit: {words[0]}: numeric argument required\n")
+            return 2
+        if len(words) > 1:
+            self.stderr.write("lshell: exit: too many arguments\n")
+            return None
+        return int(words[0]) & 255
 
     def do_exit(self, arg=None):
-        """This method overrides the original do_exit method."""
+        """End the session, and return a status when it goes on."""
+        status = self.exit_status(arg)
+        if status is None:
+            return 1
+
         # Check for background jobs
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
-            active_jobs = []
-            for job_id, job in enumerate(builtincmd.BACKGROUND_JOBS, start=1):
-                if job.poll() is None:
-                    active_jobs.append((job_id, job))
+            active_jobs = [
+                job for job in builtincmd.BACKGROUND_JOBS if builtincmd._job_is_running(job)
+            ]
 
             if active_jobs and self.kill_jobs_at_exit:
-                for job_id, job in active_jobs:
-                    try:
-                        os.killpg(os.getpgid(job.pid), signal.SIGKILL)
-                        builtincmd.BACKGROUND_JOBS.pop(job_id - 1)
-                    except Exception as exception:
-                        print(f"Failed to stop job [{job.pid}]: {exception}")
+                for job in active_jobs:
+                    builtincmd._signal_job(job, signal.SIGKILL)
+                    builtincmd.BACKGROUND_JOBS.remove(job)
             else:
-                # Warn the user and list the stopped jobs
+                # Warn the user
+                stopped = any(map(jobcontrol.is_stopped, active_jobs))
                 print(
-                    "There are stopped jobs. Use 'jobs' to list them or 'exit' "
+                    f"There are {'stopped' if stopped else 'running'} jobs. "
+                    "Use 'jobs' to list them or 'exit' "
                     "to stop them and exit shell."
                 )
                 self.kill_jobs_at_exit = True
-                return  # Return to the shell prompt instead of exiting
+                # Return to the shell prompt instead of exiting
+                return self.retcode
 
         # Proceed with exit if no active jobs or after stopping them
-        if self.g_cmd == "EOF":
+        if self.current_command == "EOF":
             self.stdout.write("\n")
 
-        if self.conf["disable_exit"] != 1:
-            sys.exit(0)
+        if self.conf["disable_exit"] != 1 or self.input_ended:
+            sys.exit(status)
+        return self.retcode
 
     def mytimer(self, timeout):
         """This function is kicks you out the the lshell after

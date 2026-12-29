@@ -10,8 +10,6 @@ Unlike runtime loading, diagnostics raises ``ValueError`` on invalid config.
 
 import argparse
 import configparser
-import glob
-import grp
 import json
 import os
 import pwd
@@ -31,6 +29,7 @@ DISPLAY_KEY_ORDER = [
     "allowed_file_extensions",
     "forbidden",
     "sudo_commands",
+    "runtime_executor",
     "strict",
     "warning_counter",
     "path",
@@ -46,7 +45,6 @@ DISPLAY_KEY_ORDER = [
     "aliases",
     "messages",
     "winscp",
-    "policy_commands",
     "disable_exit",
     "timer",
     "history_size",
@@ -68,14 +66,14 @@ def _read_config_with_sources(configfile, include_dir):
     read_files = [configfile]
     include_files = []
     if include_dir:
-        include_files = glob.glob(f"{include_dir}*")
+        include_files = resolve.include_files(include_dir)
         read_files.extend(include_files)
-    parser.read(read_files)
+    resolve.read_files(parser, read_files)
 
     key_sources = {}
     for file_path in read_files:
         file_parser = configparser.ConfigParser(interpolation=None)
-        file_parser.read(file_path)
+        resolve.read_files(file_parser, file_path)
         for section in file_parser.sections():
             for key, _ in file_parser.items(section):
                 key_sources[(section, key)] = file_path
@@ -100,19 +98,16 @@ def _build_runtime_policy(conf_raw, username):
         "warning_counter",
         "overssh",
         "strict",
+        "runtime_executor",
         "aliases",
         "messages",
         "allowed_cmd_path",
         "winscp",
-        "policy_commands",
         "scp_upload",
         "scp_download",
     ]:
         try:
-            if len(conf_raw[item]) == 0:
-                policy[item] = ""
-            else:
-                policy[item] = _safe_eval(conf_raw[item], item)
+            policy[item] = _safe_eval(conf_raw[item], item)
         except KeyError:
             if item in [
                 "allowed",
@@ -125,12 +120,14 @@ def _build_runtime_policy(conf_raw, username):
                 policy[item] = []
             elif item in ["scp_upload", "scp_download"]:
                 policy[item] = 1
+            elif item in ["runtime_executor"]:
+                policy[item] = schema.RUNTIME_EXECUTOR_SHELLLESS
             elif item in ["aliases", "messages"]:
                 policy[item] = {}
-            elif item in ["policy_commands"]:
-                policy[item] = 1
             else:
                 policy[item] = 0
+
+    schema.validate_runtime_executor(policy["runtime_executor"])
 
     policy["username"] = username
 
@@ -148,10 +145,6 @@ def _build_runtime_policy(conf_raw, username):
         policy["path"][0] = policy["home_path"]
 
     policy["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
-    if policy.get("policy_commands") != 1:
-        policy["allowed"] = [
-            cmd for cmd in policy["allowed"] if cmd not in builtincmd.POLICY_COMMANDS
-        ]
     if policy["sudo_commands"]:
         policy["allowed"].append("sudo")
 
@@ -189,7 +182,7 @@ def _build_runtime_policy(conf_raw, username):
 def resolve_policy(configfile, username, groups):
     """Resolve effective policy and detailed merge trace for policy-show mode."""
     parser = configparser.ConfigParser(interpolation=None)
-    parser.read(configfile)
+    resolve.read_files(parser, configfile)
     if not parser.has_section("global"):
         raise ValueError("Config file missing [global] section")
 
@@ -235,8 +228,14 @@ def resolve_policy(configfile, username, groups):
                 f"Missing parameter '{required_key}' in [{username}] or [default]"
             )
 
+    warnings = [
+        schema.unknown_option_warning(section, key)
+        for section in ["global", *applied_sections]
+        for key in parser.options(section)
+    ]
     policy = _build_runtime_policy(conf_raw, username)
     return {
+        "warnings": [warning for warning in warnings if warning],
         "configfile": configfile,
         "include_files": include_files,
         "precedence_chain": precedence_chain,
@@ -262,6 +261,8 @@ def policy_command_decision(command_line, policy):
         mode="policy",
         check_current_dir=False,
     )
+    if decision.allowed:
+        decision = engine_authorizer.execution_denial(canonical, policy) or decision
     return {
         "allowed": decision.allowed,
         "reason": engine_reasons.to_policy_message(decision.reason),
@@ -289,18 +290,8 @@ def _resolve_user_groups(username, explicit_groups):
     except KeyError:
         return []
 
-    discovered = []
-    try:
-        primary_group = grp.getgrgid(user_entry.pw_gid).gr_name
-        discovered.append(primary_group)
-    except KeyError:
-        pass
-
-    for group_entry in grp.getgrall():
-        if username in group_entry.gr_mem and group_entry.gr_name not in discovered:
-            discovered.append(group_entry.gr_name)
-
-    return discovered
+    primary_gid = user_entry.pw_gid
+    return resolve.group_names(primary_gid, os.getgrouplist(username, primary_gid))
 
 
 def _format_section_label(section, username):
@@ -607,9 +598,12 @@ def main(argv):
         decision = None
         if command_line:
             decision = policy_command_decision(command_line, result["policy"])
-    except ValueError as exception:
+    except (OSError, ValueError) as exception:
         sys.stderr.write(f"lshell: {exception}\n")
         return 1
+
+    for warning in result["warnings"]:
+        sys.stderr.write(f"lshell: warning: {warning}\n")
 
     if args.json:
         payload = {

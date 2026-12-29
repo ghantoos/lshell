@@ -1,3 +1,17 @@
+lshell (0.12.0-1) UNRELEASED; urgency=medium
+
+  * New upstream release. It changes defaults and refuses some configurations
+    that were accepted before: read the "Breaking" entries of CHANGELOG.md.
+  * debian/control:
+    - Declare python3-setuptools and dh-python as build dependencies.
+    - Update to Standards-Version 4.7.2.
+    - Remove the old homepage.
+  * debian/watch: use version 4 and find the tags on GitHub.
+  * debian/pyversions: removed, as it was for Python 2.
+  * Give release candidates a version that sorts before the release.
+
+ -- Ignace Mouzannar <mouzannar@gmail.com>  Sun, 27 Dec 2026 12:00:00 +0000
+
 lshell (0.11.1rc2-1) UNRELEASED; urgency=medium
 
   * debian/watch:

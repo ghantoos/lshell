@@ -50,6 +50,8 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.
 - Runtime: Transfers refused by `scp_upload : 0` or `scp_download : 0` tell the user why.
+- Runtime: `winscp : 1` works with the WinSCP client. The login failed with "Error detecting variable containing return code of last command", and a refused command blocked the session.
+- Runtime: NUL characters in a command line are refused. They could end the session with an error.
 - Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
 - Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
 - Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.

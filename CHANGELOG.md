@@ -3,6 +3,31 @@
 Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)  
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
+### v0.11.2 (UNRELEASED)
+- Security: The `sudo_noexec.so` protection was always disabled in 0.11.0 and 0.11.1, so allowed commands such as `vim` could run any program. It works again. Thank you Dickson Wu (@DicksonWu654, SEAL & CertiK) for your help on this issue.
+- Breaking: As before 0.11.0, allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.
+- Security: Users allowed to run `scp` or `rsync` could use their options to run other programs as their own account, bypassing lshell's restrictions. Over SSH, only the commands sent by transfer clients are now accepted (`scp -t`, `scp -f`, `rsync --server`), with or without a terminal. Thank you Dickson Wu for reporting this.
+- Security: Over SSH, `rsync` only accepts the options that its clients send. `-s` (`--secluded-args`, `--protect-args`) is refused, because it hides the other arguments from `lshell`: users could read and write files outside `path`, or run other programs. Thank you Dickson Wu for reporting this.
+- Security: When `path` limits a user, `rsync` can no longer reach other files through links. It is started with `--confine-root`, and `-L`, `-K`, `-k`, `--copy-unsafe-links` and `--temp-dir` are refused. Thank you Dickson Wu for reporting this.
+- Security: When `path` limits a user and the `rsync` of the server does not have `--confine-root`, its verbose messages are turned off, because they could show the content of files outside `path`. An `rsync` filter can still show part of such a file, usually its first line: use an `rsync` that has `--confine-root`. Thank you Dickson Wu for reporting this.
+- Security: `sudo scp` and `sudo rsync` over SSH follow the same rules as `scp` and `rsync`.
+- Security: `scp_upload`, `scp_download` and `scpforce` now apply however the `scp` flags are written. Thank you Mahdi Amirimatin (@amirimatin) for reporting this and proposing a fix (#286).
+- Security: The path policy is applied to the arguments that commands really receive, once quotes, variables, `{a,b}` lists, `~` and wildcards are expanded. Files outside `path` could be read or written, even with the default configuration. Words that cannot be predicted, such as `$'...'`, are refused.
+- Security: The path policy also covers names of links and directories without a `/`, values of options (`--file=NAME`, `-xzfNAME`) and the files of redirections. Thank you Mahdi Amirimatin for reporting the first one and proposing a fix (#286).
+- Security: `LSHELL_ARGS` is no longer read, so users cannot replace the policy of an `lshell` started from their session. Thank you Mahdi Amirimatin for reporting this and proposing a fix (#286).
+- Security: Users can no longer set variables that change how `lshell` behaves or runs code, including `HOME`, `USER`, `LOGNAME`, `SHELL`, `SSH_CLIENT` and `PYTHON*`. This applies to assignments, `export`, `source` and `env_vars_files`. Thank you Mahdi Amirimatin for reporting this and proposing a fix (#286).
+- Security: In a pipeline, in the background or in a substitution, `jobs`, `source` and the other builtins of `lshell` no longer run the bash builtin with the same name, which could run any command.
+- Security: `allowed_shell_escape` only lifts the noexec restriction for the commands it lists, not for the other commands of the same pipeline.
+- Security: The history file and the files of `env_vars_files` are ignored when a user replaces them, or a directory above them, by a link that leaves the allowed paths. Links that belong to root still work.
+- Security: The sample configuration no longer allows `sudo more`, because `sudo` removes the noexec library and `more` can run other programs. Existing configurations are not modified: remove it from `sudo_commands`, or use the `NOEXEC:` tag in sudoers.
+- Security: Control characters are escaped in the text log, so a command can no longer add lines to it.
+- Breaking: `$SHELL -c` escapes only work with the default configuration file. Sessions started with another `--config` get `SHELL=/usr/bin/false`.
+- Breaking: Other `rsync` commands over SSH, such as `ssh host rsync --version`, must be listed in full in `overssh`.
+- Breaking: If your `rsync` client sends `-s`, add `--no-s`.
+- Breaking: When `path` limits a user and the `rsync` of the server does not have `--confine-root` (added in 3.5.0), `--files-from`, `--backup-dir`, `--link-dest`, `--copy-dest`, `--compare-dest`, `--no-implied-dirs` and `--no-relative` are refused.
+- Hardening: The `rsync-backup` and `deploy-minimal` profiles no longer allow `scp`/`rsync` in login sessions; transfers over SSH are unchanged. Existing configurations are not modified: remove `scp` and `rsync` from `allowed` if login sessions do not need them.
+- Hardening: `harden-init` warns when `sudo_noexec.so` is not found.
+
 ### v0.11.1 21/03/2026
 - Feature: Added `lshell setup-system` to provision logging paths/permissions and user/group wiring for deployments.
 - Feature: Added `lshell harden-init` with hardened templates (`sftp-only`, `rsync-backup`, `deploy-minimal`, `readonly-support`) plus `--dry-run`, scoped `[grp:*]`/`[user:*]`, and validation checks.

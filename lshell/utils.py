@@ -378,8 +378,12 @@ def _consume_env_var(text, start, support_advanced_braced=True):
     return None, 1
 
 
-def expand_vars_quoted(line, support_advanced_braced=True):
-    """Expand environment variables while preserving single-quoted literals."""
+def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
+    """Expand environment variables while preserving single-quoted literals.
+
+    With literal, "$" and backslashes in the values stay as they are when bash expands
+    the result: a value cannot name another variable.
+    """
     if not line:
         return line
 
@@ -421,6 +425,8 @@ def expand_vars_quoted(line, support_advanced_braced=True):
                 line, i, support_advanced_braced=support_advanced_braced
             )
             if replacement is not None:
+                if literal:
+                    replacement = re.sub(r"([$\\])", r"\\\1", replacement)
                 expanded.append(replacement)
                 i += consumed
                 continue
@@ -459,6 +465,46 @@ def _parse_command(command):
     args = split[position + 1 :]
     argument = " ".join(args)
     return executable, argument, split, assignments
+
+
+# lshell always allows these names and runs them itself. In a pipeline, in the background
+# or in a substitution, bash would run its own version: "source" and "jobs -x" can run
+# any command.
+_LSHELL_ONLY_BUILTINS = ("bg", "fg", "help", "history", "jobs", "source")
+
+
+def _bash_script(stages, conf):
+    """Return what bash has to run for the stages of a pipeline.
+
+    The noexec library is loaded by the commands, not by bash, which must start them.
+    The commands of allowed_shell_escape run without it.
+    """
+    library = (conf or {}).get("path_noexec")
+    escapes = set((conf or {}).get("allowed_shell_escape", []))
+    protected = [
+        bool(library) and _parse_command(stage)[0] not in escapes for stage in stages
+    ]
+    load = f"export LD_PRELOAD={shlex.quote(library)}" if library else ""
+
+    names = [name for name in variables.FORBIDDEN_ENVIRON if name != "LD_PRELOAD"]
+    setup = [
+        f"{name}() {{ echo 'lshell: {name}: not available here' >&2; return 126; }}"
+        for name in _LSHELL_ONLY_BUILTINS
+    ]
+    setup.append(f"readonly -f {' '.join(_LSHELL_ONLY_BUILTINS)}")
+    setup.append(f"readonly {' '.join(names)}")
+    if all(protected) and library:
+        setup.append(load)
+    if all(protected) or not any(protected):
+        setup.append("readonly LD_PRELOAD")
+        body = " | ".join(stages)
+    else:
+        body = " | ".join(
+            "{ " + (f"{load}; " if stage_protected else "") + f"readonly LD_PRELOAD\n{stage}\n}}"
+            for stage, stage_protected in zip(stages, protected)
+        )
+    # On one line, so that bash gives the same line number in every message.
+    return "; ".join(setup) + "\n" + body
 
 
 def _is_allowed_command(executable, command, conf):
@@ -512,7 +558,14 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
                 f"lshell: forbidden environment variable: {var}"
             )
     elif executable == "source":
-        retcode = builtincmd.cmd_source(argument)
+        # cmd_source expands the name once more: check the file that it opens.
+        path = os.path.expandvars(argument.strip().strip("'").strip('"'))
+        path = os.path.realpath(os.path.expanduser(path))
+        if sec.path_allowed(path, conf):
+            retcode = builtincmd.cmd_source(argument)
+        else:
+            _, shell_context.conf = sec.warn_count("path", path, conf)
+            retcode = 126
     elif executable == "fg":
         retcode = builtincmd.cmd_bg_fg(executable, argument)
     elif executable == "bg":
@@ -687,7 +740,7 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
         # Expand variables at execution time for each segment so assignment-only
         # commands earlier in a chain affect later commands (e.g. `A=1 && echo $A`).
         pipeline_parts = [
-            expand_vars_quoted(part, support_advanced_braced=False)
+            expand_vars_quoted(part, support_advanced_braced=False, literal=True)
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)
@@ -728,7 +781,7 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
         # This keeps assignment-prefix behavior aligned with `export` restrictions.
         for _executable_name, _argument, _split, assignments in parsed_parts:
             for var_name, _var_value in assignments:
-                if var_name in variables.FORBIDDEN_ENVIRON:
+                if variables.is_forbidden_environment_variable(var_name):
                     reason = f"forbidden environment variable assignment: {var_name}"
                     audit.set_decision_reason(shell_context.conf, reason)
                     audit.log_command_event(
@@ -846,15 +899,6 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
                     shell_context.log.critical(command_not_found_message)
                     return 127
 
-            extra_env = None
-            allowed_shell_escape = set(shell_context.conf.get("allowed_shell_escape", []))
-            uses_shell_escape = any(
-                executable_name in allowed_shell_escape
-                for (executable_name, _, _, _) in parsed_parts
-                if executable_name
-            )
-            if "path_noexec" in shell_context.conf and not uses_shell_escape:
-                extra_env = {"LD_PRELOAD": shell_context.conf["path_noexec"]}
             audit.log_command_event(
                 shell_context.conf,
                 full_command,
@@ -864,7 +908,7 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
             retcode = exec_cmd(
                 full_command,
                 background=background,
-                extra_env=extra_env,
+                stages=pipeline_parts,
                 conf=shell_context.conf,
                 log=shell_context.log,
             )
@@ -877,8 +921,11 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
     return retcode
 
 
-def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
-    """Execute a command exactly as entered, with support for backgrounding via Ctrl+Z."""
+def exec_cmd(cmd, background=False, stages=None, conf=None, log=None):
+    """Execute a command exactly as entered, with support for backgrounding via Ctrl+Z.
+
+    stages are the commands of the pipeline, when cmd has several.
+    """
     proc = None
     detached_session = True
     exec_env = dict(os.environ)
@@ -895,11 +942,12 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
                 + ", ".join(sorted(pending))
             )
             conf[logged_key] = sorted(already_logged.union(pending))
-    if extra_env:
-        exec_env.update(extra_env)
     # Prevent non-interactive shell startup file injection.
-    exec_env.pop("BASH_ENV", None)
-    exec_env.pop("ENV", None)
+    for name in list(exec_env):
+        if name in ("BASHOPTS", "BASH_ENV", "ENV", "SHELLOPTS") or name.startswith(
+            "BASH_FUNC_"
+        ):
+            del exec_env[name]
 
     class CtrlZException(Exception):
         """Custom exception to handle Ctrl+Z (SIGTSTP)."""
@@ -973,7 +1021,7 @@ def exec_cmd(cmd, background=False, extra_env=None, conf=None, log=None):
         # Register SIGTSTP (Ctrl+Z) and SIGCONT (resume) signal handlers
         signal.signal(signal.SIGTSTP, handle_sigtstp)
         signal.signal(signal.SIGCONT, handle_sigcont)
-        cmd_args = ["bash", "-c", cmd]
+        cmd_args = ["bash", "-c", _bash_script(stages or [cmd], conf)]
         try:
             split_cmd = shlex.split(cmd, posix=True)
         except ValueError:

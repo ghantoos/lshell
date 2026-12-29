@@ -1,0 +1,23 @@
+name: GitHub Release
+
+# `just release` pushes the tag of a version once the tests have passed on main. This
+# creates its GitHub release from the changelog. pypi-publish.yml publishes it on PyPI.
+on:
+  push:
+    tags:
+    - "[0-9]*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create the GitHub release
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Create the release from the changelog
+      run: scripts/release/publish.sh "$GITHUB_REF_NAME"
+      env:
+        GH_TOKEN: ${{ github.token }}

@@ -230,6 +230,10 @@ a list of the allowed commands that are permitted to execute other programs
 allowed. Warning: do not put here any command that can execute arbitrary
 commands (e.g. find, vim, xargs).
 
+Commands that need to run other programs fail with "Permission denied" unless
+they are listed here. For git over SSH, list 'git-upload-pack' and
+\'git-receive-pack'.
+
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
 .TP
@@ -252,6 +256,10 @@ set environment variables (optional)
 .TP
 .I env_vars_files
 specify a list of files containing environment variables (optional)
+
+Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
+HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
+\fBexport\fR and assignments.
 .TP
 .I forbidden
 a list of forbidden characters or commands
@@ -327,6 +335,12 @@ password of specific user (default is empty)
 .I path
 list of path to restrict the user geographically. It is possible to use \
 wildcards (e.g. '/var/log/ap*').
+
+lshell checks the paths given to a command, not the files that the command opens
+by itself. Do not allow commands that read file names from a script, a list or
+another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
+these directories. Recursive commands can also follow symbolic links (e.g.
+\'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
 .I prompt
 set the user's prompt format (default: username)
@@ -415,6 +429,26 @@ LShell supports prompt customization using the \fB$LPS1\fR environment variable,
 .I overssh
 list of command allowed to execute over ssh (e.g. rsync, rdiff-backup, scp, \
 etc.)
+
+For scp and rsync, only the commands sent by transfer clients are accepted
+(\fBscp -t\fR, \fBscp -f\fR and \fBrsync --server\fR). To allow another rsync
+command, list it in full, e.g. 'rsync --version'.
+
+Only the rsync options that clients send are accepted. \fB\-s\fR
+(\fB\-\-secluded\-args\fR, \fB\-\-protect\-args\fR) is refused, because it hides the other
+arguments: if a client sends it, add \fB\-\-no\-s\fR.
+
+When \fIpath\fR limits the user, rsync is started with \fB\-\-confine\-root\fR, and
+\fB\-L\fR, \fB\-K\fR, \fB\-k\fR, \fB\-\-copy\-unsafe\-links\fR and \fB\-\-temp\-dir\fR are refused.
+If the rsync of the server does not have \fB\-\-confine\-root\fR (added in 3.5.0),
+\fB\-\-files\-from\fR, \fB\-\-backup\-dir\fR, \fB\-\-link\-dest\fR, \fB\-\-copy\-dest\fR,
+\fB\-\-compare\-dest\fR, \fB\-\-no\-implied\-dirs\fR and \fB\-\-no\-relative\fR are refused too,
+and its verbose messages are turned off.
+
+Without \fB\-\-confine\-root\fR, a user can still see part of a file outside \fIpath\fR, usually
+its first line, with an rsync filter that reads it through a link. When \fIpath\fR is set, use
+an rsync that has this option: many distributions include it in their security updates of older
+versions. To check, run 'rsync --help'.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0
@@ -440,6 +474,15 @@ a list of the allowed commands that can be used with sudo(8). If set to \
 
 It is possible to use the -u sudo flag in order to run a command as a \
 different user than the default root.
+
+Warning: sudo(8) removes the noexec library from the environment, so lshell cannot
+stop these commands from running other programs as root. Do not list pagers, editors
+or commands such as find(1), or use the NOEXEC tag of sudo in sudoers(5):
+.RS
+.nf
+alice ALL = (root) NOEXEC: /usr/bin/more
+.fi
+.RE
 .TP
 .I timer
 a value in seconds for the session timer

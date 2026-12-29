@@ -66,10 +66,9 @@ def complete_change_dir(conf, text, line, begidx, endidx):
     directory = os.path.normpath(directory)
 
     # check path security
-    ret_check_path, conf = sec.check_path(directory, conf, completion=1)
 
     # if path is secure, list subdirectories and files
-    if ret_check_path == 0:
+    if sec.path_allowed(os.path.realpath(directory), conf):
         for instance in os.listdir(directory):
             if os.path.isdir(os.path.join(directory, instance)):
                 if instance.startswith(text):
@@ -130,8 +129,7 @@ def complete_list_dir(conf, text, line, begidx, endidx):
     if not os.path.isdir(directory):
         return []
 
-    ret_check_path, conf = sec.check_path(directory, conf, completion=1)
-    if ret_check_path == 0:
+    if sec.path_allowed(os.path.realpath(directory), conf):
         # if path is secure, list subdirectories and files
         list_dir = os.listdir(directory)
         for instance in list_dir:

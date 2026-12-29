@@ -7,6 +7,7 @@ from getpass import getuser
 import string
 import re
 import getopt
+import shutil
 import logging
 import grp
 import time
@@ -20,6 +21,7 @@ from lshell import variables
 from lshell import builtincmd
 from lshell import configschema
 from lshell import audit
+from lshell import configured_files
 from lshell import containment
 
 
@@ -32,19 +34,26 @@ class CheckConfig:
         probe_env["LD_PRELOAD"] = path_noexec
         probe_env.pop("BASH_ENV", None)
         probe_env.pop("ENV", None)
+        true_binary = shutil.which("true")
+        env_binary = shutil.which("env")
+        if not true_binary or not env_binary:
+            return False
 
-        try:
-            probe = subprocess.run(
-                ["bash", "-c", "/usr/bin/true"],
+        def probe(*command):
+            return subprocess.run(
+                list(command),
                 env=probe_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
-            )
+            ).returncode
+
+        try:
+            # Commands must still start with the library, but not run other ones. The
+            # dynamic loader ignores a file that is not a library.
+            return probe(true_binary) == 0 and probe(env_binary, true_binary) != 0
         except OSError:
             return False
-
-        return probe.returncode == 0
 
     def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
         """Force the calling of the methods below"""
@@ -123,13 +132,6 @@ class CheckConfig:
             if option in ["--version"]:
                 utils.version()
 
-        # put the expanded path of configfile and logpath (if exists) in
-        # LSHELL_ARGS environment variable
-        args = ["--config", conf["configfile"]]
-        if "logpath" in conf:
-            args += ["--log", conf["logpath"]]
-        os.environ["LSHELL_ARGS"] = str(args)
-
         # if lshell is invoked using shh autorized_keys file e.g.
         # command="/usr/bin/lshell", ssh-dss ....
         if "SSH_ORIGINAL_COMMAND" in os.environ:
@@ -147,6 +149,12 @@ class CheckConfig:
         # Check paths to files that contain env vars
         if "env_vars_files" in self.conf:
             for envfile in self.conf["env_vars_files"]:
+                path = os.path.expanduser(os.path.expandvars(envfile))
+                if configured_files.resolve(path, self.conf) is None:
+                    self.stderr.write(
+                        f"lshell: env_vars_files: {path} is a link to a forbidden path\n"
+                    )
+                    continue
                 builtincmd.cmd_source(envfile)
 
     def check_config_file(self, file):
@@ -239,8 +247,8 @@ class CheckConfig:
             formatter = audit.EcsJsonFormatter()
             syslogformatter = audit.EcsJsonFormatter()
         else:
-            formatter = logging.Formatter(f"%(asctime)s ({getuser()}): %(message)s")
-            syslogformatter = logging.Formatter(
+            formatter = audit.TextFormatter(f"%(asctime)s ({getuser()}): %(message)s")
+            syslogformatter = audit.TextFormatter(
                 f"{logname}[{os.getpid()}]: {getuser()}: %(message)s"
             )
 
@@ -801,21 +809,6 @@ class CheckConfig:
 
     def set_noexec(self):
         """This method checks the existence of the sudo_noexec library."""
-        # list of standard sudo_noexec.so file location
-        possible_lib = [
-            "/lib/sudo_noexec.so",
-            "/usr/lib/sudo_noexec.so",
-            "/usr/lib/sudo/sudo_noexec.so",
-            "/usr/libexec/sudo_noexec.so",
-            "/usr/libexec/sudo/sudo_noexec.so",
-            "/usr/local/lib/sudo_noexec.so",
-            "/usr/local/lib/sudo/sudo_noexec.so",
-            "/usr/local/libexec/sudo_noexec.so",
-            "/usr/local/libexec/sudo/sudo_noexec.so",
-            "/usr/pkg/libexec/sudo_noexec.so",
-            "/lib64/sudo_noexec.so",
-            "/usr/lib64/sudo/sudo_noexec.so",
-        ]
 
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:
@@ -834,7 +827,7 @@ class CheckConfig:
                 sys.exit(2)
         else:
             # go through the list of standard lib locations
-            for path_lib in possible_lib:
+            for path_lib in variables.NOEXEC_LIBRARIES:
                 if os.path.exists(path_lib):
                     self.conf["path_noexec"] = path_lib
                     break

@@ -21,7 +21,9 @@ class _DummyShell:
 class TestCliArgs(unittest.TestCase):
     """Validate CLI argument parsing from environment variables."""
 
-    def _run_main_and_capture_args(self, env_value):
+    shell = None
+
+    def _run_main_and_capture_args(self, env_value, default_config="/etc/lshell.conf"):
         captured = {}
 
         class _DummyCheckConfig:
@@ -30,35 +32,36 @@ class TestCliArgs(unittest.TestCase):
 
             def returnconf(self):
                 """Return the minimal config expected by cli.main()."""
-                return {"logpath": MagicMock()}
+                return {"logpath": MagicMock(), "configfile": "/tmp/lshell.conf"}
 
         env_patch = {}
         if env_value is not None:
             env_patch["LSHELL_ARGS"] = env_value
 
-        with patch.dict(os.environ, env_patch, clear=False):
+        with patch.dict(os.environ, env_patch, clear=False), patch(
+            "lshell.cli.variables.configfile", default_config
+        ):
             with patch("lshell.cli.CheckConfig", _DummyCheckConfig):
                 with patch("lshell.cli.ShellCmd", _DummyShell):
                     with patch("lshell.cli.sys.argv", ["lshell", "--quiet=1"]):
                         with patch("lshell.cli.sys.exit", side_effect=SystemExit):
                             with self.assertRaises(SystemExit):
                                 cli.main()
+            captured["shell"] = os.environ["SHELL"]
 
+        self.shell = captured["shell"]
         return captured["args"]
 
-    def test_main_appends_valid_lshell_args_from_env(self):
-        """Append safely parsed list arguments from LSHELL_ARGS env var."""
-        args = self._run_main_and_capture_args("['--config', '/tmp/lshell.conf']")
-        self.assertEqual(args, ["--quiet=1", "--config", "/tmp/lshell.conf"])
+    def test_shell_escape_needs_the_default_config(self):
+        """A child lshell only reads the default configuration file."""
+        self._run_main_and_capture_args(None, default_config="/tmp/lshell.conf")
+        self.assertEqual(os.path.basename(self.shell), "lshell")
+        self._run_main_and_capture_args(None, default_config="/etc/lshell.conf")
+        self.assertEqual(self.shell, "/usr/bin/false")
 
-    def test_main_ignores_invalid_or_unsafe_lshell_args_env(self):
-        """Ignore malformed, non-sequence, or non-string entries in LSHELL_ARGS."""
-        invalid_values = [
-            "__import__('os').system('id')",
-            "'--config'",
-            "['--config', 123]",
-        ]
-        for value in invalid_values:
+    def test_main_ignores_lshell_args_from_env(self):
+        """Users control the environment, so it must not carry options."""
+        for value in ("['--config', '/tmp/lshell.conf']", "['--allowed', 'all']", "x"):
             with self.subTest(value=value):
                 args = self._run_main_and_capture_args(value)
                 self.assertEqual(args, ["--quiet=1"])

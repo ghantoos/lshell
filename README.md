@@ -38,10 +38,25 @@ pip uninstall limited-shell
 
 ## Branch and release workflow
 
-- `main`: stable release branch. Tag stable versions from this branch (for example `1.2.3`).
-- `pre-release`: integration branch for tested features before release. Tag release candidates from this branch (for example `1.2.4rc1`).
+- `main`: stable release branch. Every final version is released from this branch (for example `1.2.3`).
+- `pre-release`: integration branch for tested features before release. A release candidate (for example `1.2.4rc1`) is published when the version changes on this branch.
+- After each release, merge `main` back into `pre-release`.
 - PyPI publishing uses one project ([limited-shell](https://pypi.org/project/limited-shell/)) and accepts both stable and `rc` versions.
 - CI (`lshell-tests`) runs on pushes and PRs targeting both `main` and `pre-release`.
+
+To release a version, run one of these commands on `main`. The number is counted from the last release:
+
+```mermaid
+flowchart LR
+  L(["Last release<br/>0.11.1"])
+  L -->|"just release-minor"| A["0.11.2<br/>fixes only"]
+  L -->|"just release"| N["0.12.0<br/>new features"]
+  L -->|"just release-major"| C["1.0.0<br/>a major change"]
+  classDef main fill:#0b5d4d,stroke:#0b5d4d,color:#ffffff
+  class A,N,C main
+```
+
+Each step is described in [RELEASING.md](https://github.com/ghantoos/lshell/blob/main/RELEASING.md).
 
 ## Quick start
 
@@ -179,6 +194,7 @@ Operational notes:
 
 - Prefer an explicit `allowed` allow-list instead of `'all'`.
 - Keep `allowed_shell_escape` short and audit every entry. Never add tools that execute arbitrary commands (for example `find`, `vim`, `xargs`).
+- Keep `sudo_commands` short too. `sudo` removes the noexec library, so a pager or an editor listed there can run any program as root. Use the `NOEXEC:` tag in sudoers for such commands.
 - Use `allowed_file_extensions` when users are expected to work with a known set of file types.
 - Keep `warning_counter` enabled (avoid `-1` unless you intentionally want warning-only behavior).
 - Use `policy-show` during reviews to validate effective policy before assigning it to users.

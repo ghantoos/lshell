@@ -458,7 +458,7 @@ class TestAttackSurfacePart2(unittest.TestCase):
         mock_exec.assert_called_once_with(
             "/usr/libexec/sftp-server",
             background=False,
-            extra_env=unittest.mock.ANY,
+            stages=["/usr/libexec/sftp-server"],
             conf=unittest.mock.ANY,
             log=unittest.mock.ANY,
         )

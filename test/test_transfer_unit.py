@@ -12,7 +12,7 @@ from test.support import LshellTestCase
 from lshell import hardeninit
 from lshell.config.runtime import CheckConfig
 from lshell.shellcmd import ShellCmd
-from lshell.transfer import TransferError, check_transfer_commands
+from lshell.transfer import TransferError, _rsync_can_confine, check_transfer_commands
 
 TOPDIR = f"{os.path.dirname(os.path.realpath(__file__))}/../"
 CONFIG = f"{TOPDIR}/test/testfiles/test.conf"
@@ -52,6 +52,8 @@ class TestTransferCommands(unittest.TestCase):
             "'scp' -S ./x a h:b",
             "scp -oProxyCommand=x a h:b",
             "scp -t -S ./x a",
+            "scp -tS a",
+            "scp -f a -S./x",
             "scp -f",
             "scp -tf a",
             "scp -t a -f b",
@@ -107,6 +109,7 @@ class TestTransferCommands(unittest.TestCase):
         for command in (
             "rsync --version",
             "rsync -a a b",
+            "rsync -r -r . a",
             "rsync -e ./x a h:b",
             "rsync --rsh=./x a h:b",
             "RSYNC_RSH=./x rsync a h:b",
@@ -181,6 +184,19 @@ class TestTransferCommands(unittest.TestCase):
                 "mkdir -p 'a  b' && rsync --server -r . a; rsync --server -r . a", RSYNC
             )[1],
             "mkdir -p 'a  b' && rsync --server -r -- . a; rsync --server -r -- . a",
+        )
+
+    def test_same_text_before_the_command(self):
+        """The rsync that runs is rewritten, not a copy of its text."""
+        command, secured = "rsync --server -r . a", "rsync --server -r -- . a"
+        for before in (f"echo {command} && ", f"echo '{command}'; ", f"scp -t '{command}' && "):
+            with self.subTest(before=before):
+                self.assertEqual(
+                    check_transfer_commands(before + command, RSYNC)[1], before + secured
+                )
+        self.assertEqual(
+            check_transfer_commands(f"rsync --server -r . '{command}' && {command}", RSYNC)[1],
+            f"rsync --server -r -- . '{command}' && {secured}",
         )
 
     def test_rsync_command_listed_in_full_is_accepted(self):
@@ -279,6 +295,20 @@ class TestRsyncPathPolicy(unittest.TestCase):
                     self._check(f"{command} . {self.root}"),
                     f"rsync --server {command} --no-v -- . {self.root}",
                 )
+
+    def test_confine_root_is_detected(self):
+        """lshell asks the rsync of the server."""
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text, expected in (
+                ("new", "--confine-root=DIR", True),
+                ("old", "--copy-links", False),
+            ):
+                program = os.path.join(directory, name)
+                with open(program, "w", encoding="utf-8") as handle:
+                    handle.write(f"#!/bin/sh\necho ' {text}'\n")
+                os.chmod(program, 0o755)
+                self.assertEqual(_rsync_can_confine(program), expected)
+            self.assertFalse(_rsync_can_confine(os.path.join(directory, "missing")))
 
 
 class TestTransferPolicyOverSsh(unittest.TestCase):
@@ -385,6 +415,9 @@ class TestTransferPolicyOverSsh(unittest.TestCase):
                 self.assertEqual(
                     self._run("scp -pt '/a b'", [f"--scpforce='{TOPDIR}'"], tty),
                     (0, f"scp -pt {forced}"),
+                )
+                self.assertEqual(
+                    self._run("ls && scp -t a", [f"--scpforce='{TOPDIR}'"], tty), (1, None)
                 )
 
 

@@ -120,7 +120,7 @@ pkg-deb-install-debian: require-docker
 pkg-previous-release:
     rm -rf build/previous
     mkdir -p build/previous
-    git archive 0.11.1 | tar -x -C build/previous
+    git archive 0.11.2 | tar -x -C build/previous
 
 # Upgrade from the previous release to the built Debian package, then remove it
 [private]
@@ -265,3 +265,15 @@ test-all: require-docker
     ./scripts/test-all.sh "{{compose}}"
     just test-fuzz-security-parser
     just test-ssh-e2e
+
+# Release the next version (0.11.1 -> 0.12.0), from main, with its section of CHANGELOG.md
+release:
+    ./scripts/release/release.sh
+
+# Same, for a fix release (0.11.1 -> 0.11.2)
+release-minor:
+    ./scripts/release/release.sh minor
+
+# Same, for a major release (0.11.1 -> 1.0.0)
+release-major:
+    ./scripts/release/release.sh major

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from lshell import variables
+from lshell import utils, variables
 
 TOPDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 LSHELL = f"{TOPDIR}/bin/lshell"
@@ -73,6 +73,7 @@ class TestPaths(RestrictionTestCase):
         """Every spelling of a forbidden file is refused."""
         os.symlink(self.secret, os.path.join(self.home, "link"))
         os.symlink(self.secret, os.path.join(self.home, ".hidden"))
+        os.symlink(f"{self.secret}/file", os.path.join(self.home, "key"))
         for commands in (
             "cat ../secret/file",
             "mkdir '$X'\nX=a/b/c/d\ncat '$X/../../secret/file'",
@@ -86,6 +87,9 @@ class TestPaths(RestrictionTestCase):
             "export BASHOPTS=dotglob\ncat *idden/file",
             f"grep --file={self.secret}/file link",
             f"grep -hf{self.secret}/file own",
+            "grep --file=key own",
+            "grep -fkey own",
+            "grep -hfkey own",
         ):
             with self.subTest(commands=commands):
                 self.write(os.path.join(self.home, "own"), "SECRET\n")
@@ -96,6 +100,13 @@ class TestPaths(RestrictionTestCase):
                     path = os.path.join(self.home, name)
                     if os.path.isdir(path) and not os.path.islink(path):
                         shutil.rmtree(path)
+
+    def test_value_that_names_a_variable(self):
+        """bash must not expand it once more, after the check."""
+        os.symlink(f"{self.secret}/file", os.path.join(self.home, "key"))
+        output = self.run_lshell("export X=key\nexport A='$X'\ncat $A")
+        self.assertNotIn("SECRET", output)
+        self.assertIn("$X", output)
 
     def test_bare_name_of_a_link(self):
         """It does not look like a path, but it leads to one."""
@@ -137,10 +148,39 @@ class TestPaths(RestrictionTestCase):
 
     def test_history_file(self):
         """A link in its place must not be read nor overwritten."""
+        # Without a line break at the end, writing the same history changes the file.
+        self.write(f"{self.secret}/file", "SECRET")
         os.symlink(f"{self.secret}/file", os.path.join(self.home, ".lhistory"))
-        self.assertNotIn("SECRET", self.run_lshell("history"))
-        with open(f"{self.secret}/file", encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), "SECRET\n")
+        for commands in ("", "history"):
+            with self.subTest(commands=commands):
+                self.assertNotIn("SECRET", self.run_lshell(commands))
+                with open(f"{self.secret}/file", encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), "SECRET")
+
+    def test_environment_files(self):
+        """Files of env_vars_files and source must not be read through a link."""
+        self.write(f"{self.secret}/env", "export LEAK=SECRET\n")
+        self.write(f"{self.home}/env", "export OWN=mine\n")
+        os.symlink(f"{self.secret}/env", f"{self.home}/link")
+        os.symlink(self.secret, f"{self.home}/folder")
+        for name, refused in (("link", True), ("folder/env", True), ("env", False)):
+            with self.subTest(name=name):
+                output = self.run_lshell(
+                    'echo "$LEAK $OWN"', env_vars_files=f"['{self.home}/{name}']"
+                )
+                self.assertNotIn("SECRET", output)
+                self.assertEqual("link to a forbidden path" in output, refused)
+                self.assertEqual("mine" in output, not refused)
+        for command in (
+            "source link",
+            f"source {self.secret}/env",
+            "export X=link\nsource '$X'",
+        ):
+            with self.subTest(command=command):
+                output = self.run_lshell(f'{command}\necho "$LEAK"')
+                self.assertNotIn("SECRET", output)
+                self.assertIn("forbidden path", output)
+        self.assertIn("is link", self.run_lshell('export X=link\necho "is $X"'))
 
 
 class TestCommands(RestrictionTestCase):
@@ -176,6 +216,32 @@ class TestCommands(RestrictionTestCase):
         output = self.run_lshell(f"echo $(PATH={self.home} ls)", forbidden="[]")
         self.assertNotIn("PROGRAM-RAN", output)
 
+    def test_functions_from_the_environment(self):
+        """bash would run them in place of the allowed commands."""
+        self.write(f"{self.home}/own", "own text\n")
+        output = self.run_lshell("cat own", env={"BASH_FUNC_cat%%": "() { echo RAN; }"})
+        self.assertIn("own text", output)
+        self.assertNotIn("RAN", output)
+
+    def test_protections_cannot_be_undone(self):
+        """What lshell prepares in bash stays in place while the commands run."""
+        conf = {"path_noexec": "", "allowed_shell_escape": ["env"]}
+        library = dict(conf, path_noexec="/nonexistent.so")
+        for stages, policy in (
+            (["unset -f jobs; jobs -x echo CHANGED"], conf),
+            (["LD_PRELOAD=; echo CHANGED"], library),
+            (["env true", "LD_PRELOAD=; echo CHANGED"], library),
+        ):
+            with self.subTest(stages=stages):
+                output = subprocess.run(
+                    ["bash", "-c", utils._bash_script(stages, policy)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    universal_newlines=True,
+                    check=False,
+                ).stdout
+                self.assertNotIn("CHANGED", output)
+
     def test_environment_does_not_carry_options(self):
         """LSHELL_ARGS used to add options to those of the administrator."""
         output = self.run_lshell("id", env={"LSHELL_ARGS": "['--allowed', '[\"id\"]']"})
@@ -183,11 +249,31 @@ class TestCommands(RestrictionTestCase):
 
     def test_variables_that_lshell_or_bash_read(self):
         """Neither export nor an assignment can change them."""
-        for name in ("HOME", "SHELL", "LSHELL_ARGS", "PYTHONPATH", "BASHOPTS", "BASH_FUNC_ls"):
-            for command in (f"export {name}=/x", f"{name}=/x"):
+        # "x" is an allowed path, so only the name of the variable can be refused.
+        for name in (
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "SHELL",
+            "SSH_CLIENT",
+            "LSHELL_ARGS",
+            "PYTHONPATH",
+            "BASHOPTS",
+            "BASH_FUNC_ls",
+        ):
+            for command in (f"export {name}=x", f"{name}=x"):
                 with self.subTest(command=command):
                     output = self.run_lshell(f'{command}\necho "value=${name}"')
-                    self.assertNotIn("value=/x", output)
+                    self.assertNotIn("value=x", output)
+                    self.assertIn("forbidden environment variable", output)
+        for command in ("export OTHER=x", "OTHER=x"):
+            with self.subTest(command=command):
+                output = self.run_lshell(f'{command}\necho "value=$OTHER"')
+                self.assertIn("value=x", output)
+
+    def test_shell_variable(self):
+        """A child lshell would not know that --config names another file."""
+        self.assertIn("is /usr/bin/false", self.run_lshell('echo "it is $SHELL"'))
 
     def test_one_command_is_one_log_line(self):
         """A line break in a command must not add a line to the log."""

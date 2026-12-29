@@ -73,6 +73,14 @@ class TestBashWords(unittest.TestCase):
                 with self.assertRaises(bashwords.UnpredictableWord):
                     expand(text)
 
+    def test_parent_directory_in_wildcards(self):
+        """Before bash 5.2, ".*" also matches ".."."""
+        with patch("lshell.bashwords._bash_skips_dots", return_value=False):
+            with self.assertRaises(bashwords.UnpredictableWord):
+                expand(".*/d")
+        with patch("lshell.bashwords._bash_skips_dots", return_value=True):
+            self.assertEqual(expand(".*/d"), [".h/d"])
+
     def test_targets_of_redirections_are_words(self):
         """They are marked, as they always name a file."""
         words = bashwords.split_words("cat <a 2>&1 >>'b c'|d")

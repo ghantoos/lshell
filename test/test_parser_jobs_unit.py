@@ -165,6 +165,31 @@ class TestParserUtilities(unittest.TestCase):
         self.assertEqual(split, ["A=1", "B=two"])
         self.assertEqual(assignments, [("A", "1"), ("B", "two")])
 
+    def test_completion_does_not_list_forbidden_directories(self):
+        """Names outside the allowed path stay hidden, also behind a link."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = os.path.realpath(tmpdir)
+            home = os.path.join(tmpdir, "home")
+            os.makedirs(os.path.join(home, "own"))
+            os.makedirs(os.path.join(tmpdir, "other", "private"))
+            os.symlink(os.path.join(tmpdir, "other"), os.path.join(home, "link"))
+            conf = {"home_path": home, "path": [home, ""]}
+            with patch("lshell.completion.os.getcwd", return_value=home):
+                for complete, command in (
+                    (completion.complete_list_dir, "ls"),
+                    (completion.complete_change_dir, "cd"),
+                ):
+                    for target, expected in (
+                        (f"{tmpdir}/other/", False),
+                        (f"{home}/link/", False),
+                        (f"{home}/", True),
+                    ):
+                        line = f"{command} {target}"
+                        with self.subTest(line=line):
+                            result = complete(conf, "", line, len(line), len(line))
+                            self.assertNotIn("private/", result)
+                            self.assertEqual("own/" in result, expected)
+
     def test_complete_list_dir_filters_by_prefix(self):
         """List completion should only return entries matching the typed prefix."""
         with tempfile.TemporaryDirectory() as tmpdir:

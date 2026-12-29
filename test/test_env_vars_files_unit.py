@@ -3,8 +3,10 @@
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch, call
 
+from lshell import configured_files
 from lshell.checkconfig import CheckConfig
 
 TOPDIR = f"{os.path.dirname(os.path.realpath(__file__))}/../"
@@ -50,6 +52,26 @@ class TestEnvVarsFilesUnit(unittest.TestCase):
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = prev
+
+    def test_links_made_by_the_administrator_are_followed(self):
+        """Links of root can leave the allowed paths, those of a user cannot."""
+        real_lstat = os.lstat
+        with tempfile.TemporaryDirectory() as directory:
+            home = os.path.join(os.path.realpath(directory), "home")
+            target = os.path.join(os.path.realpath(directory), "target")
+            os.mkdir(home)
+            os.symlink(target, os.path.join(home, "link"))
+            for owner, expected in ((0, target), (1000, None)):
+
+                def lstat(path, owner=owner):
+                    return SimpleNamespace(st_mode=real_lstat(path).st_mode, st_uid=owner)
+
+                with self.subTest(owner=owner), patch(
+                    "lshell.configured_files.os.lstat", side_effect=lstat
+                ):
+                    self.assertEqual(
+                        configured_files.resolve(f"{home}/link", {"path": [home, ""]}), expected
+                    )
 
 
 if __name__ == "__main__":

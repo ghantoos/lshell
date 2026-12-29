@@ -36,8 +36,10 @@ jobs:
 
   lint:
     name: Lint + Flake8
-    runs-on: ubuntu-latest
+    # Newer images do not have Python 3.8 and 3.9.
+    runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.8", "3.9", "3.10"]
 

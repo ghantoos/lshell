@@ -224,8 +224,13 @@ def check_transfer_commands(line, allowlist=(), sudo_commands=(), roots=()):
         raise TransferError("substitution in transfer command")
 
     requests = []
-    position_in_line = 0
+    end = 0
     for position, command in enumerate(utils.split_commands(line)):
+        # Follow every command: an earlier one can contain the same text.
+        begin = line.find(command, end)
+        if begin < 0:
+            raise TransferError("malformed command line")
+        end = begin + len(command)
         try:
             words = shlex.split(command, posix=True)
         except ValueError as exception:
@@ -260,9 +265,6 @@ def check_transfer_commands(line, allowlist=(), sudo_commands=(), roots=()):
         if words[start] not in accepted_programs:
             raise TransferError("rsync is not allowed")
         secured = _secure_rsync(command, words, start, roots)
-        found = line.find(command, position_in_line)
-        if found < 0:
-            raise TransferError("malformed rsync command")
-        line = line[:found] + secured + line[found + len(command) :]
-        position_in_line = found + len(secured)
+        line = line[:begin] + secured + line[end:]
+        end = begin + len(secured)
     return requests, line

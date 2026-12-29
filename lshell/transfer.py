@@ -169,6 +169,7 @@ def _secure_rsync(command, words, start, roots):
     dot += start + 2
 
     confinement = []
+    quiet = []
     if roots:
         for name, _ in options:
             if name in _RSYNC_LINK_FLAGS or name in _RSYNC_LINK_OPTIONS:
@@ -181,6 +182,8 @@ def _secure_rsync(command, words, start, roots):
                 nested = name == "partial-dir" and "/" in value
                 if name in _RSYNC_CONFINED_OPTIONS or nested:
                     raise TransferError(f"rsync is too old to accept safely: {name}")
+            # A filter can read a file through a link, and -vvv would show its content.
+            quiet = ["--no-v"]
 
     raw_words = list(_RAW_WORD.finditer(command))
     if len(raw_words) != len(words):
@@ -190,7 +193,7 @@ def _secure_rsync(command, words, start, roots):
         # The shell replaces "~" at the start of a value, as in --backup-dir ~/old.
         secured.append(os.path.expanduser(word) if raw.group()[0] == "~" else word)
     paths = command[raw_words[dot].start() :]
-    return " ".join([shlex.quote(word) for word in secured] + ["--", paths])
+    return " ".join([shlex.quote(word) for word in secured + quiet] + ["--", paths])
 
 
 def hides_rsync_arguments(words):

@@ -2,7 +2,6 @@
 
 import contextlib
 import os
-import re
 import sys
 from typing import NamedTuple
 
@@ -377,12 +376,6 @@ def execute(decisions, runtime):
                 retcode = _deny_with_reason(shell_context, full_command, decision)
                 if decision.reason.code == reasons.FORBIDDEN_PATH:
                     builtincmd.leave_forbidden_directory(shell_context.conf)
-                if (
-                    decision.reason.code == reasons.FORBIDDEN_PATH
-                    and shell_context.conf.get("winscp")
-                    and re.search("WinSCP: this is end-of-file", command_line)
-                ):
-                    utils.exec_cmd(f'echo "WinSCP: this is end-of-file: {retcode}"')
                 return ExecutionResult(
                     retcode=retcode,
                     audit_reason=reasons.to_audit_reason(decision.reason),

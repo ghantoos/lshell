@@ -27,6 +27,9 @@ from lshell import word_expansion
 from lshell.config import diagnostics as policy_mode
 from lshell import audit
 
+# A command of WinSCP and its end marker, whose last part is `$?` or a number.
+WINSCP_COMMAND = r'(.*\S)\s*;\s*(echo "WinSCP: this is end-of-file:[^"]*")\s*'
+
 
 class ShellCmd(cmd.Cmd, object):
     """Main lshell CLI class"""
@@ -374,6 +377,26 @@ class ShellCmd(cmd.Cmd, object):
         self.stderr.write("lshell: unexpected end of input: missing quote\n")
         self.retcode = 2
 
+    def _shown_prompt(self):
+        """Return the prompt to print before reading a line."""
+        # WinSCP reads the prompt as part of the output of its commands.
+        if self.conf.get("winscp") == 1 and not self.stdin.isatty():
+            return ""
+        return self.conf["promptprint"]
+
+    def _queue_winscp_marker(self, line):
+        """Return the command of a line of WinSCP, and queue its end marker.
+
+        WinSCP waits for the marker after each command: it must also be printed
+        when the command is refused.
+        """
+        if self.conf.get("winscp") == 1:
+            match = re.fullmatch(WINSCP_COMMAND, line)
+            if match:
+                self.cmdqueue.insert(0, match.group(2))
+                return match.group(1)
+        return line
+
     def cmdloop(self, intro=None):
         """Repeatedly issue a prompt, accept input, parse an initial prefix
         off the received input, and dispatch to action methods, passing them
@@ -416,7 +439,7 @@ class ShellCmd(cmd.Cmd, object):
                     else:
                         if self.use_rawinput:
                             try:
-                                line = input(self.conf["promptprint"])
+                                line = input(self._shown_prompt())
                             except EOFError:
                                 line = "EOF"
                                 end_of_input = True
@@ -429,7 +452,7 @@ class ShellCmd(cmd.Cmd, object):
                                     )
                                 continue
                         else:
-                            self.stdout.write(self.conf["promptprint"])
+                            self.stdout.write(self._shown_prompt())
                             self.stdout.flush()
                             line = self.stdin.readline()
                             if not line:
@@ -462,6 +485,7 @@ class ShellCmd(cmd.Cmd, object):
                         self.conf["promptprint"] = utils.updateprompt(
                             os.getcwd(), self.conf
                         )
+                    line = self._queue_winscp_marker(line)
                     line = self.precmd(line)
                     stop = self.onecmd(line)
                     stop = self.postcmd(stop, line)

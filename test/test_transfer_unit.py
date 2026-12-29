@@ -254,7 +254,10 @@ class TestRsyncPathPolicy(unittest.TestCase):
                         self._check(f"{option} . {self.root}")
 
     def test_old_rsync_versions(self):
-        """Without --confine-root, only the options that need it are refused."""
+        """Without --confine-root, the options that need it are refused.
+
+        Verbose messages are turned off: with -vvv, they show the files that filters read.
+        """
         for option in (
             "--files-from=-",
             "--backup-dir a",
@@ -269,11 +272,11 @@ class TestRsyncPathPolicy(unittest.TestCase):
                 with self.assertRaises(TransferError):
                     self._check(f"-r {option} . {self.root}")
         with confine(False):
-            command = "-logDtpre.iLsfxC --delete --partial-dir .p"
-            self.assertEqual(
-                self._check(f"{command} . {self.root}"),
-                f"rsync --server {command} -- . {self.root}",
-            )
+            for command in ("-logDtpre.iLsfxC --delete --partial-dir .p", "-vvvre.iLsfxC"):
+                self.assertEqual(
+                    self._check(f"{command} . {self.root}"),
+                    f"rsync --server {command} --no-v -- . {self.root}",
+                )
 
 
 class TestTransferPolicyOverSsh(unittest.TestCase):
@@ -347,6 +350,19 @@ class TestTransferPolicyOverSsh(unittest.TestCase):
                         self._run(command, tty=tty, path=path),
                         (0, f"rsync --server -re.i -- . {root}/new"),
                     )
+
+    def test_added_options_are_not_file_names(self):
+        """The options added to rsync pass allowed_file_extensions."""
+        root = os.path.realpath(TOPDIR)
+        options = ["--allowed_file_extensions=['.txt']"]
+        for supported, executed in (
+            (True, f"rsync --server --confine-root={root} -re.i -- . ."),
+            (False, "rsync --server -re.i --no-v -- . ."),
+        ):
+            with self.subTest(supported=supported), confine(supported):
+                self.assertEqual(
+                    self._run("rsync --server -re.i . .", options, path=root), (0, executed)
+                )
 
     def test_direction_flags_cover_every_spelling(self):
         """scp_download/scp_upload do not depend on how flags are written."""

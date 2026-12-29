@@ -442,7 +442,13 @@ When \fIpath\fR limits the user, rsync is started with \fB\-\-confine\-root\fR, 
 \fB\-L\fR, \fB\-K\fR, \fB\-k\fR, \fB\-\-copy\-unsafe\-links\fR and \fB\-\-temp\-dir\fR are refused.
 If the rsync of the server does not have \fB\-\-confine\-root\fR (added in 3.5.0),
 \fB\-\-files\-from\fR, \fB\-\-backup\-dir\fR, \fB\-\-link\-dest\fR, \fB\-\-copy\-dest\fR,
-\fB\-\-compare\-dest\fR, \fB\-\-no\-implied\-dirs\fR and \fB\-\-no\-relative\fR are refused too.
+\fB\-\-compare\-dest\fR, \fB\-\-no\-implied\-dirs\fR and \fB\-\-no\-relative\fR are refused too,
+and its verbose messages are turned off.
+
+Without \fB\-\-confine\-root\fR, a user can still see part of a file outside \fIpath\fR, usually
+its first line, with an rsync filter that reads it through a link. When \fIpath\fR is set, use
+an rsync that has this option: many distributions include it in their security updates of older
+versions. To check, run 'rsync --help'.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0

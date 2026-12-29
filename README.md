@@ -18,6 +18,8 @@ Install from PyPI:
 pip install limited-shell
 ```
 
+Upgrading with `pip` replaces the `lshell.conf` that it installed, usually `/usr/local/etc/lshell.conf`, including your changes. `lshell --help` shows which file lshell reads: if it is this one, make a copy before you upgrade.
+
 Prepare system resources (run as root once per host):
 
 ```bash

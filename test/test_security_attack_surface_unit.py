@@ -295,6 +295,7 @@ class TestAttackSurface(unittest.TestCase):
         conf = CheckConfig(self.args + ["--strict=0"]).returnconf()
         # Literal vertical-tab control char.
         self.assertEqual(sec.check_secure("echo\x0btest", conf)[0], 1)
+        self.assertEqual(sec.check_secure("echo\0test", conf)[0], 1)
 
     def test_check_secure_rejects_disallowed_command_substitution(self):
         """Reject substitution constructs that invoke disallowed commands."""

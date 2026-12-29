@@ -523,6 +523,27 @@ class TestSessionInteractionFunctional(unittest.TestCase):
                 expected = "\n".join(["hello"] + [answer for _, answer in exchanges])
                 self.assertEqual(result.stdout.rstrip("\n"), expected)
 
+    def test_nul_characters_are_refused(self):
+        """A NUL character ended the session with an error, or split a word in two."""
+        lines = ("A=~\0", "A=/a\0b", "A=~A=~-\0\0", "echo a\0b", "ls ~\0", "help\0")
+        for mode in ("shellless", "bash_compat"):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [LSHELL, "--config", CONFIG, "--strict", "0"]
+                    + ["--warning_counter", "-1", "--runtime_executor", mode],
+                    input="".join(f"{line}\necho $?\n" for line in lines),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    env=self._clean_env(),
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.stdout.count("126\n"), len(lines), result.stderr)
+                self.assertEqual(
+                    result.stderr.count("lshell: forbidden control char"), len(lines)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

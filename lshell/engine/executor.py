@@ -183,6 +183,15 @@ def execute(decisions, runtime):
         retcode = _unknown_syntax_retcode(shell_context, command_line)
         return ExecutionResult(retcode=retcode, audit_reason="unknown syntax")
 
+    # Assignments are not authorized below, and no program accepts this character.
+    if "\0" in command_line:
+        reason = reasons.make_reason(reasons.FORBIDDEN_CONTROL_CHAR, line=command_line)
+        decision = authorizer.AuthorizationDecision(False, reason, None)
+        retcode = _deny_with_reason(shell_context, command_line, decision)
+        return ExecutionResult(
+            retcode=retcode, audit_reason=reasons.to_audit_reason(reason)
+        )
+
     forbidden_check_line = utils.expand_vars_quoted(
         command_line,
         support_advanced_braced=False,

@@ -143,7 +143,7 @@ def authorize(
                     line=oline,
                 )
 
-    if re.findall(r"[\x01-\x1F\x7F]", oline):
+    if re.findall(r"[\x00-\x1F\x7F]", oline):
         return _deny(
             reasons.FORBIDDEN_CONTROL_CHAR,
             canonical_ast,

@@ -1,5 +1,5 @@
 Name:           lshell
-Version:        0.12.0~rc2
+Version:        0.12.0~rc3
 Release:        1%{?dist}
 Summary:        Limited shell implementation in Python
 
@@ -61,7 +61,7 @@ rmdir %{buildroot}%{_prefix}/etc
 %{_mandir}/man1/lshell.1*
 
 %changelog
-* Sun Dec 27 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc2-1
+* Tue Dec 29 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc3-1
 - Use the version of lshell for the package
 - Install the configuration files in /etc
 - Declare what the scripts need, and stop copying /etc/lshell.conf

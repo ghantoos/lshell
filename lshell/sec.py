@@ -796,7 +796,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
             returncode += ret_check_path
 
     # parse command line for control characters, and warn user
-    if re.findall(r"[\x01-\x1F\x7F]", oline):
+    if re.findall(r"[\x00-\x1F\x7F]", oline):
         ret, conf = warn_count("control char", oline, conf, strict=strict, ssh=ssh)
         return ret, conf
 

@@ -2,6 +2,7 @@
 
 import os
 import re
+import subprocess
 import tempfile
 import textwrap
 import time
@@ -488,6 +489,60 @@ class TestSessionInteractionFunctional(unittest.TestCase):
                         self.assertIn(f"WinSCP: this is end-of-file:{code}\r", output)
                 finally:
                     self._safe_exit(child)
+
+    def test_winscp_reads_only_the_output_of_its_commands(self):
+        """WinSCP has no terminal: no prompt is printed, and each command is answered."""
+        marker = "WinSCP: this is end-of-file:"
+        exchanges = (
+            (f'echo "{marker}0"', f"{marker}0"),
+            (f'echo "$status" ; echo "{marker}0"', f"\n{marker}0"),
+            (f'echo "$?" ; echo "{marker}0"', f"0\n{marker}0"),
+            # Refused commands: unknown, forbidden path, forbidden character.
+            (f'printenv LANG ; echo "{marker}$?"', f"{marker}1"),
+            (f'cd "/etc" ; echo "{marker}$?"', f"{marker}126"),
+            (f'ls -la "/etc" ; echo "{marker}$?"', f"{marker}126"),
+            (f'echo a|b ; echo "{marker}$?"', f"{marker}126"),
+            (f'pwd ; echo "{marker}$?"', f"{os.path.expanduser('~')}\n{marker}0"),
+            (f'echo ok ; echo "{marker}$(id)"', "ok"),
+        )
+        for mode in ("shellless", "bash_compat"):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [LSHELL, "--config", CONFIG, "--winscp", "1", "--strict", "0"]
+                    + ["--quiet", "0", "--warning_counter", "-1", "--intro", "'hello'"]
+                    + ["--forbidden", "[';','|','$(']", "--runtime_executor", mode],
+                    input="\n".join(command for command, _ in exchanges) + "\n",
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    cwd=os.path.expanduser("~"),
+                    env=self._clean_env(),
+                    timeout=30,
+                    check=False,
+                )
+                expected = "\n".join(["hello"] + [answer for _, answer in exchanges])
+                self.assertEqual(result.stdout.rstrip("\n"), expected)
+
+    def test_nul_characters_are_refused(self):
+        """A NUL character ended the session with an error, or split a word in two."""
+        lines = ("A=~\0", "A=/a\0b", "A=~A=~-\0\0", "echo a\0b", "ls ~\0", "help\0")
+        for mode in ("shellless", "bash_compat"):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [LSHELL, "--config", CONFIG, "--strict", "0"]
+                    + ["--warning_counter", "-1", "--runtime_executor", mode],
+                    input="".join(f"{line}\necho $?\n" for line in lines),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    env=self._clean_env(),
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.stdout.count("126\n"), len(lines), result.stderr)
+                self.assertEqual(
+                    result.stderr.count("lshell: forbidden control char"), len(lines)
+                )
 
 
 if __name__ == "__main__":

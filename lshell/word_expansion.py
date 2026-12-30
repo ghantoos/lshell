@@ -390,13 +390,21 @@ def hidden_arguments_violation(argv):
     return None
 
 
+def sudo_violation(argv, conf):
+    """Check what sudo will run, returning (message type, item) or None."""
+    if sec.refused_sudo_command(argv, conf.get("sudo_commands", [])) is None:
+        return None
+    return "sudo command", " ".join(argv)
+
+
 def policy_violation(stage, conf):
     """Check the final words of a stage, returning (message type, item) or None."""
     if not conf:
         return None
     paths = sec._argv_path_tokens(stage.argv)
     return (
-        hidden_arguments_violation(stage.argv)
+        sudo_violation(stage.argv, conf)
+        or hidden_arguments_violation(stage.argv)
         or path_violation(paths, conf)
         or extension_violation(stage.argv, conf)
     )

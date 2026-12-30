@@ -201,33 +201,19 @@ def authorize(
 
     for command_node in canonical_ast.commands:
         command = command_node.executable
-        command_args_list = list(command_node.args)
         full_command = command_node.full_command
 
-        if command == "sudo" and command_args_list:
-            if command_args_list[0] == "-u":
-                if len(command_args_list) < 3:
-                    return _deny(
-                        reasons.FORBIDDEN_SUDO_COMMAND,
-                        canonical_ast,
-                        command="",
-                        line=oline,
-                        missing_target=True,
-                    )
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
-
-            if not utils.is_command_name_listed(
-                sudocmd, policy.get("sudo_commands", [])
-            ):
-                return _deny(
-                    reasons.FORBIDDEN_SUDO_COMMAND,
-                    canonical_ast,
-                    command=sudocmd,
-                    line=oline,
-                    missing_target=False,
-                )
+        sudocmd = sec.refused_sudo_command(
+            (command,) + command_node.args, policy.get("sudo_commands", [])
+        )
+        if sudocmd is not None:
+            return _deny(
+                reasons.FORBIDDEN_SUDO_COMMAND,
+                canonical_ast,
+                command=sudocmd,
+                line=oline,
+                missing_target=not sudocmd,
+            )
 
         if not command and full_command:
             # Only a redirection: no allowed command would read or write the file.

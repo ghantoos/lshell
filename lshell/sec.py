@@ -138,6 +138,19 @@ def should_enforce_file_extensions(command):
     return command not in EXTENSION_RESTRICTION_EXEMPT_COMMANDS
 
 
+def refused_sudo_command(argv, sudo_commands):
+    """Return the word that sudo must not run, or None when argv is accepted.
+
+    The forms are "sudo command" and "sudo -u user command". The word is empty when the
+    command is missing.
+    """
+    if argv[0] != "sudo" or len(argv) == 1:
+        return None
+    position = 3 if argv[1] == "-u" else 1
+    command = argv[position] if position < len(argv) else ""
+    return None if utils.is_command_name_listed(command, sudo_commands) else command
+
+
 def _count_violation(conf, primary_message, user_message=None):
     """Report a violation and end the session when no warnings are left.
 
@@ -817,22 +830,14 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         command, _argument, words, assignments = utils._parse_command(separate_line)
         if command is None:
             return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
-        command_args_list = words[len(assignments) + 1 :]
         full_command = utils.command_text(separate_line)
 
         # in case of a sudo command, check in sudo_commands list if allowed
-        if command == "sudo" and command_args_list:
-            # allow the -u (user) flag
-            if command_args_list[0] == "-u" and command_args_list:
-                if len(command_args_list) < 3:
-                    return warn_count("sudo command", oline, conf, ssh=ssh)
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
-            if not utils.is_command_name_listed(sudocmd, conf["sudo_commands"]):
-                return warn_count(
-                    "sudo command", oline, conf, ssh=ssh, sudo_word=sudocmd
-                )
+        sudocmd = refused_sudo_command(
+            words[len(assignments) :] or [""], conf["sudo_commands"]
+        )
+        if sudocmd is not None:
+            return warn_count("sudo command", oline, conf, ssh=ssh, sudo_word=sudocmd)
 
         # if over SSH, replaced allowed list with the one of overssh
         if ssh:

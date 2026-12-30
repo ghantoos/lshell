@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from lshell import utils
 from lshell import word_expansion
+from lshell.engine import authorizer
 
 TOPDIR = os.path.realpath(f"{os.path.dirname(os.path.realpath(__file__))}/../")
 CONFIG = f"{TOPDIR}/test/testfiles/test.conf"
@@ -163,6 +164,31 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
                         self.argv(f"sudo -u {word} ls"), ["sudo", "-u", expected, "ls"]
                     )
 
+    def test_final_sudo_arguments_are_checked(self):
+        """The executor accepts the same sudo commands as the authorizer."""
+        conf = {"sudo_commands": ["ls"], "path": ["", ""]}
+        for line, accepted in (
+            ("sudo", True),
+            ("sudo ls -l", True),
+            ("sudo -u root ls", True),
+            ("sudo touch a", False),
+            ("sudo -u root touch a", False),
+            ("sudo -u root", False),
+            ("sudo -n ls", False),
+            ("sudo ls\u00a0a", False),
+            ("sudo )", False),
+            ("sudo ls)", False),
+        ):
+            with self.subTest(line=line):
+                violation = word_expansion.policy_violation(
+                    word_expansion.expand_stage(line), conf
+                )
+                self.assertEqual(violation is None, accepted)
+                decision = authorizer.authorize_line(
+                    line, {**conf, "allowed": ["sudo"], "forbidden": []}
+                )
+                self.assertEqual(decision.allowed, accepted)
+
     def test_bash_compat_never_hands_sudo_to_bash(self):
         """bash must not expand sudo operands, in pipelines or when nested."""
         self.write("root", "")
@@ -170,7 +196,7 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
         self.write(
             "sudo", f"#!{sys.executable}\nimport sys\nprint('SUDO', sys.argv[1:])\n", 0o755
         )
-        conf = {"runtime_executor": "bash_compat"}
+        conf = {"runtime_executor": "bash_compat", "sudo_commands": ["ls"]}
         path = f"{self.workdir}:{os.environ['PATH']}"
         real_popen = subprocess.Popen
         lines = {

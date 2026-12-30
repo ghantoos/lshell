@@ -86,8 +86,8 @@ def _fuzz_one_line(line):
         lexer.split_sequence(line)
         utils.split_commands(line)
         if not parsed.parse_error:
-            utils.expand_variables(line)
-            utils.expand_variables(line, escape_values=True)
+            utils.expand_variables(parsed.line)
+            utils.expand_variables(parsed.line, escape_values=True)
         sec._path_tokens_from_line(line)
         sec.check_forbidden_chars(line, conf, strict=0)
         sec.check_path(line, conf, completion=1, strict=0)

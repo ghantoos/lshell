@@ -142,6 +142,14 @@ class TestPolicyShowParity(LshellTestCase):
                 self.assertIn(f"{shown}: ", output)
                 self.assertEqual("lshell: " in output, not allowed, output)
 
+    def test_comments(self):
+        """They can contain anything, and the session goes on."""
+        for comment in ("# it's", "# ${", "#x $(", "# `"):
+            with self.subTest(comment=comment):
+                output = self.run_lshell(f"lshow echo a {comment}\necho next").stdout
+                self.assertIn("ALLOWED: echo a", output)
+                self.assertIn("$ next\n", output)
+
     def test_lshow_in_a_session(self):
         """The command of the session gives the same answer."""
         output = self.run_lshell("lshow echo a > out\nlshow echo a").stdout

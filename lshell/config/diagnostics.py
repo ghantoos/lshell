@@ -205,12 +205,12 @@ def _decide(command_line, policy):
         # As in a session: no value can contain a forbidden character, and then the
         # values are part of the words that are checked.
         denial = engine_authorizer.forbidden_character_denial(
-            utils.expand_variables(command_line), policy, typed
+            utils.expand_variables(typed.line), policy, typed
         )
         if denial:
             return denial
         special = {"?": "0", "$": str(os.getpid())}
-        expanded = utils.expand_variables(command_line, escape_values=True, special=special)
+        expanded = utils.expand_variables(typed.line, escape_values=True, special=special)
         lines = [read(expanded)]
         if policy.get("runtime_executor") != schema.RUNTIME_EXECUTOR_BASH_COMPAT:
             # Once replaced, an unsupported ${...} could look like plain text.

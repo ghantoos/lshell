@@ -119,6 +119,11 @@ def include_files(include_dir, start_directory=""):
     return files
 
 
+def no_included_file(include_dir):
+    """Return the warning for an include_dir that selects nothing."""
+    return f"include_dir: no file matches {include_dir}"
+
+
 def group_names(primary_gid, group_ids):
     """Return the names of a user's groups, the one with the highest priority first.
 

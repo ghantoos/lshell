@@ -86,6 +86,34 @@ def _merge_error(message):
     raise ValueError(message)
 
 
+def _user_home(username):
+    """Return the home that a session of this user starts with, or None."""
+    if username == getuser() and os.environ.get("HOME"):
+        return os.environ["HOME"]
+    try:
+        return pwd.getpwnam(username).pw_dir
+    except KeyError:
+        return None
+
+
+def _enter_home(policy):
+    """Go to the home of the user, as a session does, and return a warning or None.
+
+    The checks of a command read "~", $HOME and relative paths from there.
+    """
+    home = _user_home(policy["username"])
+    if home:
+        os.environ["HOME"] = home
+    try:
+        os.chdir(policy["home_path"])
+    except OSError as exception:
+        return (
+            f"cannot enter {policy['home_path']}: {exception.strerror}. "
+            f"Relative paths are read from {os.getcwd()}"
+        )
+    return None
+
+
 def _build_runtime_policy(conf_raw, username):
     """Convert raw merged config values into effective runtime policy."""
     policy = {}
@@ -139,7 +167,7 @@ def _build_runtime_policy(conf_raw, username):
         home_path = conf_raw["home_path"].replace("%u", username)
         policy["home_path"] = os.path.normpath(_safe_eval(home_path, "home_path"))
     else:
-        policy["home_path"] = os.environ.get("HOME", "/")
+        policy["home_path"] = _user_home(username) or f"/home/{username}"
 
     if "path" in conf_raw:
         policy["path"] = resolve.parse_paths(conf_raw["path"])
@@ -238,7 +266,11 @@ def resolve_policy(configfile, username, groups):
         for section in ["global", *applied_sections]
         for key in parser.options(section)
     ]
+    if include_dir and not include_files:
+        warnings.append(resolve.no_included_file(include_dir))
     policy = _build_runtime_policy(conf_raw, username)
+    if "home_path" not in conf_raw and not _user_home(username):
+        warnings.append(f"no user named '{username}': using {policy['home_path']} as home")
     return {
         "warnings": [warning for warning in warnings if warning],
         "configfile": configfile,
@@ -576,6 +608,7 @@ def main(argv):
         result = resolve_policy(configfile, args.user, groups)
         decision = None
         if command_line:
+            result["warnings"] += filter(None, [_enter_home(result["policy"])])
             decision = policy_command_decision(command_line, result["policy"])
     except (OSError, ValueError) as exception:
         sys.stderr.write(f"lshell: {exception}\n")

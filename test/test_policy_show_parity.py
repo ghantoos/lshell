@@ -1,5 +1,7 @@
 """policy-show must give the answer of a session."""
 
+import os
+import pwd
 import subprocess
 
 from test.support import LSHELL, LshellTestCase
@@ -11,7 +13,7 @@ class TestPolicyShowParity(LshellTestCase):
     def decision(self, line, config):
         """Return whether policy-show allows the line, with its explanation."""
         result = subprocess.run(
-            [LSHELL, "policy-show", "--config", config, "--user", "nobody"]
+            [LSHELL, "policy-show", "--config", config]
             + ["--command", line],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -84,6 +86,35 @@ class TestPolicyShowParity(LshellTestCase):
             "shellless",
             [("cat '$X/a.txt'", None), ("cat '$X/../../other'", "forbidden path")],
         )
+
+    def test_home_of_the_target_user(self):
+        """It is the one of --user, not of the administrator who runs the command."""
+        config = self.config(home_path=None)
+        entry = pwd.getpwnam("root" if os.geteuid() else "nobody")
+
+        def check(user, line):
+            result = subprocess.run(
+                [LSHELL, "policy-show", "--config", config, "--user", user]
+                + ["--command", line],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=20,
+                cwd=self.home,
+                env=self.environment(),
+                check=False,
+            )
+            return result.returncode, result.stdout
+
+        for path, status in ((entry.pw_dir, 0), ("~", 0), (self.home, 2)):
+            with self.subTest(path=path):
+                code, output = check(entry.pw_name, f"cat {path}/a.txt")
+                self.assertEqual(code, status, output)
+                self.assertNotIn("no user named", output)
+        code, output = check("no-such-user", "cat /home/no-such-user/a.txt")
+        self.assertEqual(code, 0, output)
+        self.assertIn("no user named 'no-such-user'", output)
+        self.assertEqual(check("no-such-user", f"cat {self.home}/a.txt")[0], 2)
 
     def test_lshow_in_a_session(self):
         """The command of the session gives the same answer."""

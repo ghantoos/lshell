@@ -1,7 +1,7 @@
 {
   "version": 1,
   "tracked_tests_glob": "test/test_*.py",
-  "tests_fingerprint_sha256": "465eff63a79d6cad8c9086df4df3f239a06013d121daafd4cd4769478fa5d840",
+  "tests_fingerprint_sha256": "eb787fcd940f31a162b5fda2886fdf711a81e4f35ccbc8e4134cf6b65920904c",
   "supported_keys": [
     "aliases",
     "allowed",

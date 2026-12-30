@@ -56,6 +56,8 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Open sessions keep their policy when the configuration file is missing or has a mistake.
 - The files of `include_dir` are loaded in the order of their names, and the last one wins.
 - `policy-show` also shows the path and sudo rules, and applies those of `runtime_executor`. With `--json`, `path` is a list of allowed paths and a list of denied paths.
+- `policy-show --user NAME` uses the home of this user, not of the person who runs it.
+- `policy-show` and the log (`loglevel` 3) tell when `include_dir` matches no file.
 - `pyparsing` is no longer needed.
 - Refused `sudo` commands and `scp` transfers tell the user what was refused.
 

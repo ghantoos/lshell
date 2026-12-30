@@ -370,6 +370,9 @@ class CheckConfig:
                     self.conf["include_dir"], self.conf["start_directory"]
                 )
                 resolve.read_files(self.config, self.conf["include_dir_conf"])
+                if self.conf["include_dir"].strip() and not self.conf["include_dir_conf"]:
+                    warning = resolve.no_included_file(self.conf["include_dir"])
+                    self.log.warning(f"lshell: config: {warning}")
             except OSError as exception:
                 self.log.critical(
                     f"lshell: config: cannot read {exception.filename}: "

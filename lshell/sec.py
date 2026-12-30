@@ -164,19 +164,16 @@ def expand_shell_wildcards(item):
 
 
 def _split_path_acl_entries(path_acl):
-    """Convert legacy path ACL string format to canonical path entries."""
-    if not path_acl:
-        return []
+    """Convert legacy path ACL string format to canonical path entries.
 
-    entries = []
-    for token in str(path_acl).split("|"):
-        candidate = token.strip()
-        if not candidate:
-            continue
-        resolved = _safe_realpath(candidate)
-        if resolved:
-            entries.append(resolved)
-    return entries
+    The entries have no links since the configuration was read. Following them again
+    would let a user replace one of them.
+    """
+    return [
+        os.path.normpath(entry.replace("//", "/"))
+        for entry in str(path_acl or "").split("|")
+        if entry
+    ]
 
 
 def _is_path_within_base(path, base):

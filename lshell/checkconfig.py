@@ -378,12 +378,8 @@ class CheckConfig:
                                 )
                                 sys.exit(1)
                         elif stuff and key == "path":
-                            liste = ["", ""]
-                            for path in self._parse_config_value(stuff, key):
-                                for item in glob.glob(path):
-                                    liste[0] += os.path.realpath(item) + "/|"
-                            # remove double slashes
-                            liste[0] = liste[0].replace("//", "/")
+                            patterns = self._parse_config_value(stuff, key)
+                            liste = [configured_files.path_entries(patterns), ""]
                             self.conf_raw.update({key: str(liste)})
                         elif stuff and isinstance(
                             self._parse_config_value(stuff, key), list
@@ -400,12 +396,8 @@ class CheckConfig:
                     )
                     sys.exit(1)
                 elif key == "path":
-                    liste = ["", ""]
-                    for path in self._parse_config_value(value, "path"):
-                        for item in glob.glob(path):
-                            liste[0] += os.path.realpath(item) + "/|"
-                    # remove double slashes
-                    liste[0] = liste[0].replace("//", "/")
+                    patterns = self._parse_config_value(value, "path")
+                    liste = [configured_files.path_entries(patterns), ""]
                     self.conf_raw.update({key: str(liste)})
                 else:
                     self.conf_raw.update(dict([item]))
@@ -651,10 +643,10 @@ class CheckConfig:
 
         if "path" in self.conf_raw:
             self.conf["path"] = self._parse_config_value(self.conf_raw["path"], "path")
-            self.conf["path"][0] += self.conf["home_path"]
+            self.conf["path"][0] += os.path.realpath(self.conf["home_path"])
         else:
             self.conf["path"] = ["", ""]
-            self.conf["path"][0] = self.conf["home_path"]
+            self.conf["path"][0] = os.path.realpath(self.conf["home_path"])
 
         if "env_path" in self.conf_raw:
             self.conf["env_path"] = self._parse_config_value(

@@ -15,6 +15,7 @@ from getpass import getuser
 from lshell import builtincmd
 from lshell import containment
 from lshell import configschema
+from lshell import configured_files
 from lshell import sec
 from lshell import utils
 from lshell import variables
@@ -203,11 +204,8 @@ def _merge_section(conf_raw, section, section_items, key_sources, trace):
                     )
                     previous = conf_raw.get(key)
                 elif key == "path":
-                    allow_deny = ["", ""]
-                    for path_pattern in _safe_eval(token, key):
-                        for item in glob.glob(path_pattern):
-                            allow_deny[0] += os.path.realpath(item) + "/|"
-                    allow_deny[0] = allow_deny[0].replace("//", "/")
+                    patterns = _safe_eval(token, key)
+                    allow_deny = [configured_files.path_entries(patterns), ""]
                     conf_raw.update({key: str(allow_deny)})
                     trace.append(
                         {
@@ -251,11 +249,8 @@ def _merge_section(conf_raw, section, section_items, key_sources, trace):
         elif key == "allowed_shell_escape" and configschema.is_all_literal(split[0]):
             raise ValueError("'allowed_shell_escape' cannot be set to 'all'")
         elif key == "path":
-            allow_deny = ["", ""]
-            for path_pattern in _safe_eval(value, "path"):
-                for item in glob.glob(path_pattern):
-                    allow_deny[0] += os.path.realpath(item) + "/|"
-            allow_deny[0] = allow_deny[0].replace("//", "/")
+            patterns = _safe_eval(value, "path")
+            allow_deny = [configured_files.path_entries(patterns), ""]
             conf_raw.update({key: str(allow_deny)})
             trace.append(
                 {
@@ -338,10 +333,10 @@ def _build_runtime_policy(conf_raw, username):
 
     if "path" in conf_raw:
         policy["path"] = _safe_eval(conf_raw["path"], "path")
-        policy["path"][0] += policy["home_path"]
+        policy["path"][0] += os.path.realpath(policy["home_path"])
     else:
         policy["path"] = ["", ""]
-        policy["path"][0] = policy["home_path"]
+        policy["path"][0] = os.path.realpath(policy["home_path"])
 
     policy["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
     if policy.get("policy_commands") != 1:

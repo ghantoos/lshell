@@ -722,7 +722,9 @@ lines are ignored. The path policy applies to the file.
 These ones have to be in \fIallowed\fR:
 .TP
 .I export NAME=value
-set an environment variable
+set an environment variable. Those that make programs load other code or files are
+refused, such as LD_PRELOAD, OPENSSL_CONF and PERL5LIB. The administrator can set them
+with \fIenv_vars\fR.
 .TP
 .I umask
 print the file mode mask. Only the configuration can change it.

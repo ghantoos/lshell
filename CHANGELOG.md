@@ -30,6 +30,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Tab completion follows the path rules in more cases.
 - The policy and both executors now split a command line into words in the same way, which is the way of a shell. As a result, `$(echo ")")` is accepted and only ASCII spaces separate words. A redirection needs a command: `$(<file)` is refused.
 - In `bash_compat`, arrays (`X=(a b)`), and variables that are set without a command inside `$(...)`, are refused.
+- Users cannot set more variables that make programs load other code or files: those that `sudo` removes, and the ones of OpenSSL, Perl, Ruby, Java, Node.js and others. If your users need one of them, set it with `env_vars`.
 - The rules of `sudo_commands` are applied again to the final arguments of `sudo`.
 - `ls` runs with the noexec library, like the other programs.
 - `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.

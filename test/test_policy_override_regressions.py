@@ -34,6 +34,18 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "IFS",
         "PATH",
         "PS4",
+        "JAVA_TOOL_OPTIONS",
+        "LD_PRELOAD",
+        "LUA_INIT",
+        "NODE_OPTIONS",
+        "OPENSSL_CONF",
+        "OPENSSL_MODULES",
+        "PERL5LIB",
+        "PERL5OPT",
+        "PERLLIB",
+        "RUBYLIB",
+        "RUBYOPT",
+        "TERMINFO",
     )
 
     def test_export_refuses_forbidden_variables(self):
@@ -47,13 +59,35 @@ class TestForbiddenEnvironment(unittest.TestCase):
 
     def test_ordinary_variables_are_still_allowed(self):
         """The guard does not block unrelated names."""
-        for name in ("FOO", "LPS1", "MY_HOME", "SSH_AUTH_SOCK"):
+        for name in ("FOO", "LPS1", "MY_HOME", "SSH_AUTH_SOCK", "NODE_ENV", "TERM", "LANG"):
             with self.subTest(name=name):
                 self.assertFalse(variables.is_forbidden_environment_variable(name))
 
 
 class TestEnvironmentOfSessions(LshellTestCase):
     """The environment does not carry options."""
+
+    def test_library_and_module_variables(self):
+        """They are refused in every place where a session can set a variable."""
+        self.write("variables", "export OPENSSL_CONF=x\nexport KEPT=y\n")
+        lines = (
+            "OPENSSL_CONF=x",
+            "OPENSSL_CONF=x env",
+            "true | PERL5LIB=x env",
+            "export PERL5OPT=x",
+            "source variables",
+            "echo $(RUBYOPT=x env)",
+        )
+        names = r"(?m)^(OPENSSL_CONF|PERL5LIB|PERL5OPT|RUBYOPT)="
+        for executor in ("shellless", "bash_compat"):
+            config = self.config(
+                allowed="['echo', 'env', 'export', 'true']", runtime_executor=executor
+            )
+            for line in lines:
+                with self.subTest(executor=executor, line=line):
+                    output = self.run_lshell(f"{line}\nenv", config=config).stdout
+                    self.assertNotRegex(output, names)
+                    self.assertIn("HOME=", output)
 
     def test_lshell_args_is_ignored(self):
         """It used to add options to those of the administrator."""

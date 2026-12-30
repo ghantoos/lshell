@@ -252,6 +252,8 @@ class CheckConfig:
                 f"{logname}[{os.getpid()}]: {getuser()}: %(message)s"
             )
 
+        # Without %u, users share one file and all have to write to it.
+        personal = "%u" in str(self.conf.get("logfilename") or "%u")
         # read logfilename is exists, and set logfilename
         if self.conf.get("logfilename"):
             try:
@@ -282,15 +284,7 @@ class CheckConfig:
                 else:
                     # if log file is writable add new log file handler
                     logfile = os.path.join(log_directory, logfilename + ".log")
-                    # create log file if it does not exist, and set permissions
-                    with open(logfile, "a", encoding="utf-8"):
-                        pass
-                    try:
-                        # Group-writable logs support shared operational access
-                        # when /var/log/lshell is managed with group ownership.
-                        os.chmod(logfile, 0o660)
-                    except OSError:
-                        pass
+                    configured_files.prepare_log(logfile, personal)
                     # set logging handler
                     self.logfile = logging.FileHandler(logfile)
                     self.logfile.setFormatter(formatter)

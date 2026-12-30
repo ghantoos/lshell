@@ -10,7 +10,8 @@ fi
 
 mkdir -p /var/log/lshell
 chown root:lshell /var/log/lshell
-chmod 0770 /var/log/lshell
+# Users can create log files, but not replace or delete those of the others.
+chmod 3770 /var/log/lshell
 
 # On fresh install, add lshell to /etc/shells if needed.
 if [ "${1:-0}" = "1" ] && [ -f /etc/shells ]; then

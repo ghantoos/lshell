@@ -1,5 +1,6 @@
 """Tests for the session records used by max_sessions_per_user."""
 
+import glob
 import os
 import tempfile
 import unittest
@@ -53,6 +54,25 @@ class TestSessionRecords(LshellTestCase):
         self.addCleanup(first.release)
         with self.assertRaises(containment.ContainmentViolation):
             self.session(session_id="two").acquire()
+
+    @unittest.skipUnless(os.path.exists("/proc/self/environ"), "needs /proc")
+    def test_sessions_are_counted_without_their_records(self):
+        """Users can delete their records, for example with SFTP."""
+        config = self.config(max_sessions_per_user="1")
+        environment = {"TMPDIR": self.shared, "LOGNAME": "somebody"}
+        child = self.spawn_lshell(config=config, env=environment)
+        self.addCleanup(child.close)
+        records = glob.glob(f"{self.shared}/lshell-*/somebody/session-*.json")
+        self.assertEqual(len(records), 1)
+        os.remove(records[0])
+        denied = "session denied: max_sessions_per_user=1 reached"
+        output = self.run_lshell("echo hi", config=config, env=environment).stdout
+        self.assertIn(denied, output)
+
+        # Another account can have the same user id.
+        environment["LOGNAME"] = "other"
+        output = self.run_lshell("echo hi", config=config, env=environment).stdout
+        self.assertIn("$ hi\n", output)
 
     def test_names_taken_by_others_are_skipped(self):
         """A file, a link, or an open directory in place of ours is not used."""

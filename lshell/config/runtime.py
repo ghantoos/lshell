@@ -282,7 +282,7 @@ class CheckConfig:
         # set log to output error on stderr
         logsterr = logging.StreamHandler()
         logger.addHandler(logsterr)
-        logsterr.setFormatter(logging.Formatter("%(message)s"))
+        logsterr.setFormatter(audit.ScreenFormatter("%(message)s"))
         logsterr.setLevel(logging.CRITICAL)
 
         # log level must be 1, 2, 3 , 4 or 0

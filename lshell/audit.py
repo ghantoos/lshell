@@ -43,6 +43,14 @@ def escape_control_characters(text):
     )
 
 
+class ScreenFormatter(logging.Formatter):
+    """Format log records as the messages shown to the user."""
+
+    def format(self, record):
+        """Prefer the text meant for the user, when the log keeps more details."""
+        return getattr(record, "user_message", None) or super().format(record)
+
+
 class TextFormatter(logging.Formatter):
     """Format log records as single lines of plain text."""
 

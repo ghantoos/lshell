@@ -157,13 +157,13 @@ def _split_command_for_auth(command_line):
     return command, args, full_command
 
 
-def _count_violation(conf, primary_message):
+def _count_violation(conf, primary_message, user_message=None):
     """Report a violation and end the session when no warnings are left.
 
-    A negative warning_counter only warns the user.
+    A negative warning_counter only warns the user. user_message is for the user only.
     """
     log = conf["logpath"]
-    log.critical(primary_message)
+    log.critical(primary_message, extra={"user_message": user_message})
     if conf["warning_counter"] < 0:
         log.error("lshell: user warned, counter disabled")
         return
@@ -187,8 +187,11 @@ def _count_violation(conf, primary_message):
     log.error(f"lshell: user warned, counter: {remaining}")
 
 
-def warn_count(messagetype, command, conf, strict=None, ssh=None):
-    """Update the warning_counter, log and display a warning to the user"""
+def warn_count(messagetype, command, conf, strict=None, ssh=None, sudo_word=None):
+    """Update the warning_counter, log and display a warning to the user
+
+    The user sees only sudo_word, the refused word of a sudo command. The log has it all.
+    """
 
     if messagetype == "unknown syntax":
         primary_message = messages.get_message(
@@ -203,7 +206,11 @@ def warn_count(messagetype, command, conf, strict=None, ssh=None):
     if ssh:
         return 1, conf
 
-    _count_violation(conf, primary_message)
+    user_message = None
+    if sudo_word:
+        kind = "sudo option" if sudo_word.startswith("-") else "sudo command"
+        user_message = messages.get_forbidden_message(conf, kind, sudo_word)
+    _count_violation(conf, primary_message, user_message)
 
     # Return 1 to indicate a warning was triggered.
     return 1, conf
@@ -856,18 +863,14 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
             # allow the -u (user) flag
             if command_args_list[0] == "-u" and command_args_list:
                 if len(command_args_list) < 3:
-                    ret, conf = warn_count(
-                        "sudo command", oline, conf, strict=strict, ssh=ssh
-                    )
-                    return ret, conf
+                    return warn_count("sudo command", oline, conf, ssh=ssh)
                 sudocmd = command_args_list[2]
             else:
                 sudocmd = command_args_list[0]
             if not utils.is_command_name_listed(sudocmd, conf["sudo_commands"]):
-                ret, conf = warn_count(
-                    "sudo command", oline, conf, strict=strict, ssh=ssh
+                return warn_count(
+                    "sudo command", oline, conf, ssh=ssh, sudo_word=sudocmd
                 )
-                return ret, conf
 
         # if over SSH, replaced allowed list with the one of overssh
         if ssh:

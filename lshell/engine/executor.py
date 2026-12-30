@@ -82,6 +82,7 @@ def _deny_with_reason(shell_context, command_line, decision):
             payload.get("command", command_line),
             shell_context.conf,
             strict=shell_context.conf["strict"],
+            sudo_word=payload.get("sudo_word"),
         )
         audit.log_command_event(
             shell_context.conf,

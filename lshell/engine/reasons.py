@@ -51,7 +51,9 @@ def to_policy_message(reason):
     if code == FORBIDDEN_SUDO_COMMAND:
         if details.get("missing_target"):
             return "forbidden sudo command (missing target command)"
-        return f"forbidden sudo command '{details.get('command', '')}'"
+        command = details.get("command", "")
+        kind = "option" if command.startswith("-") else "command"
+        return f"forbidden sudo {kind} '{command}'"
     if code == FORBIDDEN_FILE_EXTENSION:
         disallowed = details.get("disallowed_extensions", [])
         return "forbidden file extension(s) " + ", ".join(disallowed)
@@ -100,7 +102,7 @@ def to_audit_reason(reason):
 
 
 def warning_payload(reason):
-    """Map structured reasons to warn_count()/warn_unknown_syntax payload."""
+    """Map structured reasons to the payload of warn_count() or warn_unknown_syntax()."""
     code = reason.code
     details = reason.details
 
@@ -135,6 +137,7 @@ def warning_payload(reason):
             "kind": "warn_count",
             "messagetype": "sudo command",
             "command": details.get("line", ""),
+            "sudo_word": details.get("command", ""),
         }
     if code == FORBIDDEN_FILE_EXTENSION:
         return {

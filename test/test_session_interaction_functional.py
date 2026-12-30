@@ -207,7 +207,7 @@ class TestSessionInteractionFunctional(unittest.TestCase):
         try:
             output = self._run_command(child, "sudo cat /etc/passwd")
             self.assertIn(
-                'lshell: forbidden sudo command: "sudo cat /etc/passwd"',
+                'lshell: forbidden sudo command: "cat"',
                 output,
             )
             self.assertIn("lshell: warning: 1 violation remaining", output)

@@ -4,87 +4,68 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
 ### v0.12.0 (UNRELEASED)
-- Security: Includes all the changes of 0.11.2, listed below. Some of them are breaking.
-- Packaging/CI: Raised minimum supported Python version to 3.10 (`requires-python >=3.10`), removed EOL Python versions from CI, and aligned docs/package metadata with the new baseline; CI/classifiers now track active CPython release branches 3.10-3.14 (Python 3.6 reached EOL on 23/12/2021).
-- Security: Removed regex-driven shell parsing from the authorization flow.
-- Engine: Migrated security parsing to a deterministic scanner.
-- Refactor: Removed legacy `lshell.parser` compatibility wrapper; runtime and diagnostics now rely on canonical `lshell.engine.*` parsing paths only.
-- Refactor: Reorganized configuration code into `lshell/config/` with focused modules (`runtime.py`, `diagnostics.py`, `resolve.py`, `schema.py`) and updated imports accordingly.
-- Config: Unified runtime (`CheckConfig`) and diagnostics (`policy-show`) merge logic into a shared resolver to keep section precedence, include overlays, +/- list operations, `all` expansion, and glob-path handling aligned.
-- Config: Sessions now apply `[user:username]` sections, which `harden-init --user` writes and `policy-show` already reported. They are applied after `[username]`.
-- Runtime/Security: Added explicit `runtime_executor` mode selection (`shellless` default, `bash_compat` opt-in), trusted absolute bash resolution (no PATH lookup), and retained env hardening (`BASH_ENV`/`ENV`/`BASH_FUNC_*` scrubbing).
-- Runtime: `shellless` expands unquoted wildcards (`*`, `?`, `[...]`), `{a,b}` lists and leading `~`, including for `scp` paths. `sudo`/`su` arguments are never split or wildcard-expanded, and commands using `sudo`/`su` always run without bash, even with `bash_compat`.
-- Runtime: `$?` is expanded inside double quotes and other text, unquoted `#` comments are ignored, and commands killed by a signal return 128 + N.
-- Runtime: A command line has at most 32,768 characters.
-- Runtime: `help`, `history`, `jobs` and `lshow` can be piped to a command.
-- Runtime: A pipe after a `sudo` command works: `sudo dmesg | less` sends the output to `less`. The `|` was passed to the command as an argument. Thank you @yaserdashti for reporting this (#287).
-- Breaking: Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
-- Breaking: `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, `$'...'` and here-strings are rejected in both executor modes.
-- Security: In `shellless`, variable values can no longer change which command runs, and expanded arguments are re-checked against the path and file-extension policies.
-- Security: Tab completion follows the path policy in more cases.
-- Security: `include_dir` only loads the files that match its pattern: `/etc/lshell.d/*.conf` no longer loads other files. Rename any file you want to keep.
-- Security: After a reload, relative values of `path`, `include_dir`, `logpath` and `allowed_cmd_path` keep the meaning they had when the session started. They no longer depend on the directory the user is in.
-- Security: When several `[grp:...]` sections apply to a user, sessions give the highest priority to the primary group, then to the lowest group number, as `policy-show` reported. Check users who have several groups with a section.
-- Security: The path and file-extension policies are enforced more strictly on command arguments, in both executor modes and for `sudo`.
-- Security: In `bash_compat`, the path and file-extension policies and the environment restrictions also apply inside substitutions, and the file-extension policy to redirection targets.
-- Security: In `bash_compat`, an allowed name always runs the program with that name, not the bash builtin or keyword.
-- Security: In `bash_compat`, `$((...))` only accepts numbers, variable names and operators once it is expanded. Array subscripts are refused, because bash runs the commands they contain.
-- Security: An `allowed` entry with arguments (`'cat docs/a.txt'`) no longer allows a program that has this text as its name. The same goes for `overssh` and `sudo_commands`. If the name of a program contains a space, write it as in a command line: `'/opt/my\\ tool'`.
-- Breaking: A session no longer starts when a file selected by `include_dir` cannot be read by the user. Such files were ignored, with the restrictions they contain.
-- Security: `max_sessions_per_user` keeps its records in a directory per user. The first user to log in no longer locks out the others.
-- Security: `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
-- Security: Operators and quotes in the value of a variable are plain text in both executor modes: `X='a|id'; echo $X` prints `a|id`.
-- Runtime: Quotes inside other quotes, escaped quotes and comments no longer open a second prompt (`echo "it's"`), and input that ends inside quotes gives an error.
-- Packaging: The RPM has the version of lshell, so upgrades work, and installs `lshell.conf` and the logrotate file in `/etc` instead of `/usr/etc`. An edited `/usr/etc/lshell.conf` is kept as `lshell.conf.rpmsave`: copy your changes to `/etc/lshell.conf`.
-- Runtime: Commands run in the foreground of the terminal, as in other shells. `ssh` can ask for a password, editors follow window size changes, Ctrl+C goes to the running program only, and the terminal is usable after Ctrl+Z.
-- Runtime: Foreground commands end when the terminal closes. Background jobs and daemons keep running.
-- Runtime: Aliases and `;;` are no longer replaced inside quotes: `echo 'a;;b'` prints `a;;b`.
-- Runtime: A command allowed by its full path (`/usr/bin/id`) also runs without arguments. It was refused with "forbidden path".
-- Runtime: Tab escapes spaces, quotes and other special characters in file names, follows the quotes that were typed, and completes `cd` in the same way. A name with `&` could start a background job.
-- Runtime: `clear` clears the terminal. It did nothing.
-- Runtime: `cd` writes its errors to the standard error and returns 1. It returned the number of the system error, such as 2 or 20.
-- Runtime: Typing `EOF` no longer ends the session. Ctrl+D does.
-- Runtime: `~` is expanded in the value of a variable, as in `X=~/a.txt`.
-- Runtime: Aliases also work after a single `&`.
-- Runtime: `export A=1 B=2` sets both variables and `cd -- DIR` works.
-- Runtime: With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
-- Runtime: An `allowed` entry with arguments (`'cat a.txt'`) also matches when the command has more spaces between its words.
-- Runtime: Transfers refused by `scp_upload : 0` or `scp_download : 0` tell the user why.
-- Runtime: `winscp : 1` works with the WinSCP client. The login failed with "Error detecting variable containing return code of last command", and a refused command blocked the session.
-- Runtime: NUL characters in a command line are refused. They could end the session with an error.
-- Runtime: The message for a refused sudo command names that command: `forbidden sudo command: "id"`, no longer `"sudo id"`. A refused option has its own message, such as `forbidden sudo option: "-i"`. The logs keep the full line.
-- Runtime: `jobs` shows `Running` for the jobs that run. All of them were `Stopped`.
-- Runtime: `exit 3` returns 3. Without a status, `exit`, the end of the input and `.lsh` scripts return the status of the last command. They always returned 0.
-- Runtime: Commands after `help` on the same line run (`help && ls`). They were ignored.
-- Runtime: Commands in `.lsh` scripts can use several lines, with a final backslash or an open quote, as at the prompt.
-- Runtime: `.lsh` scripts can be started with arguments. They were ignored and an interactive session started instead.
-- Runtime: With `disable_exit`, a session that reads its commands from a pipe or a file ends with its input. It used to loop forever.
-- Runtime: `Ctrl+\` ends the running command, no longer the session.
-- Runtime: `fg` returns the exit status of the command, and accepts `%1`, `%%` and `%+`.
-- Runtime: Lines that start with `!` give an error instead of ending the session.
-- Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
-- Runtime: `help` lists the allowed commands and the built-in commands of lshell in two groups. `help COMMAND` describes a built-in command. Scripts that read the output of `help` may need a change.
-- Runtime: `lshow` is shorter: it no longer lists the built-in commands, and only shows the limits that are set. `lshow COMMAND` only prints the answer, such as `DENIED: 'rm' is not an allowed command`.
-- Runtime: `bg` is no longer listed or completed, as it is not supported.
-- Config: `disabled_builtins` turns off built-in commands, such as `['lshow', 'source']`. They were always available, even when `allowed` did not list them. `exit` keeps its own setting, `disable_exit`.
-- Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
-- Config: The files of `include_dir` are loaded in the order of their names, so the last one wins. The order was arbitrary.
-- Docs: Corrected the example configuration of the manual. Its `env_path` was refused, so nobody could log in with it.
-- Config: Unknown options are reported in the log and by `policy-show`, with the closest known name.
-- Config: Sessions no longer print Python tracebacks when syslog is not available or the log file cannot be written.
-- Config: Open sessions keep their policy when the configuration file is deleted or gets a mistake. They used to end at the next command.
-- Config: `warning_counter : -1` only warns the user, as documented. It ended the session at the first violation.
-- Config: Options given on the command line stay in force when the configuration file is reloaded.
-- Security: Existing files without an extension are checked against `allowed_file_extensions`.
-- Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
-- Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
-- Breaking: Removed `policy_commands`, which could hide the policy commands (`policy-show`, `lpath`, `lsudo`...) from users. Their replacement, `lshow`, is available by default, and `disabled_builtins` can turn it off. The key is ignored in configuration files, and the `--policy_commands` option is rejected.
-- CLI: Restored split diagnostics naming: `policy-show` as the external subcommand and `lshow` as the in-shell builtin.
-- CLI: Removed legacy/extra diagnostics commands `lpath`, `lsudo`, `policy-path`, and `policy-sudo`.
-- CLI: `policy-show` and `lshow` also apply the rules of the configured `runtime_executor`. A redirection is denied in `shellless`, for example.
-- CLI: `policy-show` prints the values of `[username]` sections, which were missing. Sections have the same names as in the configuration file.
-- UX: Extended `policy-show` output to include path allow/deny details and sudo policy details directly.
-- Tests: Added runtime-vs-diagnostics parity coverage for precedence, include overlays, `allowed=all` minus operations, and schema error behavior.
+Includes all the changes of 0.11.2. Some of them are breaking: read that section too if you upgrade from an older version.
+
+#### Breaking changes
+- Python 3.10 or newer is required.
+- Commands no longer run through bash by default. Redirections (`>`, `<`), `$(...)`, backquotes and `<(...)` are refused. If your users need them, set `runtime_executor : bash_compat`, which is less strict.
+- Scripts must start with an interpreter line such as `#!/bin/sh`. Without it they fail with status 126. Add the line, or use `bash_compat`.
+- Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available, even when they are in `allowed`. lshell provides `umask` (display only), `unset` and `unalias` when they are allowed.
+- `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}` and here-strings (`<<<`) are always refused. `${NAME:=...}` and `${NAME:?...}` need `bash_compat`. Move such commands to a script.
+- A command line has at most 32,768 characters, and a list such as `{1..300}` gives at most 256 words.
+- `include_dir` only loads the files that match its pattern: `/etc/lshell.d/*.conf` no longer loads `a.conf.bak`. Rename the files you want to keep.
+- A session does not start when a file selected by `include_dir` cannot be read by the user. Such files were ignored, with their restrictions. Make them readable, for example with mode 644.
+- `[user:username]` sections, which `harden-init --user` writes, now apply to sessions, after `[username]`. They were ignored: check their content.
+- When several `[grp:...]` sections apply to a user, the primary group has the highest priority, then the lowest group number. Check users who have several groups with a section.
+- `policy_commands` is removed. In sessions, `lshow` replaces `policy-show`, `policy-path`, `policy-sudo`, `lpath` and `lsudo`. To hide it, use `disabled_builtins : ['lshow']`. Remove `--policy_commands` from command lines, or lshell does not start.
+- `exit 3` returns 3, and sessions and `.lsh` scripts return the status of their last command. They always returned 0. Check the programs that use this status.
+- RPM: the configuration is now in `/etc` instead of `/usr/etc`. If you edited `/usr/etc/lshell.conf`, copy your changes from `/usr/etc/lshell.conf.rpmsave` to `/etc/lshell.conf`.
+
+#### Security
+- The path and file extension rules are stricter on command arguments, also with `sudo`. In `bash_compat`, they also apply inside substitutions and to redirections.
+- With `allowed_file_extensions`, existing files without an extension are always checked. Add `'<none>'` to the list to allow them.
+- The value of a variable is plain text: `X='a|id'; echo $X` prints `a|id`.
+- An entry with arguments, such as `'cat a.txt'`, no longer allows a program that has this text as its name. This applies to `allowed`, `overssh` and `sudo_commands`. If the name of a program contains a space, write it as in a command line: `'/opt/my\\ tool'`.
+- Tab completion follows the path rules in more cases.
+- `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
+- `max_sessions_per_user` keeps its records in one directory per user, so a user can no longer lock out the others.
+- When the configuration is reloaded, command line options stay in force, and relative paths keep the meaning they had at login.
+
+#### New
+- `runtime_executor` selects how commands run: `shellless` (default) or `bash_compat`.
+- `disabled_builtins` turns off built-in commands, such as `['lshow', 'source']`. For `exit`, use `disable_exit`.
+- `lshow` shows users their policy, and `lshow COMMAND` tells whether a command is allowed.
+- `help COMMAND` describes a built-in command.
+- `help`, `history`, `jobs` and `lshow` can be piped to a command.
+- `.lsh` scripts accept arguments, and commands on several lines.
+- `fg` accepts `%1`, `%%` and `%+`, and returns the status of the command.
+
+#### Changed
+- Commands run in the foreground of the terminal, as in other shells: `ssh` can ask for a password, and Ctrl+C only reaches the running program. When the terminal closes, the running command ends and background jobs go on.
+- `help` lists allowed commands and built-in commands in two groups. Check the scripts that read its output.
+- Mistakes in the configuration give one clear line instead of a Python traceback. An option without a value means an empty one.
+- Unknown options are reported in the log and by `policy-show`, with the closest known name.
+- Open sessions keep their policy when the configuration file is missing or has a mistake.
+- The files of `include_dir` are loaded in the order of their names, and the last one wins.
+- `policy-show` also shows the path and sudo rules, and applies those of `runtime_executor`.
+- Refused `sudo` commands and `scp` transfers tell the user what was refused.
+
+#### Fixed
+- A pipe after a `sudo` command works: `sudo dmesg | less`. Thank you @yaserdashti for reporting this (#287).
+- `winscp : 1` works with the WinSCP client in SCP mode.
+- `warning_counter : -1` only warns the user, as documented. It ended the session.
+- With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
+- A command allowed by its full path, such as `/usr/bin/id`, also runs without arguments.
+- An `allowed` entry with arguments also matches when the command has more spaces between its words.
+- Lines that start with `!`, NUL characters and `Ctrl+\` no longer end the session. Typing `EOF` does not either; Ctrl+D does.
+- With `disable_exit`, a session that reads its commands from a pipe ends with its input. It never ended.
+- Quotes inside other quotes (`echo "it's"`) no longer wait for more input. Aliases and `;;` are left alone inside quotes.
+- Tab completes names with spaces, quotes and other special characters.
+- Aliases work after `&`, `export A=1 B=2` sets both variables, `help && ls` runs both commands, and `cd -- DIR` works.
+- Commands ended by a signal return 128 plus its number, and `cd` errors return 1.
+- `jobs` shows `Running` for running jobs, and `clear` clears the terminal.
+- Sessions no longer print Python tracebacks when syslog or the log file is not available.
+- The example configuration of the manual works. Nobody could log in with it.
 
 ### v0.11.2 29/12/2026
 - Security: The `sudo_noexec.so` protection was always disabled in 0.11.0 and 0.11.1, so allowed commands such as `vim` could run any program. It works again. Thank you Dickson Wu (@DicksonWu654, SEAL & CertiK) for your help on this issue.

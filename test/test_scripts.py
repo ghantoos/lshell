@@ -14,7 +14,6 @@ LSHELL = f"{TOPDIR}/bin/lshell"
 USER = getuser()
 PROMPT = f"{USER}:~\\$"
 POLICY_HELP_COMMANDS = [
-    "bg",
     "cd",
     "clear",
     "echo",

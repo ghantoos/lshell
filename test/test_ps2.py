@@ -11,7 +11,6 @@ LSHELL = f"{TOPDIR}/bin/lshell"
 USER = getuser()
 PROMPT = f"{USER}:~\\$"
 POLICY_HELP_COMMANDS = [
-    "bg",
     "cd",
     "clear",
     "echo",
@@ -76,7 +75,7 @@ class TestFunctions(unittest.TestCase):
         self.do_exit(child)
 
     def test_multi_line_command_security_echo(self):
-        """F65 | test help, then echo FREEDOM! && help () sh && help"""
+        """F65 | test help, then echo FREEDOM! && help () sh; help"""
         child = pexpect.spawn(
             f"{LSHELL} " f"--config {CONFIG}  --forbidden \"-[';','&']\""
         )
@@ -89,10 +88,10 @@ class TestFunctions(unittest.TestCase):
         for command in POLICY_HELP_COMMANDS:
             self.assertIn(command, help_output)
 
-        # Step 2: Enter `echo FREEDOM! && help () sh && help`
+        # Step 2: Enter `echo FREEDOM! && help () sh; help`
         child.sendline("echo 1; \\")
         child.expect(">")
-        child.sendline("echo FREEDOM! && help () sh && help")
+        child.sendline("echo FREEDOM! && help () sh; help")
         child.expect(PROMPT)
 
         result = child.before.decode("utf8").strip().split("\n", 1)[1]

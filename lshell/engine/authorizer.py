@@ -235,18 +235,25 @@ def authorize(
         if command and not utils._is_allowed_command(
             command, full_command, {"allowed": allowed_commands}
         ):
+            # The command itself can be allowed, but only with other arguments.
+            other_arguments = any(
+                str(entry).startswith(f"{command} ") for entry in allowed_commands
+            )
+            not_allowed = full_command if other_arguments else command
             if policy.get("strict"):
                 return _deny(
                     reasons.FORBIDDEN_COMMAND,
                     canonical_ast,
                     command=command,
                     line=oline,
+                    not_allowed=not_allowed,
                 )
             return _deny(
                 reasons.UNKNOWN_SYNTAX,
                 canonical_ast,
                 command=full_command,
                 line=oline,
+                not_allowed=not_allowed,
             )
 
         allowed_extensions = policy.get("allowed_file_extensions")

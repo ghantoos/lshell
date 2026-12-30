@@ -265,7 +265,7 @@ To allow all commands in the user's PATH, use the value 'all'.
 .RE
 .RS
 .BR \ \ \ \ -
-\&'ls' and the commands of SHELL BUILTIN COMMANDS, except 'export', are always allowed. Removing them with "\- ['ls']" has no effect.
+\&'ls' and the first list of BUILT-IN COMMANDS are always allowed. Removing them with "\- ['ls']" has no effect.
 .RE
 if sudo(8) is installed and sudo_noexec.so is available, it will be loaded
 before running every command, preventing it from running further commands
@@ -661,40 +661,56 @@ the prompt remains understandable in monochrome or low-contrast terminals.
 When customizing \fImessages\fR, keep phrasing concise and actionable so users
 understand how to recover from denied commands.
 
-.SH SHELL BUILTIN COMMANDS
-Here is the set of commands that are always available with lshell:
+.SH BUILT-IN COMMANDS
+These commands are always available with lshell:
 .TP
-.I cd
+.I cd [directory]
 change directory
 .TP
 .I clear
 clears the terminal
 .TP
-.I export
-name of exported shell variable. Disabled by default, enable it by adding it \
-to allowed commands.
+.I exit [status], quit [status]
+exit lshell with the given status, or with the status of the last command
 .TP
-.I help, ?
-print the list of allowed commands
+.I fg [n]
+bring job to foreground: the last one, or the one with the given number (1 or %1)
+.TP
+.I help [command], ? [command]
+list the allowed commands and the built-in commands. If a built-in command is
+given, describe it.
 .TP
 .I history
 print the commands history
-.TP
-.I lshow [command]
-show resolved policy values including path and sudo sections. If a command is provided, also show allow/deny decision.
 .TP
 .I jobs
 list background jobs. When the terminal closes, for example because an ssh
 connection drops, the running command ends and background jobs go on.
 .TP
-.I fg
-bring job to foreground: the last one, or the one with the given number (1 or %1)
+.I lshow [command]
+show the policy of the session: the allowed commands, also with sudo, the paths
+and the limits that are set. The built-in commands are not listed. If a command is
+given, only show whether it is allowed.
 .TP
-.I bg
-resume job in background (not currently supported)
+.I source file
+set the variables that a file exports, on lines such as 'export NAME=value'. Other
+lines are ignored. The path policy applies to the file.
+.PP
+\fIls\fR is also always available. \fIbg\fR is not supported: it only prints a message.
+.PP
+These ones have to be in \fIallowed\fR:
 .TP
-.I exit [status], quit [status]
-exit lshell with the given status, or with the status of the last command
+.I export NAME=value
+set an environment variable
+.TP
+.I umask
+print the file mode mask. Only the configuration can change it.
+.TP
+.I unalias
+accepted without any effect
+.TP
+.I unset NAME
+remove an environment variable
 
 .SH EXAMPLES
 .TP

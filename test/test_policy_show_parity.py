@@ -88,5 +88,5 @@ class TestPolicyShowParity(LshellTestCase):
     def test_lshow_in_a_session(self):
         """The command of the session gives the same answer."""
         output = self.run_lshell("lshow echo a > out\nlshow echo a").stdout
-        self.assertIn("DENY (unsupported shell syntax: redirection", output)
-        self.assertIn("ALLOW", output)
+        self.assertIn("DENIED: unsupported shell syntax: redirection", output)
+        self.assertIn("ALLOWED: echo a\n", output)

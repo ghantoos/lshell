@@ -4,6 +4,7 @@ import os
 import re
 from typing import NamedTuple
 
+from lshell import builtincmd
 from lshell import sec
 from lshell import utils
 
@@ -23,7 +24,11 @@ def completenames(conf, text, line, *ignored):
     to overload it's output with the command available in the 'allowed'
     variable. This is useful when typing 'tab-tab' in the command prompt
     """
-    commands = conf["allowed"]
+    commands = [
+        command
+        for command in conf["allowed"]
+        if command not in builtincmd.UNSUPPORTED_BUILTINS
+    ]
 
     # Handle local relative commands explicitly allowed as "./foo".
     # readline tokenization may provide either "foo" or "./foo" as text,

@@ -11,7 +11,7 @@ class TestLshowStatus(LshellTestCase):
     def test_denied_command_keeps_the_session(self):
         """A denied command must not end the session."""
         output = self.run_lshell("lshow whoami\necho status $?\necho reached").stdout
-        self.assertIn("DENY", output.upper())
+        self.assertIn("DENIED: 'whoami' is not an allowed command", output)
         self.assertIn("$ status 2\n", output)
         self.assertIn("$ reached\n", output)
 

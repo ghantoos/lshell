@@ -49,7 +49,7 @@ class TestHelpWithOtherCommands(LshellTestCase):
         ):
             with self.subTest(line=line):
                 output = self.run_lshell(line).stdout
-                self.assertIn("lshow  source  true\nreached\n", output)
+                self.assertIn("details on a built-in command.\nreached\n", output)
 
     def test_following_commands_are_checked(self):
         """The policy applies to the whole line."""
@@ -62,7 +62,7 @@ class TestHelpWithOtherCommands(LshellTestCase):
 
     def test_help_alone(self):
         """The list of commands is printed once."""
-        for line in ("help", "?", "help echo", "help # comment"):
+        for line in ("help", "?", "help # comment"):
             with self.subTest(line=line):
                 result = self.run_lshell(line)
                 self.assertEqual(result.stdout.count("lshow"), 1, result.stdout)

@@ -13,8 +13,8 @@ import configparser
 import json
 import os
 import pwd
+import shutil
 import sys
-import textwrap
 from getpass import getuser
 
 from lshell import builtincmd
@@ -246,12 +246,11 @@ def resolve_policy(configfile, username, groups):
     }
 
 
-def policy_command_decision(command_line, policy):
-    """Determine whether a command would be allowed and why."""
+def _decide(command_line, policy):
+    """Return the decision of the policy engine for a command line."""
     from lshell.engine import authorizer as engine_authorizer  # pylint: disable=import-outside-toplevel
     from lshell.engine import normalizer as engine_normalizer  # pylint: disable=import-outside-toplevel
     from lshell.engine import parser as engine_parser  # pylint: disable=import-outside-toplevel
-    from lshell.engine import reasons as engine_reasons  # pylint: disable=import-outside-toplevel
 
     parsed = engine_parser.parse(command_line)
     canonical = engine_normalizer.normalize(parsed)
@@ -263,6 +262,14 @@ def policy_command_decision(command_line, policy):
     )
     if decision.allowed:
         decision = engine_authorizer.execution_denial(canonical, policy) or decision
+    return decision
+
+
+def policy_command_decision(command_line, policy):
+    """Determine whether a command would be allowed and why."""
+    from lshell.engine import reasons as engine_reasons  # pylint: disable=import-outside-toplevel
+
+    decision = _decide(command_line, policy)
     return {
         "allowed": decision.allowed,
         "reason": engine_reasons.to_policy_message(decision.reason),
@@ -380,13 +387,26 @@ def _render_value(value):
     return str(value)
 
 
-def _format_wrapped_list(values, indent=22, width=88):
-    joined = ", ".join(_render_value(item) for item in values) if values else "none"
-    return textwrap.fill(
-        joined,
-        width=width,
-        subsequent_indent=" " * indent,
-    )
+def heading(title):
+    """Return a title for the output of help and lshow."""
+    return _paint(title, "bold", _use_color())
+
+
+def _print_row(label, values, separator=", "):
+    """Print a label and its values, on as many lines as the terminal needs."""
+    indent = 28
+    width = max(shutil.get_terminal_size().columns, indent + 20)
+    values = [_render_value(value) for value in values] or ["none"]
+    lines = [values[0]]
+    for value in values[1:]:
+        longer = f"{lines[-1]}{separator}{value}"
+        # One column is left for the separator at the end of the line.
+        if separator != "\n" and indent + len(longer) < width:
+            lines[-1] = longer
+        else:
+            lines[-1] += separator.rstrip()
+            lines.append(value)
+    print(f"  {label:<{indent - 5}} : " + f"\n{' ' * indent}".join(lines))
 
 
 def _print_text(result, command_line=None, decision=None):
@@ -444,104 +464,76 @@ def _print_text(result, command_line=None, decision=None):
         )
 
 
-def print_user_view(result, command_line=None, decision=None):
-    """Print a concise user-facing policy-show summary and optional decision."""
-    color = _use_color()
-    policy = result["policy"]
-    strict_mode = "on" if policy.get("strict") else "off"
-    warning_counter = policy.get("warning_counter", 0)
-    warnings_value = "disabled" if warning_counter == -1 else str(warning_counter)
+def _user_limits(policy):
+    """Return the limits that apply to the user, as (label, value)."""
+    limits = []
+    if policy.get("strict"):
+        limits.append(("Strict mode", "on"))
+    if policy.get("warning_counter", 0) >= 0:
+        limits.append(("Warnings remaining", policy.get("warning_counter", 0)))
+    for label, key, unit in (
+        ("Command timeout", "command_timeout", "s"),
+        ("Session timeout", "timer", "s"),
+        ("Max sessions", "max_sessions_per_user", ""),
+        ("Max background jobs", "max_background_jobs", ""),
+        ("Max processes", "max_processes", ""),
+    ):
+        value = int(policy.get(key) or 0)
+        if value > 0:
+            limits.append((label, f"{value}{unit}"))
+    return limits
 
-    allowed_entries = sorted(set(policy.get("allowed", [])), key=str)
-    aliases = policy.get("aliases", {})
-    alias_entries = []
-    if isinstance(aliases, dict):
-        alias_entries = [f"{key} -> {value}" for key, value in sorted(aliases.items())]
-    timer_value = policy.get("timer")
-    forbidden = sorted(set(policy.get("forbidden", [])), key=str)
-    extensions = policy.get("allowed_file_extensions", [])
 
-    def _limit_or_unlimited(value, suffix=""):
-        return f"{value}{suffix}" if int(value) > 0 else "Unlimited"
-
-    print(_paint("Policy Overview", "bold", color))
-    print("-" * 15)
-    print(f"Strict mode            : {strict_mode}")
-    print(f"Warnings remaining     : {warnings_value}")
-    print(
-        "Max sessions/user      : "
-        + _limit_or_unlimited(policy.get("max_sessions_per_user", 0))
+def print_user_view(policy):
+    """Print what the policy lets the user do, for lshow."""
+    # The built-in commands are not part of the policy: help lists them.
+    hidden = set(builtincmd.ALWAYS_AVAILABLE)
+    sudo_commands = sorted(set(policy.get("sudo_commands") or []), key=str)
+    if sudo_commands:
+        # It has its own line.
+        hidden.add("sudo")
+    allowed = sorted(set(policy.get("allowed", [])) - hidden, key=str)
+    aliases = policy.get("aliases") or {}
+    allowed_paths, denied_paths = (
+        sorted(path for path in paths.split("|") if path)
+        for paths in policy.get("path", ["", ""])
     )
-    print(
-        "Max background jobs    : "
-        + _limit_or_unlimited(policy.get("max_background_jobs", 0))
-    )
-    print(
-        "Command timeout (sec)  : "
-        + _limit_or_unlimited(policy.get("command_timeout", 0), "s")
-    )
-    print(
-        "Max processes          : "
-        + _limit_or_unlimited(policy.get("max_processes", 0))
-    )
-    print("")
 
-    print(_paint("Command Access", "bold", color))
-    print("-" * 14)
-    print("Allowed commands       : ", end="")
-    print(_format_wrapped_list(allowed_entries, indent=24))
-    print("Aliases                : ", end="")
-    print(_format_wrapped_list(alias_entries, indent=24))
-    print(f"Timer                  : {timer_value}")
-    print("")
+    print(heading("Commands"))
+    _print_row("Allowed", allowed)
+    _print_row("With sudo", sudo_commands)
+    _print_row("Aliases", [f"{name} -> {aliases[name]}" for name in sorted(aliases)])
 
-    print(_paint("Security Constraints", "bold", color))
-    print("-" * 20)
-    print("Forbidden characters   : ", end="")
-    print(_format_wrapped_list(forbidden, indent=24))
-    if extensions:
-        allowed_extensions = _format_wrapped_list(
-            sorted(set(extensions), key=str), indent=24
-        )
-    else:
-        allowed_extensions = "any"
-    print("Allowed extensions     : " + allowed_extensions)
-    print("")
-
-    path_acl = policy.get("path", ["", ""])
-    allowed_paths_raw = path_acl[0] if len(path_acl) > 0 else ""
-    denied_paths_raw = path_acl[1] if len(path_acl) > 1 else ""
-    allowed_paths = sorted(path for path in allowed_paths_raw.split("|") if path)
-    denied_paths = sorted(path for path in denied_paths_raw.split("|") if path)
-
-    print("Allowed paths")
-    print("-------------")
-    if allowed_paths:
-        for path in allowed_paths:
-            print(path)
-    else:
-        print("none")
-
+    print(f"\n{heading('Files')}")
+    _print_row("Allowed paths", allowed_paths, separator="\n")
     if denied_paths:
-        print("")
-        print("Denied paths")
-        print("------------")
-        for path in denied_paths:
-            print(path)
-    print("")
-    builtincmd.cmd_lsudo(policy)
-    print("")
+        _print_row("Denied paths", denied_paths, separator="\n")
+    extensions = sorted(set(policy.get("allowed_file_extensions") or []), key=str)
+    _print_row("Allowed file extensions", extensions or ["any"])
 
-    if command_line is not None and decision is not None:
-        verdict = "ALLOW" if decision["allowed"] else "DENY"
-        verdict_style = "green" if decision["allowed"] else "red"
-        print(_paint("Command Check", "bold", color))
-        print(f"Command       : {command_line}")
-        print(
-            "Decision      : "
-            + _paint(verdict, verdict_style, color)
-            + f" ({decision['reason']})"
-        )
+    print(f"\n{heading('Restrictions')}")
+    forbidden = sorted(set(policy.get("forbidden") or []), key=str)
+    _print_row("Forbidden characters", forbidden, separator=" ")
+    for label, value in _user_limits(policy):
+        _print_row(label, [value])
+
+    print(
+        "\nType 'lshow <command>' to check a command, or 'help' for built-in commands."
+    )
+
+
+def print_user_decision(command_line, policy):
+    """Print whether a command is allowed, for lshow, and return the exit status."""
+    from lshell.engine import reasons as engine_reasons  # pylint: disable=import-outside-toplevel
+
+    decision = _decide(command_line, policy)
+    color = _use_color()
+    if decision.allowed:
+        print(f"{_paint('ALLOWED', 'green', color)}: {command_line}")
+        return 0
+    message = engine_reasons.to_user_message(decision.reason)
+    print(f"{_paint('DENIED', 'red', color)}: {message}")
+    return 2
 
 
 def main(argv):

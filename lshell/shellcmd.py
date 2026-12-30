@@ -661,17 +661,37 @@ class ShellCmd(cmd.Cmd, object):
             return 0
 
     def do_help(self, arg=None):
-        """This method overrides the original do_help method.
-        Instead of printing out the that are documented or not, it returns the
-        list of allowed commands when '?' or 'help' is entered.
-        Of course, it doesn't override the help function: any help_* method
-        will be called (e.g. help_help(self) )
-        """
+        """List the available commands, or describe the given built-in commands."""
+        if arg:
+            return self.describe_builtins(arg.split())
 
-        # Get list of allowed commands, remove duplicate 'help' then sort
-        list_tmp = list(dict.fromkeys(self.completenames("", "")).keys())
-        list_tmp.sort()
-        self.columnize(list_tmp)
+        names = sorted(set(self.completenames("", "")))
+        builtins = [name for name in names if name in builtincmd.ALWAYS_AVAILABLE]
+        allowed = [name for name in names if name not in builtins]
+        for title, group in (
+            ("Allowed commands", allowed),
+            ("Built-in commands", builtins),
+        ):
+            if group:
+                self.stdout.write(f"{policy_mode.heading(title)}\n")
+                self.columnize(group)
+                self.stdout.write("\n")
+        self.stdout.write("Type 'help <command>' for details on a built-in command.\n")
+        return 0
+
+    def describe_builtins(self, names):
+        """Print one line for each name, and return 1 when one is not a built-in."""
+        status = 0
+        for name in names:
+            description = builtincmd.BUILTIN_HELP.get(name)
+            if description is None:
+                description = (
+                    f"lshell: help: {name}: not a built-in command. "
+                    f"Type 'lshow {name}' to check if it is allowed."
+                )
+                status = 1
+            self.stdout.write(f"{description}\n")
+        return status
 
     def do_EOF(self, arg=None):  # pylint: disable=invalid-name
         """Handle Ctrl+D / EOF exactly like exit."""
@@ -687,16 +707,10 @@ class ShellCmd(cmd.Cmd, object):
         # `lshow` runs inside an active shell session. Use the in-memory runtime
         # policy so command-line overrides (for example --allowed/--sudo_commands)
         # are reflected exactly as enforced in the current session.
-        result = {"policy": self.conf}
-
-        decision = None
-        if command_line:
-            decision = policy_mode.policy_command_decision(command_line, self.conf)
-
-        policy_mode.print_user_view(result, command_line, decision)
-        if decision is None:
+        if command_line is None:
+            policy_mode.print_user_view(self.conf)
             return 0
-        return 0 if decision["allowed"] else 2
+        return policy_mode.print_user_decision(command_line, self.conf)
 
     def exit_status(self, arg):
         """Return the status given to exit, or the one of the last command.

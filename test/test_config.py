@@ -245,10 +245,8 @@ class TestFunctions(unittest.TestCase):
         child.sendline("lshow")
         child.expect(PROMPT)
         output = child.before.decode("utf-8")
-        self.assertIn("Sudo access            : enabled", output)
-        self.assertIn("Allowed via sudo", output)
         allowed_line = [
-            line for line in output.splitlines() if "Allowed via sudo" in line
+            line for line in output.splitlines() if "With sudo" in line
         ][0]
         self.assertIn("echo", allowed_line)
         self.assertIn("ls", allowed_line)

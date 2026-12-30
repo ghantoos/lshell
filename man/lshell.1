@@ -1,7 +1,7 @@
 .\"
 .\"   Man page for the Limited Shell (lshell) project.
 .\"
-.TH lshell 1 "March, 2026" "v1.0.0rc3"
+.TH lshell 1 "" "lshell" "Limited Shell"
 
 .SH NAME
 lshell \- Limited Shell
@@ -14,6 +14,9 @@ lshell \- Limited Shell
 [\fIOPTIONS\fR]
 .br
 .B lshell harden-init
+[\fIOPTIONS\fR]
+.br
+.B lshell setup-system
 [\fIOPTIONS\fR]
 
 .SH DESCRIPTION
@@ -91,6 +94,36 @@ render and run sanity checks without writing files
 .TP
 .B \--explain
 print profile hardening rationale
+.RE
+.TP
+.B setup-system
+Prepare the system after an installation with pip: create the group and the log
+directory, and add lshell to /etc/shells. Run it as root. Use with:
+.RS
+.TP
+.B \--group \fI<NAME>\fR
+group of the users who write logs (default: lshell)
+.TP
+.B \--log-dir \fI<DIR>\fR
+log directory (default: /var/log/lshell)
+.TP
+.B \--owner \fI<NAME>\fR
+owner of the log directory (default: root)
+.TP
+.B \--mode \fI<OCTAL>\fR
+mode of the log directory (default: 3770)
+.TP
+.B \--shell-path \fI<FILE>\fR
+path to add to /etc/shells (default: the installed lshell)
+.TP
+.B \--skip-shell-registration
+do not change /etc/shells
+.TP
+.B \--set-shell-user \fI<NAME>\fR
+make lshell the login shell of this user (repeatable)
+.TP
+.B \--add-group-user \fI<NAME>\fR
+add this user to the group (repeatable)
 .RE
 
 .SH CONFIGURATION
@@ -766,11 +799,16 @@ Generate a hardened scoped include file for a specific group and user directly f
 .nf
 .ft 3
 
-# /etc/lshell.d/sftp-only.conf
+# /etc/lshell.d/sftp-only.conf, without its comments
+[global]
+logpath         : '/var/log/lshell/'
+loglevel        : 2
+security_audit_json : 1
+
 [grp:sftpusers]
-allowed         : ['pwd','ls','cd']
+allowed         : ['pwd', 'ls', 'cd']
 allowed_shell_escape : []
-forbidden       : [';','&','|','`','>','<','$(','${']
+forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']
 warning_counter : 2
 strict          : 1
 scp             : 0
@@ -778,10 +816,26 @@ scp_upload      : 0
 scp_download    : 0
 sftp            : 1
 overssh         : []
+sudo_commands   : []
+allowed_file_extensions : []
+path            : []
+umask           : 0077
 
 [user:alice]
-allowed         : ['pwd','ls','cd']
-warning_counter : 1
+allowed         : ['pwd', 'ls', 'cd']
+allowed_shell_escape : []
+forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']
+warning_counter : 2
+strict          : 1
+scp             : 0
+scp_upload      : 0
+scp_download    : 0
+sftp            : 1
+overssh         : []
+sudo_commands   : []
+allowed_file_extensions : []
+path            : []
+umask           : 0077
 .ft
 .fi
 .RE

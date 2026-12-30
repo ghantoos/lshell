@@ -20,6 +20,8 @@ pip install limited-shell
 
 Upgrading with `pip` replaces the `lshell.conf` that it installed, usually `/usr/local/etc/lshell.conf`, including your changes. `lshell --help` shows which file lshell reads: if it is this one, make a copy before you upgrade.
 
+Upgrading from 0.11 changes how commands run: read the breaking changes in [CHANGELOG.md](CHANGELOG.md) first. `lshell policy-show` checks a configuration without starting a session.
+
 Prepare system resources (run as root once per host):
 
 ```bash
@@ -152,6 +154,7 @@ Primary template: [`etc/lshell.conf`](etc/lshell.conf)
 Key settings to review:
 
 - `allowed` / `forbidden`, `disabled_builtins`
+- `runtime_executor`: how commands run. `shellless`, the default, starts programs directly. `bash_compat` uses bash, for users who need redirections (`>`, `<`) or `$(...)`, and is less strict.
 - `path`
 - `sudo_commands`
 - `overssh`, `scp`, `sftp`, `scp_upload`, `scp_download`

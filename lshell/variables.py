@@ -45,7 +45,7 @@ Usage: lshell setup-system [OPTIONS]
   --group <name>            : Group for log directory (default lshell)
   --log-dir <path>          : Log directory path (default /var/log/lshell)
   --owner <user>            : Log directory owner (default root)
-  --mode <octal>            : Log directory mode (default 2770)
+  --mode <octal>            : Log directory mode (default 3770)
   --set-shell-user <name>   : Assign lshell as login shell (repeatable)
   --add-group-user <name>   : Add user to log-writer group (repeatable)
 

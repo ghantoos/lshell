@@ -23,7 +23,7 @@ Upgrading with `pip` replaces the `lshell.conf` that it installed, usually `/usr
 Prepare system resources (run as root once per host):
 
 ```bash
-lshell setup-system --group lshell --log-dir /var/log/lshell --owner root --mode 2770
+lshell setup-system --group lshell --log-dir /var/log/lshell --owner root --mode 3770
 ```
 
 Build/install from source:

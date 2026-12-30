@@ -164,7 +164,8 @@ using the -exec flag.
 
 .TP
 .I logpath
-config path (default is /var/log/lshell/)
+directory of the log files (default is /var/log/lshell/). lshell runs with the rights
+of the user, who owns the log file: use \fBsyslog\fR for logs that users cannot change.
 .TP
 .I loglevel
 0, 1, 2, 3 or 4  (0: no logs -> 4: logs everything)
@@ -174,7 +175,7 @@ config path (default is /var/log/lshell/)
 .RS
 \- set log file name, e.g. %u-%y%m%d (i.e foo-20091009.log):
 .BR \ \ \ \ %u
--> username
+-> username. Without it, all users write to the same file, and can change it.
 .RE
 .RS
 .BR \ \ \ \ %d
@@ -886,15 +887,17 @@ scpforce        : '/home/bar/uploads/'
 .TP
 In order to log a user's warnings into the logging directory (default \
 \fI/var/log/lshell/\fR), you must first create the folder (if it does not \
-exist yet) and chown it to lshell group:
+exist yet) and give it to the lshell group. The packages and \fBlshell setup-system\fR
+do it. With mode 3770, users can create log files, but not replace or delete those of
+other users:
 .RS
 .ft 3
 .nf
 .sp
 # addgroup \-\-system lshell
 # mkdir /var/log/lshell
-# chown :lshell /var/log/lshell
-# chmod 770 /var/log/lshell
+# chown root:lshell /var/log/lshell
+# chmod 3770 /var/log/lshell
 .ft
 .LP
 .RE

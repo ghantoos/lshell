@@ -69,6 +69,13 @@ def to_policy_message(reason):
     return "policy evaluation failed"
 
 
+def to_user_message(reason):
+    """Map structured reasons to the text that lshow prints."""
+    if "not_allowed" in reason.details:
+        return f"'{reason.details['not_allowed']}' is not an allowed command"
+    return to_policy_message(reason)
+
+
 def to_audit_reason(reason):
     """Map structured reasons to runtime audit strings."""
     code = reason.code

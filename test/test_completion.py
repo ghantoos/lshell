@@ -37,7 +37,6 @@ class TestFunctions(unittest.TestCase):
         result = self.child.before.decode("utf8").strip()
 
         for command in [
-            "bg",
             "cd",
             "clear",
             "echo",

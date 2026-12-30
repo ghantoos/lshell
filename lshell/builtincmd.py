@@ -45,6 +45,33 @@ OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
 # Builtins whose output can be piped to a command.
 OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
 
+# They only print that they are not supported, so nothing lists them.
+UNSUPPORTED_BUILTINS = frozenset({"bg"})
+
+# Available whatever the configuration says. 'export' has to be allowed, and users see
+# 'ls' as a program like the others.
+ALWAYS_AVAILABLE = frozenset(builtins_list) - {"export", "ls"}
+
+# Printed by "help COMMAND".
+BUILTIN_HELP = {
+    "?": "? [command]: same as help",
+    "bg": "bg: not supported",
+    "cd": "cd [directory]: change the current directory, to your home by default",
+    "clear": "clear: clear the terminal",
+    "exit": "exit [status]: end the session",
+    "export": "export NAME=value: set an environment variable",
+    "fg": "fg [n]: bring a job to the foreground, the last one by default",
+    "help": "help [command]: list the commands, or describe a built-in command",
+    "history": "history: print the command history",
+    "jobs": "jobs: list the background and stopped jobs",
+    "lshow": "lshow [command]: show your policy, or check if a command is allowed",
+    "quit": "quit [status]: same as exit",
+    "source": "source file: set the variables that a file exports",
+    "umask": "umask: print the file mode mask",
+    "unalias": "unalias: accepted without any effect",
+    "unset": "unset NAME: remove an environment variable",
+}
+
 
 def _cancel_job_timeout(job):
     """Cancel a watchdog timer attached to a background job, if any."""
@@ -167,22 +194,6 @@ def cmd_lpath(conf):
         for path in lpath_denied:
             sys.stdout.write(f"{path}\n")
     return 0
-
-
-def cmd_lsudo(conf):
-    """Show sudo policy in a concise, readable format."""
-    sudo_commands = sorted(conf.get("sudo_commands", []))
-    enabled = bool(sudo_commands)
-
-    sys.stdout.write("Sudo Policy\n")
-    sys.stdout.write("-----------\n")
-    sys.stdout.write(f"Sudo access            : {'enabled' if enabled else 'disabled'}\n")
-    if enabled:
-        sys.stdout.write(f"Allowed via sudo       : {', '.join(sudo_commands)}\n")
-        return 0
-
-    sys.stdout.write("Allowed via sudo       : none\n")
-    return 1
 
 
 def cmd_clear():

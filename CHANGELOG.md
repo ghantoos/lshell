@@ -63,6 +63,9 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `fg` returns the exit status of the command, and accepts `%1`, `%%` and `%+`.
 - Runtime: Lines that start with `!` give an error instead of ending the session.
 - Runtime: `lshow COMMAND` no longer ends the session when the command is denied. It sets `$?` to 2.
+- Runtime: `help` lists the allowed commands and the built-in commands of lshell in two groups. `help COMMAND` describes a built-in command. Scripts that read the output of `help` may need a change.
+- Runtime: `lshow` is shorter: it no longer lists the built-in commands, and only shows the limits that are set. `lshow COMMAND` only prints the answer, such as `DENIED: 'rm' is not an allowed command`.
+- Runtime: `bg` is no longer listed or completed, as it is not supported.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
 - Config: The files of `include_dir` are loaded in the order of their names, so the last one wins. The order was arbitrary.
 - Docs: Corrected the example configuration of the manual. Its `env_path` was refused, so nobody could log in with it.

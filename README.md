@@ -114,10 +114,8 @@ lshell policy-show \
 
 Inside an interactive session:
 
-- `lshow [<command...>]`
-
-`lshow` includes effective command policy, allowed/denied paths, and sudo
-policy in one output.
+- `help [<command>]` lists the allowed commands and the built-in ones, or describes a built-in command.
+- `lshow [<command...>]` shows the allowed commands, the paths and the limits of the session, or whether a command is allowed.
 
 ## Hardened profile generator
 

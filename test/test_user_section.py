@@ -45,6 +45,23 @@ class TestUserSection(LshellTestCase):
                 self.assertEqual("$ reached\n" not in output, denied)
                 self.assertEqual(self.policy_show_denies(config, "echo x"), denied)
 
+    def test_policy_show_prints_their_values(self):
+        """Each value is under the section that it comes from."""
+        config = self.config(
+            extra="[alice]\nstrict : 1\ntimer : 5\n[user:alice]\ntimer : 7\n"
+        )
+        result = subprocess.run(
+            [LSHELL, "policy-show", "--config", config, "--user", "alice"],
+            stdout=subprocess.PIPE,
+            text=True,
+            env=self.environment(),
+            check=True,
+        )
+        order, values = result.stdout.split("Resolved Values\n")
+        self.assertIn("  > [default]\n  > [alice]\n  > [user:alice]\n", order)
+        self.assertIn("\n[alice]\n  strict : 1\n", values)
+        self.assertIn("\n[user:alice]\n  timer : 7\n", values)
+
     def test_sections_of_other_users_are_ignored(self):
         """A section only applies to the user it names."""
         config = self.config(extra="[user:someone-else]\nallowed : ['true']")

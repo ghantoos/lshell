@@ -307,12 +307,6 @@ def _resolve_user_groups(username, explicit_groups):
     return resolve.group_names(primary_gid, os.getgrouplist(username, primary_gid))
 
 
-def _format_section_label(section, username):
-    if section == username:
-        return f"user:{username}"
-    return section
-
-
 def _resolve_key_value_display(conf_raw, key):
     if key == "path":
         return _safe_eval(conf_raw[key], key)
@@ -339,13 +333,10 @@ def _build_resolved_rows(result):
     rows = []
     for key in _ordered_keys(result["conf_raw"]):
         event = latest_by_key.get(key, {})
-        section = _format_section_label(
-            event.get("section", "unknown"), result["policy"]["username"]
-        )
         value = _resolve_key_value_display(result["conf_raw"], key)
         rows.append(
             {
-                "section": section,
+                "section": event.get("section", "unknown"),
                 "key": key,
                 "value": value,
             }
@@ -434,13 +425,7 @@ def _print_text(result, command_line=None, decision=None):
     print(_paint("Resolution Order", "bold", color))
     if result["applied_sections"]:
         for section in result["applied_sections"]:
-            print(
-                "  "
-                + _paint(">", "dim", color)
-                + " ["
-                + _format_section_label(section, result["policy"]["username"])
-                + "]"
-            )
+            print(f"  {_paint('>', 'dim', color)} [{section}]")
     else:
         print("  none")
 
@@ -448,11 +433,10 @@ def _print_text(result, command_line=None, decision=None):
     print(_paint("Resolved Values", "bold", color))
     grouped = _build_grouped_rows(result)
     for section in result["applied_sections"]:
-        label = _format_section_label(section, result["policy"]["username"])
         section_rows = grouped.get(section, [])
         if not section_rows:
             continue
-        print(_paint(f"[{label}]", "cyan", color))
+        print(_paint(f"[{section}]", "cyan", color))
         key_width = max(len(row["key"]) for row in section_rows)
         for row in section_rows:
             print(f"  {row['key']:<{key_width}} : {_render_value(row['value'])}")

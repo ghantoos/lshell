@@ -203,7 +203,7 @@ class TestPolicy(unittest.TestCase):
             self.assertNotIn("echo", result["policy"]["allowed"])
 
     def test_build_resolved_rows_order_and_user_origin(self):
-        """EX04 | rows are ordered and user section label is explicit."""
+        """EX04 | rows are ordered and have the name of their section."""
         result = {
             "conf_raw": {
                 "warning_counter": "2",
@@ -225,7 +225,7 @@ class TestPolicy(unittest.TestCase):
         rows = policy._build_resolved_rows(result)
         keys = [row["key"] for row in rows]
         self.assertEqual(keys, ["forbidden", "warning_counter", "umask"])
-        self.assertEqual(rows[-1]["section"], "user:bleh")
+        self.assertEqual(rows[-1]["section"], "bleh")
 
     def test_resolve_policy_supports_user_prefixed_section(self):
         """EX05 | [user:<name>] section is resolved and can override values."""

@@ -22,7 +22,7 @@ jobs:
     steps:
     - uses: actions/checkout@v5
       with:
-        fetch-depth: 2
+        fetch-depth: 0
     - name: Set up Python
       uses: actions/setup-python@v6
       with:
@@ -32,7 +32,6 @@ jobs:
       env:
         REF_TYPE: ${{ github.ref_type }}
         REF_NAME: ${{ github.ref_name }}
-        SHA: ${{ github.sha }}
         BEFORE_SHA: ${{ github.event.before }}
       run: |
         set -euo pipefail
@@ -51,7 +50,7 @@ jobs:
           exit 0
         fi
 
-        # Auto RC release from pre-release only when version file changed.
+        # Auto RC release from pre-release only when the version changed.
         if [[ "${REF_NAME}" != "pre-release" ]]; then
           echo "should_publish=false" >> "${GITHUB_OUTPUT}"
           echo "reason=not_pre_release_branch" >> "${GITHUB_OUTPUT}"
@@ -70,14 +69,16 @@ jobs:
           exit 0
         fi
 
-        if ! git diff --name-only "${BEFORE_SHA}..${SHA}" | grep -qx "lshell/variables.py"; then
+        # The file also has other constants, which change without a new version.
+        PREVIOUS_VERSION="$(git show "${BEFORE_SHA}:lshell/variables.py" | sed -n 's/^__version__ = "\(.*\)"$/\1/p')"
+        if [[ "${PREVIOUS_VERSION}" == "${CURRENT_VERSION}" ]]; then
           echo "should_publish=false" >> "${GITHUB_OUTPUT}"
-          echo "reason=version_file_not_changed" >> "${GITHUB_OUTPUT}"
+          echo "reason=version_not_changed" >> "${GITHUB_OUTPUT}"
           exit 0
         fi
 
         echo "should_publish=true" >> "${GITHUB_OUTPUT}"
-        echo "reason=rc_version_file_changed" >> "${GITHUB_OUTPUT}"
+        echo "reason=rc_version_changed" >> "${GITHUB_OUTPUT}"
     - name: Decision summary
       run: |
         echo "should_publish=${{ steps.decide.outputs.should_publish }}"

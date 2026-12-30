@@ -25,9 +25,9 @@ from lshell import configured_files
 from lshell import utils
 from lshell import variables
 from lshell import builtincmd
+from lshell.config import policy
 from lshell.config import schema
 from lshell import audit
-from lshell import containment
 from lshell.config import resolve
 
 
@@ -527,91 +527,19 @@ class CheckConfig:
             except AttributeError:
                 pass
 
-        for item in [
-            "allowed",
-            "allowed_shell_escape",
-            "allowed_file_extensions",
-            "forbidden",
-            "sudo_commands",
-            "warning_counter",
-            "env_vars",
-            "env_vars_files",
-            "timer",
-            "scp",
-            "scp_upload",
-            "scp_download",
-            "sftp",
-            "overssh",
-            "strict",
-            "aliases",
-            "messages",
-            "prompt",
-            "prompt_short",
-            "allowed_cmd_path",
-            "history_size",
-            "login_script",
-            "winscp",
-            "disable_exit",
-            "disabled_builtins",
-            "quiet",
-            "security_audit_json",
-            "max_sessions_per_user",
-            "max_background_jobs",
-            "command_timeout",
-            "max_processes",
-            "runtime_executor",
-        ]:
-            try:
-                self.conf[item] = self._parse_config_value(self.conf_raw[item], item)
-            except KeyError:
-                if item in [
-                    "allowed",
-                    "allowed_shell_escape",
-                    "allowed_file_extensions",
-                    "overssh",
-                    "sudo_commands",
-                    "env_vars_files",
-                    "disabled_builtins",
-                ]:
-                    self.conf[item] = []
-                elif item in ["history_size"]:
-                    self.conf[item] = -1
-                elif item in ["runtime_executor"]:
-                    self.conf[item] = schema.RUNTIME_EXECUTOR_SHELLLESS
-                # default scp is allowed
-                elif item in ["scp_upload", "scp_download"]:
-                    self.conf[item] = 1
-                elif item in ["aliases", "env_vars", "messages"]:
-                    self.conf[item] = {}
-                # do not set the variable
-                elif item in ["prompt"]:
-                    continue
-                else:
-                    self.conf[item] = 0
-
-        if self.conf["prompt_short"] not in [0, 1, 2]:
-            self.log.critical("lshell: config: 'prompt_short' must be 0, 1, or 2")
-            sys.exit(1)
-
         try:
-            schema.validate_runtime_executor(self.conf["runtime_executor"])
-        except ValueError as exception:
-            self.log.critical(f"lshell: config: {exception}")
-            sys.exit(1)
-
-        try:
-            builtincmd.validate_disabled_builtins(self.conf["disabled_builtins"])
+            self.conf.update(
+                policy.build(
+                    self.conf_raw,
+                    self.user,
+                    os.environ.get("HOME"),
+                    self._parse_config_value,
+                    lambda text: self.log.error(f"lshell: config: {text}"),
+                )
+            )
         except ValueError as exception:
             self.log.critical(f"lshell: config: {exception}")
             raise InvalidConfig(1) from exception
-
-        try:
-            containment.validate_runtime_config(self.conf)
-        except ValueError as exception:
-            self.log.critical(f"lshell: config: {exception}")
-            sys.exit(1)
-
-        self.conf["username"] = self.user
 
         if "umask" in self.conf_raw:
             umask_raw = str(self.conf_raw["umask"]).strip().strip("'\"")
@@ -624,24 +552,8 @@ class CheckConfig:
             self.conf["umask"] = umask_raw.zfill(4)
             os.umask(int(self.conf["umask"], 8))
 
-        if "home_path" in self.conf_raw:
-            home_path = self.conf_raw["home_path"]
-            home_path = home_path.replace("%u", self.conf["username"])
-            self.conf_raw["home_path"] = home_path
-            self.conf["home_path"] = os.path.normpath(
-                self._parse_config_value(self.conf_raw["home_path"], "home_path")
-            )
-        else:
-            self.conf["home_path"] = os.environ["HOME"]
-
         # initialize previous path to home path
         self.conf["oldpwd"] = self.conf["home_path"]
-
-        if "path" in self.conf_raw:
-            self.conf["path"] = resolve.parse_paths(self.conf_raw["path"])
-        else:
-            self.conf["path"] = [[], []]
-        self.conf["path"][0].append(os.path.realpath(self.conf["home_path"]))
 
         if "env_path" in self.conf_raw:
             self.conf["env_path"] = self._parse_config_value(
@@ -714,49 +626,11 @@ class CheckConfig:
                 )
                 sys.exit(1)
 
-        # append default commands to allowed list
-        self.conf["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
-
-        # in case sudo_commands is not empty, append sudo to allowed commands
-        if self.conf["sudo_commands"]:
-            self.conf["allowed"].append("sudo")
-
-        # add all commands present in allowed_cmd_path if specified
-        if self.conf["allowed_cmd_path"]:
-            for path in self.conf["allowed_cmd_path"]:
-                # lshell starts in the home, but a reload can happen anywhere.
-                path = os.path.join(self.conf["home_path"], path)
-                try:
-                    items = os.listdir(path)
-                except OSError as exception:
-                    self.log.error(
-                        f"lshell: config: allowed_cmd_path: {path}: {exception.strerror}"
-                    )
-                    continue
-                # add path to PATH env variable
-                os.environ["PATH"] += f":{path}"
-                # find executable file, and add them to allowed commands
-                for item in items:
-                    cmd = os.path.join(path, item)
-                    if os.access(cmd, os.X_OK):
-                        self.conf["allowed"].append(item)
-
-        # The lists are complete, except for the commands that WinSCP needs.
-        builtincmd.remove_disabled_builtins(self.conf)
-
-        # case sudo_commands set to 'all', expand to all 'allowed' commands
-        if "sudo_commands" in self.conf_raw and schema.is_all_literal(
-            str(self.conf_raw["sudo_commands"])
-        ):
-            # Keep shell-internal builtins out of sudo all-expansion while
-            # preserving `ls`, which is executed via exec_cmd in lshell.
-            exclude = [cmd for cmd in builtincmd.builtins_list if cmd != "ls"] + ["sudo"]
-            self.conf["sudo_commands"] = list(
-                dict.fromkeys(x for x in self.conf["allowed"] if x not in exclude)
-            )
-
-        # sort sudo commands
-        self.conf["sudo_commands"].sort()
+        # The commands of allowed_cmd_path are found through PATH.
+        for name in self.conf["allowed_cmd_path"] or []:
+            directory = os.path.join(self.conf["home_path"], name)
+            if os.access(directory, os.R_OK):
+                os.environ["PATH"] += f":{directory}"
 
         # Enable colored `ls` output by default while preserving explicit aliases.
         ls_color_alias = None
@@ -775,31 +649,14 @@ class CheckConfig:
             self.conf["aliases"]["ls"] = ls_color_alias
             self.conf["_auto_ls_alias"] = True
 
-        # in case winscp is set, load the needed configuration
-        if "winscp" in self.conf and self.conf["winscp"] == 1:
-            # add minimum commands required for WinSCP to work
-            self.conf["allowed"].extend(
-                ["scp", "env", "pwd", "groups", "unset", "unalias"]
-            )
-            # WinSCP mode expects scp(1) transfers to be fully enabled.
-            self.conf["scp_upload"] = 1
-            self.conf["scp_download"] = 1
+        if self.conf["winscp"] == 1:
             # scpforce applies only to forced SSH scp uploads and is ignored
             # by WinSCP mode (which runs scp within session).
             self.conf.pop("scpforce", None)
-            # remove duplicate commands, in case added in the above extension
-            self.conf["allowed"] = list(set(self.conf["allowed"]))
-            # allow the use of semicolon
-            if ";" in self.conf["forbidden"]:
-                self.conf["forbidden"].remove(";")
-
             self.log.error("WinSCP session started")
 
     def set_noexec(self):
         """This method checks the existence of the sudo_noexec library."""
-
-        # These commands are allowed whether the library is used or not.
-        self.conf["allowed"] += self.conf["allowed_shell_escape"]
 
         # check if alternative path is set in configuration file
         if "path_noexec" in self.conf_raw:

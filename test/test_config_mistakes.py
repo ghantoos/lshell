@@ -252,6 +252,29 @@ class TestUnknownOptions(LshellTestCase):
         self.assertEqual(result.stderr.count("lshell: warning: unknown option"), 3)
         self.assertEqual(len(json.loads(result.stdout)["resolution"]["warnings"]), 3)
 
+    def test_policy_show_finds_the_mistakes_of_a_session(self):
+        """Both build the policy in the same way."""
+        for options in ({"prompt_short": "7"}, {"max_processes": "-1"}):
+            with self.subTest(options=options):
+                config = self.config(**options)
+                result = subprocess.run(
+                    [LSHELL, "policy-show", "--config", config],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(next(iter(options)), result.stderr)
+                message = result.stderr.strip().removeprefix("lshell: ")
+                self.assertIn(message, self.run_lshell("true", config=config).stdout)
+
+    def test_session_without_a_home(self):
+        """The home is part of the allowed paths, so it must be known."""
+        output = self.run_lshell("echo reached", env={"HOME": ""}).stdout
+        self.assertNotIn("reached", output)
+        self.assertIn("no home directory", output)
+
     def test_known_options(self):
         """Every option of the command line and of the sample file is known."""
         with open(f"{TOPDIR}/etc/lshell.conf", encoding="utf-8") as handle:

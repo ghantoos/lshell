@@ -18,7 +18,7 @@ import sys
 from getpass import getuser
 
 from lshell import builtincmd
-from lshell import containment
+from lshell.config import policy as policy_builder
 from lshell.config import schema
 from lshell.config import resolve
 from lshell import variables
@@ -114,104 +114,6 @@ def _enter_home(policy):
     return None
 
 
-def _build_runtime_policy(conf_raw, username):
-    """Convert raw merged config values into effective runtime policy."""
-    policy = {}
-
-    for item in [
-        "allowed",
-        "allowed_shell_escape",
-        "allowed_file_extensions",
-        "forbidden",
-        "sudo_commands",
-        "warning_counter",
-        "overssh",
-        "strict",
-        "runtime_executor",
-        "aliases",
-        "messages",
-        "allowed_cmd_path",
-        "winscp",
-        "scp_upload",
-        "scp_download",
-        "disabled_builtins",
-    ]:
-        try:
-            policy[item] = _safe_eval(conf_raw[item], item)
-        except KeyError:
-            if item in [
-                "allowed",
-                "allowed_shell_escape",
-                "allowed_file_extensions",
-                "overssh",
-                "sudo_commands",
-                "allowed_cmd_path",
-                "disabled_builtins",
-            ]:
-                policy[item] = []
-            elif item in ["scp_upload", "scp_download"]:
-                policy[item] = 1
-            elif item in ["runtime_executor"]:
-                policy[item] = schema.RUNTIME_EXECUTOR_SHELLLESS
-            elif item in ["aliases", "messages"]:
-                policy[item] = {}
-            else:
-                policy[item] = 0
-
-    schema.validate_runtime_executor(policy["runtime_executor"])
-    builtincmd.validate_disabled_builtins(policy["disabled_builtins"])
-
-    policy["username"] = username
-
-    if "home_path" in conf_raw:
-        home_path = conf_raw["home_path"].replace("%u", username)
-        policy["home_path"] = os.path.normpath(_safe_eval(home_path, "home_path"))
-    else:
-        policy["home_path"] = _user_home(username) or f"/home/{username}"
-
-    if "path" in conf_raw:
-        policy["path"] = resolve.parse_paths(conf_raw["path"])
-    else:
-        policy["path"] = [[], []]
-    policy["path"][0].append(os.path.realpath(policy["home_path"]))
-
-    policy["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
-    if policy["sudo_commands"]:
-        policy["allowed"].append("sudo")
-
-    for path in policy.get("allowed_cmd_path", []):
-        if os.path.isdir(path):
-            for item in os.listdir(path):
-                cmd = os.path.join(path, item)
-                if os.access(cmd, os.X_OK):
-                    policy["allowed"].append(item)
-
-    builtincmd.remove_disabled_builtins(policy)
-
-    if "sudo_commands" in conf_raw and schema.is_all_literal(
-        str(conf_raw["sudo_commands"])
-    ):
-        exclude = [cmd for cmd in builtincmd.builtins_list if cmd != "ls"] + ["sudo"]
-        policy["sudo_commands"] = list(
-            dict.fromkeys(x for x in policy["allowed"] if x not in exclude)
-        )
-
-    policy["allowed"] += policy["allowed_shell_escape"]
-
-    if policy.get("winscp") == 1:
-        policy["allowed"].extend(["scp", "env", "pwd", "groups", "unset", "unalias"])
-        policy["scp_upload"] = 1
-        policy["scp_download"] = 1
-        policy["allowed"] = list(set(policy["allowed"]))
-        if ";" in policy["forbidden"]:
-            policy["forbidden"].remove(";")
-
-    runtime_limits = containment.get_runtime_limits(conf_raw)
-    for key in containment.RUNTIME_LIMIT_INT_KEYS:
-        policy[key] = getattr(runtime_limits, key)
-    return policy
-
-
 def resolve_policy(configfile, username, groups):
     """Resolve effective policy and detailed merge trace for policy-show mode."""
     parser = configparser.ConfigParser(interpolation=None)
@@ -268,9 +170,12 @@ def resolve_policy(configfile, username, groups):
     ]
     if include_dir and not include_files:
         warnings.append(resolve.no_included_file(include_dir))
-    policy = _build_runtime_policy(conf_raw, username)
-    if "home_path" not in conf_raw and not _user_home(username):
-        warnings.append(f"no user named '{username}': using {policy['home_path']} as home")
+    home = _user_home(username)
+    if not home:
+        home = f"/home/{username}"
+        if "home_path" not in conf_raw:
+            warnings.append(f"no user named '{username}': using {home} as home")
+    policy = policy_builder.build(conf_raw, username, home, _safe_eval, warnings.append)
     return {
         "warnings": [warning for warning in warnings if warning],
         "configfile": configfile,

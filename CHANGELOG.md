@@ -56,7 +56,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Open sessions keep their policy when the configuration file is missing or has a mistake.
 - The files of `include_dir` are loaded in the order of their names, and the last one wins.
 - `policy-show` also shows the path and sudo rules, and applies those of `runtime_executor`. With `--json`, `path` is a list of allowed paths and a list of denied paths.
-- `policy-show --user NAME` uses the home of this user, not of the person who runs it.
+- `policy-show --user NAME` uses the home of this user, not of the person who runs it. It finds the same mistakes in the configuration as a session.
 - `policy-show` and the log (`loglevel` 3) tell when `include_dir` matches no file.
 - `harden-init` tells that `[global]` has no effect in a file loaded by `include_dir`.
 - `pyparsing` is no longer needed.

@@ -258,8 +258,8 @@ set environment variables (optional)
 specify a list of files containing environment variables (optional)
 
 Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
-HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
-\fBexport\fR and assignments.
+HOME, SHELL, LD_*, PYTHON*, PERL5LIB and OPENSSL_CONF) are refused here, as they are \
+with \fBexport\fR and assignments. The administrator can set them with \fBenv_vars\fR.
 .TP
 .I forbidden
 a list of forbidden characters or commands

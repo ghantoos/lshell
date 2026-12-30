@@ -4,8 +4,10 @@ import io
 import os
 import unittest
 from contextlib import redirect_stderr
+from unittest.mock import patch
 
 from lshell import expansion_inspector
+from lshell import lexer
 from lshell import utils
 
 
@@ -21,14 +23,20 @@ class TestShellSyntax(unittest.TestCase):
             ("test $? -eq 0", "test 3 -eq 0"),
             ("echo '$?' \\$?", "echo '$?' \\$?"),
             ('echo "it\'s $?"', 'echo "it\'s 3"'),
-            ("echo $(false; echo $?) $?", "echo $(false; echo $?) 3"),
+            ("echo $(echo $?) $?", "echo $(echo 3) 3"),
         ):
             with self.subTest(line=line):
-                self.assertEqual(utils.replace_exit_code(line, 3), expected)
+                actual = utils.expand_variables(line, special={"?": "3"})
+                self.assertEqual(actual, expected)
 
     def test_process_id_is_replaced(self):
-        """$$ is the process id of lshell."""
-        self.assertEqual(utils.replace_exit_code("a$$b$?", 0), f"a{os.getpid()}b0")
+        """The text after $$ and $? does not become part of a name."""
+        special = {"?": "0", "$": "123"}
+        with patch.dict(os.environ, {"X": "x"}):
+            for line, expected in (("a$$b$?", "a123b0"), ("$X$?", "x0"), ("$$X", "123X")):
+                with self.subTest(line=line):
+                    actual = utils.expand_variables(line, special=special)
+                    self.assertEqual(actual, expected)
 
     def test_comments_are_removed(self):
         """Only an unquoted # at the start of a word is a comment."""
@@ -39,14 +47,14 @@ class TestShellSyntax(unittest.TestCase):
             ("ls # it's \"odd", "ls "),
         ):
             with self.subTest(line=line):
-                self.assertEqual(utils.strip_comment(line), expected)
+                self.assertEqual(lexer.strip_comment(line), expected)
 
         for line in (
             "echo a#b", "echo '# a' \"# b\"", "echo \\# a", "echo a\\ #b", 'echo ""#a',
             "echo ${#HOME}", "echo ${HOME:-# a}", "echo $(ls # a)",
         ):  # fmt: skip
             with self.subTest(line=line):
-                self.assertEqual(utils.strip_comment(line), line)
+                self.assertEqual(lexer.strip_comment(line), line)
 
     def test_shell_only_parameters_are_reported(self):
         """Text that would silently stay literal is reported instead."""

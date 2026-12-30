@@ -15,15 +15,16 @@ from lshell import messages
 from lshell import utils
 from lshell import audit
 from lshell import expansion_inspector
+from lshell import lexer
 
 EXTENSION_RESTRICTION_EXEMPT_COMMANDS = {"cd", "clear", "fg", "bg", "ls"}
 MAX_WILDCARD_MATCHES = 4096
 MAX_BRACE_EXPANSIONS = 256
+# Devices that give access to nothing the command does not already have.
+HARMLESS_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
 MAX_EXPANSION_RECURSION = expansion_inspector.MAX_EXPANSION_RECURSION
 
 # Backward-compatible exports used by tests and internal callers.
-_ShellExpansion = expansion_inspector._ShellExpansion
-_scan_shell_expansions = expansion_inspector._scan_shell_expansions
 inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
 rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
 
@@ -137,26 +138,6 @@ def should_enforce_file_extensions(command):
     return command not in EXTENSION_RESTRICTION_EXEMPT_COMMANDS
 
 
-def _split_command_for_auth(command_line):
-    """Return (command, args, full_command) for auth checks, skipping VAR=VALUE prefixes."""
-    try:
-        tokens = shlex.split(command_line, posix=True)
-    except ValueError:
-        return "", [], ""
-
-    index = 0
-    while index < len(tokens) and _is_assignment_word(tokens[index]):
-        index += 1
-
-    if index >= len(tokens):
-        return "", [], ""
-
-    command = tokens[index]
-    args = tokens[index + 1 :]
-    full_command = utils.join_words([command] + args)
-    return command, args, full_command
-
-
 def _count_violation(conf, primary_message, user_message=None):
     """Report a violation and end the session when no warnings are left.
 
@@ -250,20 +231,6 @@ def warn_unsupported_shell_syntax(command, conf, strict=None, ssh=None):
     log.warning(f'INFO: unsupported shell syntax -> "{detail}"')
     sys.stderr.write(primary_message + "\n")
     return 1, conf
-
-
-def tokenize_command(command):
-    """Tokenize the command line into separate commands based on the operators"""
-
-    try:
-        lexer = shlex.shlex(command, posix=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
-    except ValueError:
-        # Handle the exception and return an appropriate message or handle as needed
-        return []
-    return tokens
 
 
 def _safe_realpath(path):
@@ -690,22 +657,20 @@ def _path_tokens_from_line(line, lone_path=True):
     path_tokens = []
     for segment in segments:
         try:
-            tokens = shlex.split(segment, posix=True)
-        except ValueError:
-            tokens = tokenize_command(segment)
-        if not tokens:
+            stage = lexer.parse_stage(segment)
+            argv = [lexer.unquote(raw) for raw in stage.words]
+            targets = [
+                lexer.unquote(redirection.target)
+                for redirection in stage.redirections
+                if not lexer.duplicates_descriptor(redirection)
+            ]
+        except lexer.LexError:
             continue
 
-        index = 0
-        while index < len(tokens) and _is_assignment_word(tokens[index]):
-            index += 1
-        if index >= len(tokens):
-            continue
-
-        argv = tokens[index:]
+        path_tokens.extend(path for path in targets if path not in HARMLESS_TARGETS)
         if len(argv) > 1:
             path_tokens.extend(_argv_path_tokens(argv))
-        elif lone_path and _looks_like_path_token(argv[0]):
+        elif argv and lone_path and _looks_like_path_token(argv[0]):
             path_tokens.append(argv[0])
 
     return path_tokens
@@ -823,9 +788,7 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
         returncode += ret_check_path
 
     for expansion in expansion_inspection.executable_expansions:
-        inner = expansion.body.strip()
-        if not inner:
-            continue
+        inner = expansion.body
         if expansion.kind in {"command_substitution", "process_substitution"}:
             ret_check_path, conf = check_path(
                 inner, conf, strict=strict, ssh=ssh, lone_path=False
@@ -851,12 +814,11 @@ def check_secure(line, conf, strict=None, ssh=None, _depth=0):
     lines = utils.split_commands(line)
 
     for separate_line in lines:
-        # remove trailing parenthesis
-        separate_line = re.sub(r"\)$", "", separate_line)
-        separate_line = " ".join(separate_line.split())
-        command, command_args_list, full_command = _split_command_for_auth(
-            separate_line
-        )
+        command, _argument, words, assignments = utils._parse_command(separate_line)
+        if command is None:
+            return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
+        command_args_list = words[len(assignments) + 1 :]
+        full_command = utils.command_text(separate_line)
 
         # in case of a sudo command, check in sudo_commands list if allowed
         if command == "sudo" and command_args_list:

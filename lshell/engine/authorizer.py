@@ -182,10 +182,7 @@ def authorize(
             )
 
     for expansion in expansion_inspection.executable_expansions:
-        inner = expansion.body.strip()
-        if not inner:
-            continue
-
+        inner = expansion.body
         if expansion.kind in {"command_substitution", "process_substitution"}:
             violation = _first_path_violation(inner, policy, lone_path=False)
             if violation:
@@ -231,6 +228,12 @@ def authorize(
                     line=oline,
                     missing_target=False,
                 )
+
+        if not command and full_command:
+            # Only a redirection: no allowed command would read or write the file.
+            return _deny(
+                reasons.UNKNOWN_SYNTAX, canonical_ast, command=full_command, line=oline
+            )
 
         if command and not utils._is_allowed_command(
             command, full_command, {"allowed": allowed_commands}

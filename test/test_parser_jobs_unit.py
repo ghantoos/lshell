@@ -9,7 +9,9 @@ from unittest.mock import call, patch
 
 from lshell import builtincmd
 from lshell import completion
+from lshell import lexer
 from lshell import utils
+from lshell import word_expansion
 
 
 class FakeJob:
@@ -90,13 +92,13 @@ class TestParserUtilities(unittest.TestCase):
     def test_split_command_sequence_keeps_quoted_operators(self):
         """Keep logical operators literal when they are inside quotes."""
         line = 'echo "a&&b||c" && echo done'
-        self.assertEqual(utils.split_command_sequence(line), ['echo "a&&b||c"', "&&", "echo done"])
+        self.assertEqual(lexer.split_sequence(line), ['echo "a&&b||c"', "&&", "echo done"])
 
     def test_split_command_sequence_keeps_substitution_content(self):
         """Avoid splitting on operators located inside command substitution."""
         line = "echo $(printf '%s' 'a|b') | wc -c"
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             ["echo $(printf '%s' 'a|b')", "|", "wc -c"],
         )
 
@@ -104,7 +106,7 @@ class TestParserUtilities(unittest.TestCase):
         """Do not split on && / || that appear inside ${...} expansions."""
         line = "echo ${LSHELL_WORD:-a||b&&c} && echo done"
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             ["echo ${LSHELL_WORD:-a||b&&c}", "&&", "echo done"],
         )
 
@@ -112,65 +114,56 @@ class TestParserUtilities(unittest.TestCase):
         """Nested $(...) blocks should be treated as one command operand."""
         line = "echo $(printf '%s' \"$(echo a|tr a b)\") | wc -c"
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             ["echo $(printf '%s' \"$(echo a|tr a b)\")", "|", "wc -c"],
         )
 
     def test_split_command_sequence_rejects_unbalanced_quote(self):
         """Reject command lines with unmatched quotes."""
-        self.assertIsNone(utils.split_command_sequence('echo "unterminated'))
+        self.assertIsNone(lexer.split_sequence('echo "unterminated'))
 
     def test_split_command_sequence_does_not_split_redirection_ampersand(self):
         """Keep redirection forms like 2>&1 in the same command token."""
         line = "echo hi >/tmp/out 2>&1"
-        self.assertEqual(utils.split_command_sequence(line), [line])
+        self.assertEqual(lexer.split_sequence(line), [line])
 
     @patch.dict(os.environ, {"A": "VALUE_A", "B": "VALUE_B"}, clear=False)
     def test_expand_vars_quoted_respects_single_quotes(self):
         """Expand variables except those protected by single quotes."""
         line = "echo $A '$A' \"$B\" ${A}"
         self.assertEqual(
-            utils.expand_vars_quoted(line),
-            "echo VALUE_A '$A' \"VALUE_B\" VALUE_A",
+            utils.expand_variables(line),
+            "echo VALUE_A '$A' \"VALUE_B\" ${A}",
         )
 
     @patch.dict(os.environ, {"A": "VALUE_A"}, clear=False)
     def test_expand_vars_quoted_keeps_escaped_dollar_literal(self):
         """Backslash-escaped dollars should remain literal."""
         line = r"echo \$A \"$A\""
-        self.assertEqual(utils.expand_vars_quoted(line), r"echo \$A \"VALUE_A\"")
+        self.assertEqual(utils.expand_variables(line), r"echo \$A \"VALUE_A\"")
 
-    @patch.dict(os.environ, {"LSHELL_SET": "set"}, clear=False)
-    def test_expand_vars_quoted_should_support_shell_parameter_default_expansion(self):
-        """Expected shell parity: expand default value forms in ${...} expressions."""
-        self.assertEqual(
-            utils.expand_vars_quoted("echo ${LSHELL_UNSET:-fallback}"),
-            "echo fallback",
-        )
-        self.assertEqual(
-            utils.expand_vars_quoted("echo ${LSHELL_SET:-fallback}"),
-            "echo set",
-        )
+    @patch.dict(os.environ, {"LSHELL_SET": "set", "LSHELL_EMPTY": ""}, clear=False)
+    def test_braced_parameters_are_expanded_with_the_words(self):
+        """${...} stays in the line, for the policy, and gets its value as an argument."""
+        for word, expected in (
+            ("${LSHELL_UNSET:-fallback}", ["fallback"]),
+            ("${LSHELL_SET:-fallback}", ["set"]),
+            ("${LSHELL_SET:+ALT}", ["ALT"]),
+            ("${LSHELL_UNSET:+ALT}", []),
+            ("${LSHELL_EMPTY-a}${LSHELL_EMPTY+b}", ["b"]),
+            ("${#LSHELL_SET}", ["3"]),
+            ('"${LSHELL_UNSET:-${LSHELL_SET}}"', ["set"]),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(utils.expand_variables(word), word)
+                stage = word_expansion.expand_stage(f"echo {word}")
+                self.assertEqual(stage.argv, ["echo"] + expected)
 
-    @patch.dict(os.environ, {"LSHELL_SET": "set"}, clear=False)
-    def test_expand_vars_quoted_should_support_shell_parameter_alternative_expansion(self):
-        """Expected shell parity: support ${VAR:+alt} semantics."""
-        self.assertEqual(
-            utils.expand_vars_quoted("echo ${LSHELL_SET:+ALT}"),
-            "echo ALT",
-        )
-        self.assertEqual(
-            utils.expand_vars_quoted("echo ${LSHELL_UNSET:+ALT}"),
-            "echo ",
-        )
-
-    @patch.dict(os.environ, {"LSHELL_LEN": "abcd"}, clear=False)
-    def test_expand_vars_quoted_should_support_shell_parameter_length_expansion(self):
-        """Expected shell parity: support ${#VAR} length expansion."""
-        self.assertEqual(
-            utils.expand_vars_quoted("echo ${#LSHELL_LEN}"),
-            "echo 4",
-        )
+    def test_invalid_backtick_body_is_not_changed(self):
+        """The policy refuses this text later, with a message."""
+        for line in ("echo `'`", 'echo `"$HOME`', "echo `$(`"):
+            with self.subTest(line=line):
+                self.assertEqual(utils.expand_variables(line), line)
 
     def test_parse_command_extracts_assignments_and_command(self):
         """Split assignments from executable and arguments."""

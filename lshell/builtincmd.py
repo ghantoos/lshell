@@ -269,17 +269,20 @@ def cmd_history(conf, log):
 
 
 def cmd_export(args):
-    """Export environment variables.
-
-    Return the status, and the name of the variable that users cannot set, if any.
-    """
+    """Run an "export" line of an environment file. See export_words()."""
     try:
         tokens = shlex.split(args, posix=True)
     except ValueError:
         return 0, None
+    return export_words(tokens[tokens.index("export") + 1 :] if "export" in tokens else [])
 
+
+def export_words(words):
+    """Set the variables in NAME=value words.
+
+    Return the status, and the name of the variable that users cannot set, if any.
+    """
     # Every variable of the session is exported already, so names alone change nothing.
-    words = tokens[tokens.index("export") + 1 :] if "export" in tokens else []
     assignments = [word.split("=", 1) for word in words if "=" in word]
     # Check all of them before setting any.
     for var, _value in assignments:

@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from lshell.config.runtime import CheckConfig
 from lshell import builtincmd
+from lshell import lexer
 from lshell import sec
 from lshell.shellcmd import ShellCmd
 from lshell import utils
@@ -672,13 +673,17 @@ class TestAttackSurfacePart2(unittest.TestCase):
     def test_scan_shell_expansions_mixed_order_respects_escaping(self):
         """Scanner should parse real expansions in-order and skip escaped/literal forms."""
         line = r"echo '$(skip)' \$(skip) `echo ok` ${A:-x} $(printf done)"
-        expansions = sec._scan_shell_expansions(line)
+        expansions = [
+            (piece.kind, piece.body)
+            for piece in lexer.pieces(line)
+            if piece.kind in lexer.EXPANSIONS
+        ]
         self.assertEqual(
             expansions,
             [
-                sec._ShellExpansion("backtick", "echo ok"),
-                sec._ShellExpansion("parameter_expansion", "A:-x"),
-                sec._ShellExpansion("command_substitution", "printf done"),
+                (lexer.BACKTICK, "echo ok"),
+                (lexer.PARAMETER, "A:-x"),
+                (lexer.COMMAND, "printf done"),
             ],
         )
 

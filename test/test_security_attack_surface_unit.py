@@ -15,6 +15,7 @@ from unittest.mock import patch
 from lshell.config.runtime import CheckConfig
 from lshell.shellcmd import ShellCmd
 from lshell import sec
+from lshell import lexer
 from lshell import utils
 
 TOPDIR = f"{os.path.dirname(os.path.realpath(__file__))}/../"
@@ -65,16 +66,16 @@ class TestAttackSurface(unittest.TestCase):
         """Treat escaped pipes as literal text in a command token."""
         line = r"echo a\|b | wc -c"
         self.assertEqual(
-            utils.split_command_sequence(line), [r"echo a\|b", "|", "wc -c"]
+            lexer.split_sequence(line), [r"echo a\|b", "|", "wc -c"]
         )
 
     def test_split_command_sequence_allows_trailing_background(self):
         """Allow a trailing background operator as a separate token."""
-        self.assertEqual(utils.split_command_sequence("sleep 1 &"), ["sleep 1", "&"])
+        self.assertEqual(lexer.split_sequence("sleep 1 &"), ["sleep 1", "&"])
 
     def test_split_command_sequence_rejects_operator_smuggling(self):
         """Reject malformed operator chains that should fail closed."""
-        self.assertIsNone(utils.split_command_sequence("echo ok ||| echo pwn"))
+        self.assertIsNone(lexer.split_sequence("echo ok ||| echo pwn"))
 
     def test_check_forbidden_chars_allows_double_ampersand_when_single_forbidden(self):
         """Permit && when only single & is forbidden by policy."""

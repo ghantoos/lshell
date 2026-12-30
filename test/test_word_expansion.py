@@ -142,8 +142,8 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
     def test_spaces_inside_parameter_default_do_not_shift_the_command(self):
         """The command word must be the one seen by the authorizer."""
         line = "A=${X:- echo } whoami"
-        self.assertEqual(utils._parse_command(line)[0], "echo")
-        self.assertEqual(self.argv(line)[0], "echo")
+        self.assertEqual(utils._parse_command(line)[0], "whoami")
+        self.assertEqual(self.argv(line)[0], "whoami")
 
     def test_command_word_is_never_expanded(self):
         """Variables, wildcards and tildes stay literal in command position."""

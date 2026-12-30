@@ -30,7 +30,6 @@ classifiers = [
   "Topic :: System :: Systems Administration",
   "Topic :: Terminals",
 ]
-dependencies = ["pyparsing>=3.0.0"]
 dynamic = ["version"]
 
 [project.urls]

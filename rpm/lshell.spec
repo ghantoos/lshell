@@ -14,7 +14,6 @@ BuildRequires:  python3-devel
 BuildRequires:  python3-setuptools
 BuildRequires:  pyproject-rpm-macros
 Requires:       python3
-Requires:       python3-pyparsing >= 3.0.0
 Requires:       bash-completion
 Requires(post): coreutils
 Requires(post): grep

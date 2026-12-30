@@ -1,5 +1,7 @@
 """Checks on the files used to build packages."""
 
+import ast
+import glob
 import os
 import re
 import runpy
@@ -19,6 +21,21 @@ def read(*names):
     """Return the content of a file of the repository."""
     with open(os.path.join(TOPDIR, *names), encoding="utf-8") as handle:
         return handle.read()
+
+
+class TestDependencies(unittest.TestCase):
+    """Isolated Python finds nothing outside of its own installation."""
+
+    def test_only_the_standard_library_is_imported(self):
+        """The packages declare no other dependency."""
+        names = set()
+        for path in glob.glob(f"{TOPDIR}/lshell/**/*.py", recursive=True):
+            for node in ast.walk(ast.parse(read(path))):
+                if isinstance(node, ast.Import):
+                    names |= {alias.name.split(".")[0] for alias in node.names}
+                elif isinstance(node, ast.ImportFrom):
+                    names.add(node.module.split(".")[0])
+        self.assertEqual(names - sys.stdlib_module_names, {"lshell"})
 
 
 class TestSmokeTests(unittest.TestCase):

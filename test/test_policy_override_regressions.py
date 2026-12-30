@@ -111,7 +111,7 @@ class TestBarewordPathPolicy(unittest.TestCase):
         os.symlink(os.path.join(root, "secret"), os.path.join(home, "link"))
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(home)
-        self.conf = {"path": [f"{home}|", f"{home}/private|"]}
+        self.conf = {"path": [[home], [f"{home}/private"]]}
 
     def _denied(self, line):
         return sec.check_path(line, self.conf, completion=1)[0] == 1

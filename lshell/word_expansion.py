@@ -352,15 +352,9 @@ def expand_stage(stage_text):
 
 def path_violation(paths, conf):
     """Check literal paths, returning (message type, item) or None."""
-    path_acl = conf.get("path")
-    if not path_acl:
-        return None
-
-    allowed_roots = sec._split_path_acl_entries(path_acl[0])
-    denied_roots = sec._split_path_acl_entries(path_acl[1])
     for path in paths:
         resolved = os.path.realpath(path)
-        if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
+        if not sec.path_allowed(resolved, conf):
             return "path", sec._format_path_for_message(resolved)
     return None
 
@@ -379,7 +373,7 @@ def extension_violation(argv, conf):
 
 def path_roots(conf):
     """Return the only directories that the user may reach, or [] without a limit."""
-    roots = sec._split_path_acl_entries(conf["path"][0])
+    roots = [os.path.normpath(root) for root in conf["path"][0]]
     return [] if os.sep in roots else roots
 
 

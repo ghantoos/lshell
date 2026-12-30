@@ -314,7 +314,7 @@ class TestRsyncPathPolicy(unittest.TestCase):
 class TestTransferPolicyOverSsh(unittest.TestCase):
     """The checks apply with and without a terminal."""
 
-    def _run(self, command, options=(), tty=False, path=""):
+    def _run(self, command, options=(), tty=False, path=()):
         env = {key: value for key, value in os.environ.items() if key != "SSH_TTY"}
         env["SSH_CLIENT"] = "192.0.2.1 1 22"
         env["HOME"] = os.path.realpath(TOPDIR)
@@ -331,7 +331,7 @@ class TestTransferPolicyOverSsh(unittest.TestCase):
                     *options,
                 ]
             ).returnconf()
-            conf["path"] = [path, ""]
+            conf["path"] = [list(path), []]
             conf["ssh"] = command
             streams = {name: io.StringIO() for name in ("stdin", "stdout", "stderr")}
             with patch(
@@ -370,13 +370,13 @@ class TestTransferPolicyOverSsh(unittest.TestCase):
         root = os.path.realpath(TOPDIR)
         command = f"rsync --server -re.i . {root}/new"
         for tty in (False, True):
-            for path in (root, f"{root}|/usr/lib|"):
+            for path in ([root], [f"{root}/", "/usr/lib/"]):
                 with self.subTest(path=path, tty=tty), confine(True):
                     self.assertEqual(
                         self._run(command, tty=tty, path=path),
                         (0, f"rsync --server --confine-root={root} -re.i -- . {root}/new"),
                     )
-            for path in ("", "/", f"{root}|/|"):
+            for path in ([], ["/"], [f"{root}/", "/"]):
                 with self.subTest(path=path, tty=tty), confine(True):
                     self.assertEqual(
                         self._run(command, tty=tty, path=path),
@@ -393,7 +393,7 @@ class TestTransferPolicyOverSsh(unittest.TestCase):
         ):
             with self.subTest(supported=supported), confine(supported):
                 self.assertEqual(
-                    self._run("rsync --server -re.i . .", options, path=root), (0, executed)
+                    self._run("rsync --server -re.i . .", options, path=[root]), (0, executed)
                 )
 
     def test_direction_flags_cover_every_spelling(self):

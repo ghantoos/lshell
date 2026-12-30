@@ -24,6 +24,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 #### Security
 - lshell runs Python in isolated mode, whatever the way it was installed: it ignores `PYTHON*` variables and the Python files in the home of the user.
 - The path and file extension rules are stricter on command arguments, also with `sudo`. In `bash_compat`, they also apply inside substitutions and to redirections.
+- In `path`, a wildcard such as `/srv/*` leaves out the symbolic links that do not belong to root. If you need one of these directories, add it to `path` by its name. Links in `path` are followed once, at login.
 - With `allowed_file_extensions`, existing files without an extension are always checked. Add `'<none>'` to the list to allow them.
 - The value of a variable is plain text: `X='a|id'; echo $X` prints `a|id`.
 - An entry with arguments, such as `'cat a.txt'`, no longer allows a program that has this text as its name. This applies to `allowed`, `overssh` and `sudo_commands`. If the name of a program contains a space, write it as in a command line: `'/opt/my\\ tool'`.
@@ -54,7 +55,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Unknown options are reported in the log and by `policy-show`, with the closest known name.
 - Open sessions keep their policy when the configuration file is missing or has a mistake.
 - The files of `include_dir` are loaded in the order of their names, and the last one wins.
-- `policy-show` also shows the path and sudo rules, and applies those of `runtime_executor`.
+- `policy-show` also shows the path and sudo rules, and applies those of `runtime_executor`. With `--json`, `path` is a list of allowed paths and a list of denied paths.
 - Refused `sudo` commands and `scp` transfers tell the user what was refused.
 
 #### Fixed

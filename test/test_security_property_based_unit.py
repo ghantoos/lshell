@@ -121,8 +121,8 @@ def _path_conf(allowed_paths, denied_paths=None):
         allowed_paths = [allowed_paths]
     allowed = allowed_paths or []
     denied = denied_paths or []
-    allow_acl = "".join(f"{os.path.realpath(path)}|" for path in allowed)
-    deny_acl = "".join(f"{os.path.realpath(path)}|" for path in denied)
+    allow_acl = [os.path.realpath(path) for path in allowed]
+    deny_acl = [os.path.realpath(path) for path in denied]
     return {"path": [allow_acl, deny_acl]}
 
 
@@ -351,7 +351,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
             "strict": strict,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision(f"{command} arg", runtime_policy)
@@ -376,7 +376,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision(

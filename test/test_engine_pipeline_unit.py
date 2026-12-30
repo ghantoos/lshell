@@ -17,7 +17,7 @@ def _policy(**overrides):
         "strict": 0,
         "sudo_commands": ["ls"],
         "allowed_file_extensions": [],
-        "path": ["/|", ""],
+        "path": [["/"], []],
     }
     policy.update(overrides)
     return policy
@@ -86,13 +86,13 @@ class TestEnginePipeline(unittest.TestCase):
 
             decision_allowed = authorizer.authorize_line(
                 f"ls {allowed_dir}",
-                _policy(path=[f"{allowed_dir}|", ""]),
+                _policy(path=[[allowed_dir], []]),
                 mode="policy",
                 check_current_dir=False,
             )
             decision_blocked = authorizer.authorize_line(
                 f"ls {blocked_dir}",
-                _policy(path=[f"{allowed_dir}|", ""]),
+                _policy(path=[[allowed_dir], []]),
                 mode="policy",
                 check_current_dir=False,
             )
@@ -124,7 +124,7 @@ class TestEnginePipeline(unittest.TestCase):
                 f'"{blocked_exec}" arg',
                 _policy(
                     allowed=[blocked_exec],
-                    path=[f"{allowed_dir}|", ""],
+                    path=[[allowed_dir], []],
                     strict=1,
                 ),
                 mode="policy",
@@ -146,7 +146,7 @@ class TestEnginePipeline(unittest.TestCase):
                 f'awk \'BEGIN {{system("{blocked_exec}")}}\'',
                 _policy(
                     allowed=["awk"],
-                    path=[f"{allowed_dir}|", ""],
+                    path=[[allowed_dir], []],
                     strict=1,
                 ),
                 mode="policy",
@@ -431,7 +431,7 @@ class TestEnginePipeline(unittest.TestCase):
                 f"ls {tmpdir}/{{allowed,blocked}}",
                 _policy(
                     allowed=["ls"],
-                    path=[f"{tmpdir}|", f"{blocked_dir}|"],
+                    path=[[tmpdir], [blocked_dir]],
                     strict=1,
                 ),
                 mode="policy",
@@ -449,7 +449,7 @@ class TestEnginePipeline(unittest.TestCase):
                 f"ls {tmpdir}/@(allowed)",
                 _policy(
                     allowed=["ls"],
-                    path=[f"{tmpdir}|", ""],
+                    path=[[tmpdir], []],
                     strict=1,
                 ),
                 mode="policy",

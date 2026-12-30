@@ -83,7 +83,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 0,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision("echo hello", runtime_policy)
@@ -98,7 +98,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision("echo ok", runtime_policy)
@@ -112,7 +112,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [".log"],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision("touch report", runtime_policy)
@@ -127,7 +127,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [".log"],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision(
@@ -143,7 +143,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [".log"],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision("ls /tmp", runtime_policy)
@@ -157,7 +157,7 @@ class TestPolicy(unittest.TestCase):
             "strict": 0,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision("echo ok ||| echo pwn", runtime_policy)
@@ -363,13 +363,13 @@ class TestPolicy(unittest.TestCase):
             self.assertIn("ls", runtime_policy["overssh"])
             self.assertNotIn("scp", runtime_policy["overssh"])
 
-            self.assertTrue(runtime_policy["path"][0].startswith("/|"))
+            self.assertEqual(runtime_policy["path"][0][0], "/")
             self.assertIn(
-                f"{os.path.realpath('/var/log')}/|",
+                f"{os.path.realpath('/var/log')}/",
                 runtime_policy["path"][0],
             )
-            self.assertIn(f"{os.path.realpath('/var')}/|", runtime_policy["path"][1])
-            self.assertIn(f"{os.path.realpath('/etc')}/|", runtime_policy["path"][1])
+            self.assertIn(f"{os.path.realpath('/var')}/", runtime_policy["path"][1])
+            self.assertIn(f"{os.path.realpath('/etc')}/", runtime_policy["path"][1])
 
     def test_main_without_command_returns_success(self):
         """EX09 | policy show without command should print resolved values and exit 0."""

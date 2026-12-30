@@ -142,11 +142,10 @@ def _build_runtime_policy(conf_raw, username):
         policy["home_path"] = os.environ.get("HOME", "/")
 
     if "path" in conf_raw:
-        policy["path"] = _safe_eval(conf_raw["path"], "path")
-        policy["path"][0] += policy["home_path"]
+        policy["path"] = resolve.parse_paths(conf_raw["path"])
     else:
-        policy["path"] = ["", ""]
-        policy["path"][0] = policy["home_path"]
+        policy["path"] = [[], []]
+    policy["path"][0].append(os.path.realpath(policy["home_path"]))
 
     policy["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
     if policy["sudo_commands"]:
@@ -309,7 +308,7 @@ def _resolve_user_groups(username, explicit_groups):
 
 def _resolve_key_value_display(conf_raw, key):
     if key == "path":
-        return _safe_eval(conf_raw[key], key)
+        return resolve.parse_paths(conf_raw[key])
     try:
         value = _safe_eval(conf_raw[key], key)
         if isinstance(value, list):
@@ -484,10 +483,7 @@ def print_user_view(policy):
         hidden.add("sudo")
     allowed = sorted(set(policy.get("allowed", [])) - hidden, key=str)
     aliases = policy.get("aliases") or {}
-    allowed_paths, denied_paths = (
-        sorted(path for path in paths.split("|") if path)
-        for paths in policy.get("path", ["", ""])
-    )
+    allowed_paths, denied_paths = map(sorted, policy.get("path", [[], []]))
 
     print(heading("Commands"))
     _print_row("Allowed", allowed)

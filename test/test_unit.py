@@ -114,10 +114,10 @@ class TestFunctions(unittest.TestCase):
         self.assertIn("ls", userconf["overssh"])
         self.assertNotIn("scp", userconf["overssh"])
 
-        self.assertTrue(userconf["path"][0].startswith("/|"))
-        self.assertIn(f"{os.path.realpath('/var/log')}/|", userconf["path"][0])
-        self.assertIn(f"{os.path.realpath('/var')}/|", userconf["path"][1])
-        self.assertIn(f"{os.path.realpath('/etc')}/|", userconf["path"][1])
+        self.assertEqual(userconf["path"][0][0], "/")
+        self.assertIn(f"{os.path.realpath('/var/log')}/", userconf["path"][0])
+        self.assertIn(f"{os.path.realpath('/var')}/", userconf["path"][1])
+        self.assertIn(f"{os.path.realpath('/etc')}/", userconf["path"][1])
 
     def test_multiple_aliases_with_separator(self):
         """U13 | multiple aliases using &&, || and ; separators"""

@@ -10,6 +10,7 @@ It handles:
 The functions are callback-driven so callers control parsing, errors, and logs.
 """
 
+import ast
 import configparser
 import contextlib
 import glob
@@ -17,6 +18,7 @@ import grp
 import os
 import re
 
+from lshell import configured_files
 from lshell.config import schema
 
 
@@ -51,6 +53,40 @@ def _glob(pattern, start_directory):
         os.path.join(start_directory, path)
         for path in sorted(glob.glob(pattern, root_dir=start_directory or None))
     ]
+
+
+def _directory(path):
+    """Return a path of the policy: without links, and with a final slash."""
+    return os.path.join(os.path.realpath(path), "")
+
+
+def _matching_directories(pattern, start_directory):
+    """Return the paths of the policy that one entry of the path option stands for.
+
+    Users may be able to create what a wildcard matches. A link that does not belong to
+    root is left out there, as it could lead anywhere.
+    """
+    matches = _glob(pattern, start_directory)
+    if not glob.has_magic(pattern):
+        return [_directory(path) for path in matches]
+
+    fixed = os.path.join(start_directory, pattern)
+    while glob.has_magic(fixed):
+        fixed = os.path.dirname(fixed)
+    directories = []
+    for path in matches:
+        rest = os.path.relpath(path, fixed or ".")
+        start = os.path.realpath(fixed)
+        _real, made_by_user = configured_files.follow_links(os.path.join(start, rest))
+        if not made_by_user:
+            directories.append(_directory(path))
+    return directories
+
+
+def parse_paths(raw):
+    """Return the allowed and the denied paths from a merged path option."""
+    allowed, denied = ast.literal_eval(raw)
+    return [allowed, denied]
 
 
 def include_files(include_dir, start_directory=""):
@@ -145,10 +181,10 @@ def minusplus(
     start_directory="",
 ):
     """Apply +/- list merge operation for a single token."""
-    if key in conf_raw:
+    if key == "path":
+        current = parse_paths(conf_raw[key]) if key in conf_raw else [[], []]
+    elif key in conf_raw:
         current = parse_value(conf_raw[key], key)
-    elif key == "path":
-        current = ["", ""]
     else:
         current = []
 
@@ -156,14 +192,14 @@ def minusplus(
     if extra.startswith("+"):
         if key == "path":
             for path in sublist:
-                current[0] += os.path.realpath(os.path.join(start_directory, path)) + "/|"
+                current[0].append(_directory(os.path.join(start_directory, path)))
         else:
             for item in sublist:
                 current.append(item)
     elif extra.startswith("-"):
         if key == "path":
             for path in sublist:
-                current[1] += os.path.realpath(os.path.join(start_directory, path)) + "/|"
+                current[1].append(_directory(os.path.join(start_directory, path)))
         else:
             for item in sublist:
                 if item in current:
@@ -248,12 +284,12 @@ def merge_section(
                     continue
 
                 if key == "path":
-                    allow_deny = ["", ""]
-                    for path_pattern in parse_value(token, key):
-                        for item in _glob(path_pattern, start_directory):
-                            allow_deny[0] += os.path.realpath(item) + "/|"
-                    allow_deny[0] = allow_deny[0].replace("//", "/")
-                    conf_raw.update({key: str(allow_deny)})
+                    allowed = [
+                        directory
+                        for pattern in parse_value(token, key)
+                        for directory in _matching_directories(pattern, start_directory)
+                    ]
+                    conf_raw.update({key: str([allowed, []])})
                     _trace_event("set", token)
                     previous = conf_raw.get(key)
                     continue
@@ -275,12 +311,12 @@ def merge_section(
             continue
 
         if key == "path":
-            allow_deny = ["", ""]
-            for path_pattern in parse_value(value, key):
-                for item in _glob(path_pattern, start_directory):
-                    allow_deny[0] += os.path.realpath(item) + "/|"
-            allow_deny[0] = allow_deny[0].replace("//", "/")
-            conf_raw.update({key: str(allow_deny)})
+            allowed = [
+                directory
+                for pattern in parse_value(value, key)
+                for directory in _matching_directories(pattern, start_directory)
+            ]
+            conf_raw.update({key: str([allowed, []])})
             _trace_event("set", value)
             continue
 

@@ -43,8 +43,19 @@ def resolve(path, conf):
     of a directory above it. Such a link must not leave the allowed paths. Links that
     belong to root were made by the administrator, and can lead anywhere.
     """
+    real, made_by_user = follow_links(os.path.join(os.getcwd(), path))
+    if real is None or (made_by_user and not sec.path_allowed(real, conf)):
+        return None
+    return real
+
+
+def follow_links(path):
+    """Return the real path, and whether a link on the way does not belong to root.
+
+    The path is None when there are too many links.
+    """
     real = "/"
-    names = os.path.join(os.getcwd(), path).split("/")[::-1]
+    names = path.split("/")[::-1]
     links = 0
     made_by_user = False
     while names:
@@ -65,11 +76,9 @@ def resolve(path, conf):
             continue
         links += 1
         if links > _MAX_LINKS:
-            return None
+            return None, True
         made_by_user = made_by_user or status.st_uid != 0
         if target.startswith("/"):
             real = "/"
         names += target.split("/")[::-1]
-    if made_by_user and not sec.path_allowed(real, conf):
-        return None
-    return real
+    return real, made_by_user

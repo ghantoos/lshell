@@ -17,7 +17,7 @@ POLICY = {
     "sudo_commands": ["ls", "id"],
     "aliases": {"ll": "ls -l"},
     "forbidden": [";", "&"],
-    "path": ["/home/alice|/srv|", ""],
+    "path": [["/home/alice", "/srv"], []],
     "strict": 0,
     "warning_counter": 2,
 }
@@ -108,7 +108,7 @@ class TestLshow(unittest.TestCase):
         self.assertIn(f": /home/alice\n{' ' * 28}/srv\n", output)
         self.assertNotIn("Denied paths", output)
         self.assertIn("  Allowed file extensions : any\n", output)
-        output = self.view(path=["/srv|", "/srv/x|"], allowed_file_extensions=[".log"])
+        output = self.view(path=[["/srv"], ["/srv/x"]], allowed_file_extensions=[".log"])
         self.assertIn("  Denied paths            : /srv/x\n", output)
         self.assertIn("  Allowed file extensions : .log\n", output)
 

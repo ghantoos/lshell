@@ -92,7 +92,7 @@ class TestSudoMessages(LshellTestCase):
             "sudo_commands": ["ls"],
             "forbidden": [],
             "strict": 0,
-            "path": ["/|", ""],
+            "path": [["/"], []],
         }
         for line, reason in (
             ("sudo id", "forbidden sudo command 'id'"),

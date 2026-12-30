@@ -61,7 +61,7 @@ def _base_conf():
         "sudo_commands": ["ls"],
         "overssh": ["ls", "pwd", "echo"],
         "warning_counter": 64,
-        "path": ["/|", ""],
+        "path": [["/"], []],
         "home_path": _FUZZ_TMP,
         "promptprint": "",
         "logpath": _NullLog(),

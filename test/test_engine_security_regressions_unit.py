@@ -44,7 +44,7 @@ class TestEngineSecurityRegressions(unittest.TestCase):
             "strict": 0,
             "sudo_commands": ["ls"],
             "allowed_file_extensions": [],
-            "path": ["/|", ""],
+            "path": [["/"], []],
         }
         policy.update(overrides)
         return policy
@@ -85,7 +85,7 @@ class TestEngineSecurityRegressions(unittest.TestCase):
     def test_path_specific_allow_beats_broader_deny(self):
         """Path ACL specificity must preserve /var deny + /var/log allow behavior."""
         policy = self._policy(
-            path=["/|/var/log|", "/var|"],
+            path=[["/", "/var/log"], ["/var"]],
             allowed=["cd"],
         )
 

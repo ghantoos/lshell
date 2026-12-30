@@ -189,7 +189,7 @@ class TestParserUtilities(unittest.TestCase):
             os.mkdir(os.path.join(tmpdir, "blipdir"))
             open(os.path.join(tmpdir, "blabla"), "w", encoding="utf-8").close()
             open(os.path.join(tmpdir, "alpha"), "w", encoding="utf-8").close()
-            conf = {"home_path": tmpdir, "path": ["", ""]}
+            conf = {"home_path": tmpdir, "path": [[], []]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
                 "lshell.completion.sec.path_allowed", return_value=True
             ):
@@ -211,7 +211,7 @@ class TestParserUtilities(unittest.TestCase):
             line = f"tail -f {token}"
             begidx = line.rfind(token)
             endidx = len(line)
-            conf = {"home_path": tmpdir, "path": ["", ""]}
+            conf = {"home_path": tmpdir, "path": [[], []]}
             with patch("lshell.completion.sec.path_allowed", return_value=True):
                 result = completion.complete_list_dir(
                     conf, token, line, begidx, endidx
@@ -228,7 +228,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(tmpdir, "bla"), "w", encoding="utf-8").close()
             open(os.path.join(tmpdir, "blabla"), "w", encoding="utf-8").close()
             open(os.path.join(tmpdir, "123"), "w", encoding="utf-8").close()
-            conf = {"home_path": tmpdir, "path": ["", ""]}
+            conf = {"home_path": tmpdir, "path": [[], []]}
             with patch("lshell.completion.os.getcwd", return_value=tmpdir), patch(
                 "lshell.completion.sec.path_allowed", return_value=True
             ):
@@ -249,7 +249,7 @@ class TestParserUtilities(unittest.TestCase):
             open(os.path.join(subdir, "README.md"), "w", encoding="utf-8").close()
             os.mkdir(os.path.join(subdir, "test"))
             open(os.path.join(tmpdir, ".bashrc"), "w", encoding="utf-8").close()
-            conf = {"home_path": tmpdir, "path": ["", ""]}
+            conf = {"home_path": tmpdir, "path": [[], []]}
             line = "tail -f lshell/"
             begidx = len(line)
             endidx = len(line)
@@ -270,7 +270,7 @@ class TestParserUtilities(unittest.TestCase):
             os.mkdir(os.path.join(subdir, "rpm"))
             os.mkdir(os.path.join(subdir, "source"))
             open(os.path.join(subdir, "README.md"), "w", encoding="utf-8").close()
-            conf = {"home_path": tmpdir, "path": ["", ""]}
+            conf = {"home_path": tmpdir, "path": [[], []]}
             line = "tail -f lshell/rp"
             begidx = len("tail -f lshell/")
             endidx = len(line)
@@ -283,7 +283,7 @@ class TestParserUtilities(unittest.TestCase):
 
     def test_complete_list_dir_returns_empty_when_path_denied(self):
         """Denied paths should return an empty completion list."""
-        conf = {"home_path": "/tmp", "path": ["", ""]}
+        conf = {"home_path": "/tmp", "path": [[], []]}
         with patch(
             "lshell.completion.sec.path_allowed", return_value=False
         ), patch("lshell.completion.os.getcwd", return_value="/tmp"):
@@ -295,7 +295,7 @@ class TestParserUtilities(unittest.TestCase):
         """Denied cd completion should not suggest a standalone '/' segment."""
         conf = {
             "home_path": "/home/testuser",
-            "path": ["/var/log/|", ""],
+            "path": [["/var/log/"], []],
         }
         with patch("lshell.completion.os.getcwd", return_value="/home/testuser"), patch(
             "lshell.completion.sec.path_allowed", return_value=False

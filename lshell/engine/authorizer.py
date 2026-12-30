@@ -38,15 +38,6 @@ def _allowed_commands(policy, ssh=False):
     return set(policy.get("allowed", []))
 
 
-def _is_path_allowed(policy, candidate):
-    path_acl = policy.get("path", ["", ""])
-    allow = path_acl[0] if len(path_acl) > 0 else ""
-    deny = path_acl[1] if len(path_acl) > 1 else ""
-    allowed_roots = sec._split_path_acl_entries(allow)
-    denied_roots = sec._split_path_acl_entries(deny)
-    return sec._is_path_allowed(candidate, allowed_roots, denied_roots)
-
-
 def _first_path_violation(line, policy, check_current_dir=False, lone_path=True):
     path_tokens = sec._path_tokens_from_line(line, lone_path)
 
@@ -56,12 +47,12 @@ def _first_path_violation(line, policy, check_current_dir=False, lone_path=True)
             return item
 
         for candidate in candidates:
-            if not _is_path_allowed(policy, candidate):
+            if not sec.path_allowed(candidate, policy):
                 return sec._format_path_for_message(candidate)
 
     if check_current_dir:
         current_dir = os.path.realpath(os.getcwd())
-        if not _is_path_allowed(policy, current_dir):
+        if not sec.path_allowed(current_dir, policy):
             return sec._format_path_for_message(current_dir)
 
     return None

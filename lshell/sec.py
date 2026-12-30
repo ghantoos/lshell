@@ -466,26 +466,10 @@ def expand_shell_wildcards(item):
     return expanded_items
 
 
-def _split_path_acl_entries(path_acl):
-    """Convert legacy path ACL string format to canonical path entries."""
-    if not path_acl:
-        return []
-
-    entries = []
-    for token in str(path_acl).split("|"):
-        candidate = token.strip()
-        if not candidate:
-            continue
-        resolved = _safe_realpath(candidate)
-        if resolved:
-            entries.append(resolved)
-    return entries
-
-
 def _is_path_within_base(path, base):
     """Return True when path is equal to or nested under base."""
     try:
-        return os.path.commonpath([path, base]) == base
+        return os.path.commonpath([path, base]) == os.path.normpath(base)
     except ValueError:
         # Different mount/drive semantics: treat as not matching.
         return False
@@ -526,10 +510,10 @@ def _is_path_allowed(candidate, allowed_roots, denied_roots):
 
 def path_allowed(path, conf):
     """Return True when the path policy allows a resolved path."""
-    allow, deny = conf.get("path") or ("", "")
-    return _is_path_allowed(
-        path, _split_path_acl_entries(allow), _split_path_acl_entries(deny)
-    )
+    # These entries have no links since the configuration was read. Following them again
+    # would let a user replace one of them.
+    allowed_roots, denied_roots = conf.get("path") or ([], [])
+    return _is_path_allowed(path, allowed_roots, denied_roots)
 
 
 def _format_path_for_message(path):
@@ -697,9 +681,6 @@ def check_path(  # pylint: disable=too-many-arguments,too-many-positional-argume
     warn_count. In case of completion, it only returns 0 or 1.
     See _path_tokens_from_line() for lone_path.
     """
-    allowed_roots = _split_path_acl_entries(conf["path"][0])
-    denied_roots = _split_path_acl_entries(conf["path"][1])
-
     path_tokens = _path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
@@ -710,7 +691,7 @@ def check_path(  # pylint: disable=too-many-arguments,too-many-positional-argume
             return 1, conf
 
         for candidate in candidates:
-            if not _is_path_allowed(candidate, allowed_roots, denied_roots):
+            if not path_allowed(candidate, conf):
                 if not completion:
                     message_path = _format_path_for_message(candidate)
                     ret, conf = warn_count(
@@ -720,7 +701,7 @@ def check_path(  # pylint: disable=too-many-arguments,too-many-positional-argume
 
     if not completion:
         current_dir = os.path.realpath(os.getcwd())
-        if not _is_path_allowed(current_dir, allowed_roots, denied_roots):
+        if not path_allowed(current_dir, conf):
             ret, conf = warn_count(
                 "path",
                 _format_path_for_message(current_dir),

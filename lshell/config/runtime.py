@@ -635,11 +635,10 @@ class CheckConfig:
         self.conf["oldpwd"] = self.conf["home_path"]
 
         if "path" in self.conf_raw:
-            self.conf["path"] = self._parse_config_value(self.conf_raw["path"], "path")
-            self.conf["path"][0] += self.conf["home_path"]
+            self.conf["path"] = resolve.parse_paths(self.conf_raw["path"])
         else:
-            self.conf["path"] = ["", ""]
-            self.conf["path"][0] = self.conf["home_path"]
+            self.conf["path"] = [[], []]
+        self.conf["path"][0].append(os.path.realpath(self.conf["home_path"]))
 
         if "env_path" in self.conf_raw:
             self.conf["env_path"] = self._parse_config_value(

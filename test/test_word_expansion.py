@@ -166,7 +166,7 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
 
     def test_final_sudo_arguments_are_checked(self):
         """The executor accepts the same sudo commands as the authorizer."""
-        conf = {"sudo_commands": ["ls"], "path": ["", ""]}
+        conf = {"sudo_commands": ["ls"], "path": [[], []]}
         for line, accepted in (
             ("sudo", True),
             ("sudo ls -l", True),
@@ -227,7 +227,7 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
             "logpath": MagicMock(),
             "warning_counter": 2,
             "strict": 0,
-            "path": ["", ""],
+            "path": [[], []],
             **conf,
         }
         stderr = io.StringIO()
@@ -245,13 +245,13 @@ class TestExpansionCannotBypassPolicy(WordExpansionTestCase):
     def test_split_value_is_checked_against_path_acl(self):
         """A path hidden behind a space in a variable must be denied."""
         with patch.dict(os.environ, {"X": "a.txt /etc/hosts"}):
-            ret = self._run("cat ${X}", {"path": [f"{self.workdir}|", ""]})
+            ret = self._run("cat ${X}", {"path": [[self.workdir], []]})
         self.assertEqual(ret, 126)
 
     def test_wildcard_symlink_is_checked_against_path_acl(self):
         """Matches are resolved before the path check."""
         os.symlink("/etc/hosts", "link.txt")
-        ret = self._run("cat *.txt", {"path": [f"{self.workdir}|", ""]})
+        ret = self._run("cat *.txt", {"path": [[self.workdir], []]})
         self.assertEqual(ret, 126)
 
     def test_split_value_is_checked_against_file_extensions(self):

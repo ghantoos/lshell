@@ -24,6 +24,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 #### Security
 - lshell runs Python in isolated mode, whatever the way it was installed: it ignores `PYTHON*` variables and the Python files in the home of the user.
 - The path and file extension rules are stricter on command arguments, also with `sudo`. In `bash_compat`, they also apply inside substitutions and to redirections.
+- In `bash_compat`, the file name of `>&file` is expanded once, as for `>file`.
 - In `path`, a wildcard such as `/srv/*` leaves out the symbolic links that do not belong to root. If you need one of these directories, add it to `path` by its name. Links in `path` are followed once, at login.
 - With `allowed_file_extensions`, existing files without an extension are always checked. Add `'<none>'` to the list to allow them.
 - The value of a variable is plain text: `X='a|id'; echo $X` prints `a|id`.

@@ -226,6 +226,11 @@ class _Renderer:
             raise UnsupportedSyntax(f"ambiguous redirection to {raw}")
         if words[0] not in sec.HARMLESS_TARGETS:
             targets.append(words[0])
+        if operator.endswith(">&") and not re.fullmatch(r"\d+-?|-", words[0]):
+            if operator[:-2] and int(operator[:-2]) != 1:
+                raise UnsupportedSyntax(f"ambiguous redirection to {raw}")
+            # The same for a file, but bash expands the word of ">&" twice.
+            operator = "&>"
         return f"{operator} {shlex.quote(words[0])}"
 
     def _process_substitution(self, raw, evaluate):

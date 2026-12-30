@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import signal
+import stat
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -28,7 +29,9 @@ RUNTIME_LIMIT_INT_KEYS = (
     "max_processes",
 )
 
-_DEFAULT_SESSION_STATE_ROOT = os.path.join(tempfile.gettempdir(), "lshell", "sessions")
+# Other users can create these names first, so some spare ones are needed.
+_MAX_STATE_DIRECTORIES = 100
+_PROCESS_NAME = "lshell"
 
 
 @dataclass(frozen=True)
@@ -86,11 +89,34 @@ def get_runtime_limits(conf):
     )
 
 
+def _is_private_directory(path):
+    """Return True for a directory that only the current user can change."""
+    status = os.lstat(path)
+    return (
+        stat.S_ISDIR(status.st_mode)
+        and status.st_uid == os.geteuid()
+        and not status.st_mode & 0o022
+    )
+
+
 def _session_state_root():
+    """Return the directory that holds the session records, creating it if needed.
+
+    The default one is private to the user. All sessions of a user must agree on it,
+    so its name is predictable, and names taken by other users are skipped.
+    """
     configured = os.environ.get("LSHELL_SESSION_DIR")
     if configured:
         return configured
-    return _DEFAULT_SESSION_STATE_ROOT
+
+    base = os.path.join(tempfile.gettempdir(), f"lshell-{os.geteuid()}")
+    for number in range(_MAX_STATE_DIRECTORIES):
+        path = f"{base}-{number}" if number else base
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(path, mode=0o700)
+        if _is_private_directory(path):
+            return path
+    raise FileExistsError(errno.EEXIST, "no usable session directory", base)
 
 
 def _sanitize_component(value):
@@ -116,6 +142,49 @@ def _read_proc_start_time(pid):
     if len(fields) < 22:
         return None
     return fields[21]
+
+
+def name_process():
+    """Give this process the name that pgrep and running_sessions() look for (Linux)."""
+    with contextlib.suppress(OSError):
+        with open("/proc/self/comm", "w", encoding="ascii") as comm:
+            comm.write(_PROCESS_NAME)
+
+
+def _session_of_process(pid):
+    """Return (parent, LOGNAME) for a process of this user that runs lshell, or None."""
+    try:
+        if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+            return None
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
+            name, _separator, fields = handle.read().rpartition(")")
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            environment = handle.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    if name.partition("(")[2] != _PROCESS_NAME:
+        return None
+    names = [item[8:] for item in environment if item.startswith(b"LOGNAME=")]
+    return int(fields.split()[1]), os.fsdecode(names[0]) if names else None
+
+
+def running_sessions(username):
+    """Count the other sessions of a user by their processes, or return 0 without /proc.
+
+    Users can delete the records of their sessions, for example with SFTP.
+    """
+    try:
+        processes = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    except OSError:
+        return 0
+    found = {pid: _session_of_process(pid) for pid in processes if pid != os.getpid()}
+    sessions = {pid: session for pid, session in found.items() if session}
+    # The child of a session has the same name until it starts its program. Accounts
+    # can share a user id.
+    return sum(
+        parent not in sessions and logname in (None, username)
+        for parent, logname in sessions.values()
+    )
 
 
 def _is_pid_alive(pid):
@@ -159,14 +228,36 @@ class SessionAccountant:
         self.limits = get_runtime_limits(conf)
         self.username = str(conf.get("username") or os.environ.get("USER") or "unknown")
         self.session_id = str(conf.get("session_id") or uuid.uuid4().hex)
-        self.state_root = _session_state_root()
-        self.user_dir = os.path.join(self.state_root, _sanitize_component(self.username))
+        self.user_dir = None
+        self.session_file = None
+        if self.limits.max_sessions_per_user > 0:
+            self._locate_records()
+        self._registered = False
+        self._previous_signal_handlers = {}
+
+    def _locate_records(self):
+        """Set the paths of the session records, or refuse the session."""
+        try:
+            self.user_dir = os.path.join(
+                _session_state_root(), _sanitize_component(self.username)
+            )
+            os.makedirs(self.user_dir, mode=0o700, exist_ok=True)
+        except OSError as exception:
+            raise ContainmentViolation(
+                reason_code=reason_with_details(
+                    "runtime_limit.session_records_unavailable", user=self.username
+                ),
+                user_message="lshell: session denied: cannot count active sessions",
+                log_message=(
+                    "lshell: runtime containment denied session start: "
+                    f"user={self.username}, cannot use {exception.filename}: "
+                    f"{exception.strerror}"
+                ),
+            ) from exception
         self.session_file = os.path.join(
             self.user_dir,
             f"session-{_sanitize_component(self.session_id)}-{os.getpid()}.json",
         )
-        self._registered = False
-        self._previous_signal_handlers = {}
 
     @contextlib.contextmanager
     def _user_lock(self):
@@ -220,11 +311,13 @@ class SessionAccountant:
             return
 
         with self._user_lock():
-            active_sessions = self._active_sessions_locked()
-            if len(active_sessions) >= max_sessions:
+            active_sessions = max(
+                len(self._active_sessions_locked()), running_sessions(self.username)
+            )
+            if active_sessions >= max_sessions:
                 reason = reason_with_details(
                     "runtime_limit.max_sessions_per_user_exceeded",
-                    active=len(active_sessions),
+                    active=active_sessions,
                     limit=max_sessions,
                     user=self.username,
                 )
@@ -236,7 +329,7 @@ class SessionAccountant:
                     ),
                     log_message=(
                         "lshell: runtime containment denied session start: "
-                        f"user={self.username}, active={len(active_sessions)}, "
+                        f"user={self.username}, active={active_sessions}, "
                         f"limit={max_sessions}"
                     ),
                 )

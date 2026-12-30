@@ -23,6 +23,12 @@ class TestCliArgs(unittest.TestCase):
 
     shell = None
 
+    def setUp(self):
+        # main() would rename the process of the tests, which then counts as a session.
+        patcher = patch("lshell.cli.containment.name_process")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _run_main_and_capture_args(self, env_value, default_config="/etc/lshell.conf"):
         captured = {}
 

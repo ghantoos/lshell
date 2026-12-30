@@ -22,6 +22,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - RPM: the configuration is now in `/etc` instead of `/usr/etc`. If you edited `/usr/etc/lshell.conf`, copy your changes from `/usr/etc/lshell.conf.rpmsave` to `/etc/lshell.conf`.
 
 #### Security
+- lshell runs Python in isolated mode, whatever the way it was installed: it ignores `PYTHON*` variables and the Python files in the home of the user.
 - The path and file extension rules are stricter on command arguments, also with `sudo`. In `bash_compat`, they also apply inside substitutions and to redirections.
 - With `allowed_file_extensions`, existing files without an extension are always checked. Add `'<none>'` to the list to allow them.
 - The value of a variable is plain text: `X='a|id'; echo $X` prints `a|id`.

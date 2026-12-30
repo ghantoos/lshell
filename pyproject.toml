@@ -37,11 +37,10 @@ dynamic = ["version"]
 GitHub = "https://github.com/ghantoos/lshell"
 Changelog = "https://github.com/ghantoos/lshell/blob/main/CHANGELOG.md"
 
-[project.scripts]
-lshell = "lshell.cli:main"
-
 [tool.setuptools]
 include-package-data = true
+# Not an entry point: its Python would read files in the home of the user.
+script-files = ["launcher/lshell"]
 
 [tool.setuptools.packages.find]
 include = ["lshell*"]

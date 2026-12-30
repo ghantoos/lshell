@@ -52,6 +52,12 @@ class TestCliArgs(unittest.TestCase):
 
         return captured["args"]
 
+    def setUp(self):
+        # main() would rename the process of the tests, which then counts as a session.
+        patcher = patch("lshell.cli.containment.name_process")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_main_ignores_lshell_args_from_env(self):
         """LSHELL_ARGS is user-controlled and must never add options."""
         args = self._run_main_and_capture_args("['--config', '/tmp/lshell.conf']")

@@ -130,6 +130,17 @@ class TestHardenInit(unittest.TestCase):
             self.assertIn("[global]", data)
             self.assertIn("strict          : 1", data)
 
+    def test_global_options_of_an_included_file(self):
+        """The file and the command tell that they belong in the main file."""
+        with tempfile.TemporaryDirectory(prefix="lshell-hardeninit-") as tempdir:
+            output_file = os.path.join(tempdir, "profile.conf")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                hardeninit.main(["--profile", "sftp-only", "--output", output_file])
+            with open(output_file, "r", encoding="utf-8") as handle:
+                self.assertIn("only reads [global] from its main", handle.read())
+        self.assertIn("Set them in the main configuration file", stdout.getvalue())
+
     def test_main_defaults_output_to_etc_lshell_d_profile_conf(self):
         """Without output/stdout/dry-run, write to /etc/lshell.d/<profile>.conf."""
         with patch("lshell.hardeninit._write_output") as write_output:

@@ -203,7 +203,7 @@ FIELD_COMMENTS = {
     "allowed_file_extensions": (
         "Optional file-type allow-list; empty means no extension restriction."
     ),
-    "path": "Optional path restrictions; empty list disables path ACL enforcement.",
+    "path": "Directories the user can reach besides their home; empty means only the home.",
     "umask": "Conservative process umask for files created in shell sessions.",
     "logpath": "Centralized log directory used by lshell.",
     "loglevel": "Logging verbosity (0-4). Use >=2 for security operations.",
@@ -366,6 +366,8 @@ def render_profile(profile_name, profile_data, groups=None, users=None):
         f"# Generated (UTC): {timestamp}",
         "# Review this baseline and scope per-user/group overrides as needed.",
         "",
+        "# lshell only reads [global] from its main configuration file. When include_dir",
+        "# loads this file, copy these options there.",
         "[global]",
     ]
 
@@ -413,6 +415,14 @@ def _write_output(path, rendered_config):
         handle.write(rendered_config)
     if is_new:
         os.chmod(path, 0o644)
+
+
+def _print_written(path):
+    print(f"lshell harden-init: wrote {path}")
+    print(
+        "lshell harden-init: note: when include_dir loads this file, its [global] "
+        "options have no effect. Set them in the main configuration file."
+    )
 
 
 def _default_output_path(profile_name):
@@ -465,7 +475,7 @@ def _run_wizard():
         return 1
 
     _write_output(output_path, rendered)
-    print(f"lshell harden-init: wrote {output_path}")
+    _print_written(output_path)
     return 0
 
 
@@ -611,7 +621,7 @@ def main(argv=None):
         print(f"lshell harden-init: {exception}", file=sys.stderr)
         return 1
 
-    print(f"lshell harden-init: wrote {args.output}")
+    _print_written(args.output)
     return 0
 
 

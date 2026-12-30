@@ -86,7 +86,7 @@ class TestBashWords(unittest.TestCase):
         words = bashwords.split_words("cat <a 2>&1 >>'b c'|d")
         self.assertEqual(
             [(word.text(), word.redirection) for word in words],
-            [("cat", False), ("a", True), ("2", False), ("1", False), ("b c", True), ("d", False)],
+            [("cat", False), ("a", True), ("1", True), ("b c", True), ("d", False)],
         )
 
 

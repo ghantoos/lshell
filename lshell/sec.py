@@ -15,9 +15,21 @@ from lshell import utils
 from lshell import audit
 from lshell import bashwords
 from lshell import transfer
+from lshell import variables
 
 EXTENSION_RESTRICTION_EXEMPT_COMMANDS = {"cd", "clear", "fg", "bg", "ls"}
 MAX_WILDCARD_MATCHES = 4096
+MAX_SUBSTITUTION_DEPTH = 10
+# Builtins of bash that evaluate what is between brackets in the name of a variable.
+EVALUATING_BUILTINS = {
+    "getopts",
+    "mapfile",
+    "read",
+    "readarray",
+    "readonly",
+    "unset",
+    "wait",
+}
 
 
 def _is_assignment_word(word):
@@ -45,8 +57,96 @@ def _split_command_for_auth(command_line):
 
     command = tokens[index]
     args = tokens[index + 1 :]
-    full_command = " ".join([command] + args).strip()
+    # A name with a space is not the name of a command followed by its argument.
+    name = shlex.quote(command) if re.search(r"\s", command) else command
+    full_command = " ".join([name] + args).strip()
     return command, args, full_command
+
+
+def refused_sudo_command(argv, sudo_commands):
+    """Return the word that sudo must not run, or None when argv is accepted.
+
+    The forms are "sudo command" and "sudo -u user command". The word is empty when the
+    command is missing.
+    """
+    if argv[:1] != ["sudo"] or len(argv) == 1:
+        return None
+    position = 3 if argv[1] == "-u" else 1
+    command = argv[position] if position < len(argv) else ""
+    return None if utils.is_command_name_listed(command, sudo_commands) else command
+
+
+def _refused_segment(segment, conf, depth):
+    """Check one command for refused_words()."""
+    executable, _argument, split, assignments = utils._parse_command(segment)
+    names = []
+    argv = []
+    substituted = False
+    for word in bashwords.split_words(segment, strict=True):
+        for line in word.substitutions:
+            refused = refused_words(line, conf, depth + 1)
+            if refused:
+                return refused
+        if word.redirection:
+            continue
+        name = None if argv else word.assigned_name()
+        if name:
+            names.append(name)
+        elif not argv:
+            if word.opaque:
+                raise bashwords.UnexpectedSyntax(segment)
+            argv.append(word.text())
+        elif word.opaque:
+            substituted = True
+        else:
+            arguments = bashwords.expand(word)
+            # Unless it is just "", bash can remove an empty word.
+            substituted = substituted or ("" in arguments and bool(word.chars))
+            argv += arguments
+
+    if executable is None or names != [name for name, _value in assignments]:
+        raise bashwords.UnexpectedSyntax(segment)
+    if (argv[0] if argv else "") != executable:
+        raise bashwords.UnexpectedSyntax(segment)
+    if depth:
+        # cmd_parse_execute() does this for the line itself.
+        for name in names:
+            if variables.is_forbidden_environment_variable(name):
+                return "environment variable", name
+        if not executable or executable == "time":  # a keyword of bash
+            raise bashwords.UnexpectedSyntax(segment)
+
+    if executable == "sudo":
+        # Alone, sudo gets the words of the line. In a pipeline, bash expands them.
+        for words in (argv, split[len(assignments) :]):
+            if substituted or refused_sudo_command(words, conf["sudo_commands"]) is not None:
+                return "sudo command", segment
+    if executable in EVALUATING_BUILTINS:
+        if substituted or any("[" in argument for argument in argv[1:]):
+            return "argument", segment
+    return None
+
+
+def refused_words(line, conf, depth=0):
+    """Return (message type, item) when bash would run more than what was checked.
+
+    The other checks read the words of the line in their own way. This one makes sure
+    that bash finds the same commands in the line that it receives, with arguments that
+    follow the rules of sudo. Return None when it does.
+    """
+    segments = utils.split_command_sequence(line)
+    if segments is None or depth > MAX_SUBSTITUTION_DEPTH:
+        return "unknown syntax", line
+    for segment in utils.split_commands(line):
+        try:
+            refused = _refused_segment(segment, conf, depth)
+        except bashwords.UnexpectedSyntax:
+            return "unknown syntax", segment
+        except (bashwords.UnpredictableWord, OSError, ValueError) as exception:
+            return "path", str(exception)
+        if refused:
+            return refused
+    return None
 
 
 def warn_count(messagetype, command, conf, strict=None, ssh=None):
@@ -499,21 +599,18 @@ def check_secure(line, conf, strict=None, ssh=None):
                 ret, conf = warn_count("character", item, conf, strict=strict, ssh=ssh)
                 return ret, conf
 
-    # check if the line contains $(foo) executions, and check them
-    executions = re.findall(r"\$\([^)]+[)]", line)
+    # check the commands of $(foo), `foo`, <(foo) and >(foo)
+    try:
+        executions = bashwords.substitutions(line)
+    except bashwords.UnexpectedSyntax:
+        return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
     for item in executions:
         # recurse on check_path
-        ret_check_path, conf = check_path(item[2:-1].strip(), conf, strict=strict)
+        ret_check_path, conf = check_path(item.strip(), conf, strict=strict)
         returncode += ret_check_path
 
         # recurse on check_secure
-        ret_check_secure, conf = check_secure(item[2:-1].strip(), conf, strict=strict)
-        returncode += ret_check_secure
-
-    # check for executions using back quotes '`'
-    executions = re.findall(r"\`[^`]+[`]", line)
-    for item in executions:
-        ret_check_secure, conf = check_secure(item[1:-1].strip(), conf, strict=strict)
+        ret_check_secure, conf = check_secure(item.strip(), conf, strict=strict)
         returncode += ret_check_secure
 
     # check if the line contains ${foo=bar}, and check them
@@ -530,33 +627,20 @@ def check_secure(line, conf, strict=None, ssh=None):
     # if unknown commands where found, return 1 and don't execute the line
     if returncode > 0:
         return 1, conf
-    # in case the $(foo) or `foo` command passed the above tests
-    elif line.startswith("$(") or line.startswith("`"):
-        return 0, conf
 
     lines = utils.split_commands(line)
 
     for separate_line in lines:
-        # remove trailing parenthesis
-        separate_line = re.sub(r"\)$", "", separate_line)
-        separate_line = " ".join(separate_line.split())
         command, command_args_list, full_command = _split_command_for_auth(
             separate_line
         )
 
         # in case of a sudo command, check in sudo_commands list if allowed
         if command == "sudo" and command_args_list:
-            # allow the -u (user) flag
-            if command_args_list[0] == "-u" and command_args_list:
-                if len(command_args_list) < 3:
-                    ret, conf = warn_count(
-                        "sudo command", oline, conf, strict=strict, ssh=ssh
-                    )
-                    return ret, conf
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
-            if sudocmd not in conf["sudo_commands"] and command_args_list:
+            sudocmd = refused_sudo_command(
+                [command, *command_args_list], conf["sudo_commands"]
+            )
+            if sudocmd is not None:
                 ret, conf = warn_count(
                     "sudo command", oline, conf, strict=strict, ssh=ssh
                 )
@@ -574,7 +658,7 @@ def check_secure(line, conf, strict=None, ssh=None):
         # Check if the full command (with arguments) or just the command is allowed
         if (
             full_command not in conf["allowed"]
-            and command not in conf["allowed"]
+            and not utils.is_command_name_listed(command, conf["allowed"])
             and command
         ):
             if strict:

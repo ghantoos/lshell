@@ -448,29 +448,24 @@ def policy_command_decision(command_line, policy):
 
     lines = utils.split_commands(command_line.strip())
     for separate_line in lines:
-        line = re.sub(r"\)$", "", separate_line)
-        line = " ".join(line.split())
-        command, command_args_list, full_command = sec._split_command_for_auth(line)
+        command, command_args_list, full_command = sec._split_command_for_auth(
+            separate_line
+        )
 
-        if command == "sudo" and command_args_list:
-            if command_args_list[0] == "-u":
-                if len(command_args_list) < 3:
-                    return {
-                        "allowed": False,
-                        "reason": "forbidden sudo command (missing target command)",
-                    }
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
-            if sudocmd not in policy["sudo_commands"]:
+        sudocmd = sec.refused_sudo_command(
+            [command, *command_args_list], policy["sudo_commands"]
+        )
+        if sudocmd is not None:
+            if not sudocmd:
                 return {
                     "allowed": False,
-                    "reason": f"forbidden sudo command '{sudocmd}'",
+                    "reason": "forbidden sudo command (missing target command)",
                 }
+            return {"allowed": False, "reason": f"forbidden sudo command '{sudocmd}'"}
 
         if (
             full_command not in policy["allowed"]
-            and command not in policy["allowed"]
+            and not utils.is_command_name_listed(command, policy["allowed"])
             and command
         ):
             if policy.get("strict"):
@@ -490,6 +485,10 @@ def policy_command_decision(command_line, policy):
                         + ", ".join(disallowed_extensions)
                     ),
                 }
+
+    refused = sec.refused_words(command_line, policy)
+    if refused and refused[0] != "path":
+        return {"allowed": False, "reason": f"{refused[0]} '{refused[1]}'"}
 
     path_ret, _ = sec.check_path(command_line, {"path": policy["path"]}, completion=1)
     if path_ret == 1:

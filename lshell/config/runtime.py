@@ -555,6 +555,7 @@ class CheckConfig:
             "login_script",
             "winscp",
             "disable_exit",
+            "disabled_builtins",
             "quiet",
             "security_audit_json",
             "max_sessions_per_user",
@@ -573,6 +574,7 @@ class CheckConfig:
                     "overssh",
                     "sudo_commands",
                     "env_vars_files",
+                    "disabled_builtins",
                 ]:
                     self.conf[item] = []
                 elif item in ["history_size"]:
@@ -599,6 +601,12 @@ class CheckConfig:
         except ValueError as exception:
             self.log.critical(f"lshell: config: {exception}")
             sys.exit(1)
+
+        try:
+            builtincmd.validate_disabled_builtins(self.conf["disabled_builtins"])
+        except ValueError as exception:
+            self.log.critical(f"lshell: config: {exception}")
+            raise InvalidConfig(1) from exception
 
         try:
             containment.validate_runtime_config(self.conf)
@@ -664,6 +672,9 @@ class CheckConfig:
             self.conf["intro"] = self._parse_config_value(self.conf_raw["intro"], "intro")
         else:
             self.conf["intro"] = variables.INTRO
+            if "help" in self.conf["disabled_builtins"]:
+                # The other line is about help.
+                self.conf["intro"] = variables.INTRO.splitlines()[0]
 
         if os.path.isdir(self.conf["home_path"]):
             # change dir to home when initially loading the configuration
@@ -733,6 +744,9 @@ class CheckConfig:
                     cmd = os.path.join(path, item)
                     if os.access(cmd, os.X_OK):
                         self.conf["allowed"].append(item)
+
+        # The lists are complete, except for the commands that WinSCP needs.
+        builtincmd.remove_disabled_builtins(self.conf)
 
         # case sudo_commands set to 'all', expand to all 'allowed' commands
         if "sudo_commands" in self.conf_raw and schema.is_all_literal(

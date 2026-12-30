@@ -20,6 +20,7 @@ LIST_VALUE_KEYS = {
     "env_vars_files",
     "allowed_cmd_path",
     "path",
+    "disabled_builtins",
 }
 LIST_OF_STRING_KEYS = {
     "allowed",
@@ -31,6 +32,7 @@ LIST_OF_STRING_KEYS = {
     "env_vars_files",
     "allowed_cmd_path",
     "path",
+    "disabled_builtins",
 }
 INT_VALUE_KEYS = {
     "warning_counter",
@@ -83,6 +85,7 @@ DEDUP_LIST_KEYS = {
     "forbidden",
     "overssh",
     "sudo_commands",
+    "disabled_builtins",
 }
 
 RUNTIME_EXECUTOR_SHELLLESS = "shellless"

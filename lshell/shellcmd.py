@@ -563,7 +563,7 @@ class ShellCmd(cmd.Cmd, object):
             if command == "sudo" and len(line.split(" ")) <= 2:
                 compfunc = completion.complete_sudo
             # complete with directories
-            elif command == "cd":
+            elif command == "cd" and "cd" not in self.conf["disabled_builtins"]:
                 compfunc = completion.complete_change_dir
             # complete local relative commands from allowed entries like ./foo
             elif command.startswith("./"):
@@ -645,6 +645,8 @@ class ShellCmd(cmd.Cmd, object):
         needs_engine = needs_engine or (cmd == "lshow" and arg.startswith("|"))
         # Without the end of the input, "EOF" is only a word that was typed.
         needs_engine = needs_engine or (cmd == "EOF" and not self.end_of_input)
+        # The engine refuses the disabled commands, as it does for any other command.
+        needs_engine = needs_engine or cmd in self.conf.get("disabled_builtins", [])
         if hasattr(self, f"do_{cmd}") and not needs_engine:
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
@@ -666,7 +668,7 @@ class ShellCmd(cmd.Cmd, object):
             return self.describe_builtins(arg.split())
 
         names = sorted(set(self.completenames("", "")))
-        builtins = [name for name in names if name in builtincmd.ALWAYS_AVAILABLE]
+        builtins = [name for name in names if name in builtincmd.AVAILABLE_BY_DEFAULT]
         allowed = [name for name in names if name not in builtins]
         for title, group in (
             ("Allowed commands", allowed),
@@ -682,13 +684,16 @@ class ShellCmd(cmd.Cmd, object):
     def describe_builtins(self, names):
         """Print one line for each name, and return 1 when one is not a built-in."""
         status = 0
+        disabled = self.conf.get("disabled_builtins", [])
         for name in names:
             description = builtincmd.BUILTIN_HELP.get(name)
-            if description is None:
-                description = (
-                    f"lshell: help: {name}: not a built-in command. "
-                    f"Type 'lshow {name}' to check if it is allowed."
-                )
+            if name in disabled:
+                description = f"lshell: help: {name}: disabled"
+                status = 1
+            elif description is None:
+                description = f"lshell: help: {name}: not a built-in command."
+                if "lshow" not in disabled:
+                    description += f" Type 'lshow {name}' to check if it is allowed."
                 status = 1
             self.stdout.write(f"{description}\n")
         return status
@@ -751,10 +756,11 @@ class ShellCmd(cmd.Cmd, object):
             else:
                 # Warn the user
                 stopped = any(map(jobcontrol.is_stopped, active_jobs))
+                disabled = self.conf.get("disabled_builtins", [])
+                list_hint = "" if "jobs" in disabled else "'jobs' to list them or "
                 print(
                     f"There are {'stopped' if stopped else 'running'} jobs. "
-                    "Use 'jobs' to list them or 'exit' "
-                    "to stop them and exit shell."
+                    f"Use {list_hint}'exit' to stop them and exit shell."
                 )
                 self.kill_jobs_at_exit = True
                 # Return to the shell prompt instead of exiting

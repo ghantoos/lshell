@@ -48,9 +48,15 @@ OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
 # They only print that they are not supported, so nothing lists them.
 UNSUPPORTED_BUILTINS = frozenset({"bg"})
 
-# Available whatever the configuration says. 'export' has to be allowed, and users see
-# 'ls' as a program like the others.
-ALWAYS_AVAILABLE = frozenset(builtins_list) - {"export", "ls"}
+# Available unless 'disabled_builtins' has them. 'export' has to be allowed, and users
+# see 'ls' as a program like the others.
+AVAILABLE_BY_DEFAULT = frozenset(builtins_list) - {"export", "ls"}
+
+# Names that 'disabled_builtins' accepts. 'disable_exit' is the setting for 'exit'.
+DISABLEABLE_BUILTINS = frozenset(builtins_list) - {"exit", "export"}
+
+# Lists of commands that 'disabled_builtins' takes precedence over.
+COMMAND_LISTS = ("allowed", "allowed_shell_escape", "overssh")
 
 # Printed by "help COMMAND".
 BUILTIN_HELP = {
@@ -71,6 +77,36 @@ BUILTIN_HELP = {
     "unalias": "unalias: accepted without any effect",
     "unset": "unset NAME: remove an environment variable",
 }
+
+
+def validate_disabled_builtins(names):
+    """Raise ValueError when disabled_builtins has a name that it does not support.
+
+    A typo must not leave a command enabled.
+    """
+    for name in sorted(set(names) - DISABLEABLE_BUILTINS):
+        if name in ("exit", "quit"):
+            hint = "use 'disable_exit' instead"
+        elif name == "export" or name in OPTIONAL_BUILTINS:
+            hint = "remove it from 'allowed' instead"
+        else:
+            hint = f"the possible values are {', '.join(sorted(DISABLEABLE_BUILTINS))}"
+        raise ValueError(f"'disabled_builtins' cannot contain '{name}': {hint}")
+
+
+def remove_disabled_builtins(conf):
+    """Take the disabled built-in commands out of the lists of commands.
+
+    An entry can also be a command with its arguments, such as 'lshow echo'. Programs
+    that have the same name are no longer allowed either.
+    """
+    disabled = conf["disabled_builtins"]
+    if not disabled:
+        return
+    for key in COMMAND_LISTS:
+        conf[key] = [
+            entry for entry in conf[key] if utils._parse_command(entry)[0] not in disabled
+        ]
 
 
 def _cancel_job_timeout(job):

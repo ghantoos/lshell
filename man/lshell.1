@@ -265,7 +265,7 @@ To allow all commands in the user's PATH, use the value 'all'.
 .RE
 .RS
 .BR \ \ \ \ -
-\&'ls' and the first list of BUILT-IN COMMANDS are always allowed. Removing them with "\- ['ls']" has no effect.
+\&'ls' and the first list of BUILT-IN COMMANDS are allowed by default. Removing them with "\- ['ls']" has no effect: use 'disabled_builtins'.
 .RE
 if sudo(8) is installed and sudo_noexec.so is available, it will be loaded
 before running every command, preventing it from running further commands
@@ -626,6 +626,27 @@ allowed_shell_escape : ['/etc/lshell/login.sh']
 disable user exit, this could be useful when lshell is spawned from another
 non-restricted shell (e.g. bash). The session still ends when its input is not
 a terminal and has no more commands.
+.TP
+.I disabled_builtins
+a list of built-in commands to turn off (default: none), among \fBbg\fR, \fBcd\fR,
+\fBclear\fR, \fBfg\fR, \fBhelp\fR, \fBhistory\fR, \fBjobs\fR, \fBls\fR, \fBlshow\fR
+and \fBsource\fR. A session does not start with any other name.
+.RS
+.nf
+disabled_builtins : ['lshow', 'source']
+.fi
+.RE
+
+These commands are refused like the ones that are not allowed, and are no longer
+listed or completed. This setting has priority over \fIallowed\fR,
+\fIallowed_shell_escape\fR and \fIoverssh\fR, also for programs that have the same
+name, such as ls(1). It does not change an explicit list of \fIsudo_commands\fR.
+
+Without \fBhelp\fR, \fB?\fR is refused too. For \fBexit\fR, see \fIdisable_exit\fR.
+Clients such as WinSCP need \fBcd\fR and \fBls\fR.
+
+Without \fBlshow\fR, users can still learn about the policy from the messages of refused
+commands, and from the configuration files if an allowed command can read them.
 
 .SH BEST PRACTICES
 .TP
@@ -662,7 +683,7 @@ When customizing \fImessages\fR, keep phrasing concise and actionable so users
 understand how to recover from denied commands.
 
 .SH BUILT-IN COMMANDS
-These commands are always available with lshell:
+These commands are available unless \fIdisabled_builtins\fR turns them off:
 .TP
 .I cd [directory]
 change directory
@@ -696,7 +717,7 @@ given, only show whether it is allowed.
 set the variables that a file exports, on lines such as 'export NAME=value'. Other
 lines are ignored. The path policy applies to the file.
 .PP
-\fIls\fR is also always available. \fIbg\fR is not supported: it only prints a message.
+\fIls\fR is available in the same way. \fIbg\fR is not supported: it only prints a message.
 .PP
 These ones have to be in \fIallowed\fR:
 .TP

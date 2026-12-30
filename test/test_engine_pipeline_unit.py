@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+from lshell import sec
 from lshell.engine import authorizer
 from lshell.engine import normalizer
 from lshell.engine import parser as engine_parser
@@ -103,7 +104,7 @@ class TestEnginePipeline(unittest.TestCase):
 
     def test_quoted_literal_extraction_is_not_greedy(self):
         """Quoted-literal extraction should keep each quoted segment separate."""
-        literals = authorizer._quoted_literals_without_assignment(
+        literals = sec._quoted_literals_without_assignment(
             'echo "a" "b" VAR="skip" \'c\''
         )
         self.assertEqual(literals, ["a", "b", "c"])

@@ -77,12 +77,11 @@ def _deny_with_reason(shell_context, command_line, decision):
         return _unknown_syntax_retcode(shell_context, payload.get("command", command_line))
 
     if payload and payload.get("kind") == "warn_count":
-        _ret, shell_context.conf = sec.warn_count(
-            payload.get("messagetype", "command"),
-            payload.get("command", command_line),
+        _ret, shell_context.conf = sec.warn_refused(
+            reason,
+            command_line,
             shell_context.conf,
             strict=shell_context.conf["strict"],
-            sudo_word=payload.get("sudo_word"),
         )
         audit.log_command_event(
             shell_context.conf,

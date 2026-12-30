@@ -151,7 +151,7 @@ Primary template: [`etc/lshell.conf`](etc/lshell.conf)
 
 Key settings to review:
 
-- `allowed` / `forbidden`
+- `allowed` / `forbidden`, `disabled_builtins`
 - `path`
 - `sudo_commands`
 - `overssh`, `scp`, `sftp`, `scp_upload`, `scp_download`

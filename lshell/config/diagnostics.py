@@ -46,6 +46,7 @@ DISPLAY_KEY_ORDER = [
     "messages",
     "winscp",
     "disable_exit",
+    "disabled_builtins",
     "timer",
     "history_size",
     "history_file",
@@ -105,6 +106,7 @@ def _build_runtime_policy(conf_raw, username):
         "winscp",
         "scp_upload",
         "scp_download",
+        "disabled_builtins",
     ]:
         try:
             policy[item] = _safe_eval(conf_raw[item], item)
@@ -116,6 +118,7 @@ def _build_runtime_policy(conf_raw, username):
                 "overssh",
                 "sudo_commands",
                 "allowed_cmd_path",
+                "disabled_builtins",
             ]:
                 policy[item] = []
             elif item in ["scp_upload", "scp_download"]:
@@ -128,6 +131,7 @@ def _build_runtime_policy(conf_raw, username):
                 policy[item] = 0
 
     schema.validate_runtime_executor(policy["runtime_executor"])
+    builtincmd.validate_disabled_builtins(policy["disabled_builtins"])
 
     policy["username"] = username
 
@@ -154,6 +158,8 @@ def _build_runtime_policy(conf_raw, username):
                 cmd = os.path.join(path, item)
                 if os.access(cmd, os.X_OK):
                     policy["allowed"].append(item)
+
+    builtincmd.remove_disabled_builtins(policy)
 
     if "sudo_commands" in conf_raw and schema.is_all_literal(
         str(conf_raw["sudo_commands"])
@@ -487,7 +493,7 @@ def _user_limits(policy):
 def print_user_view(policy):
     """Print what the policy lets the user do, for lshow."""
     # The built-in commands are not part of the policy: help lists them.
-    hidden = set(builtincmd.ALWAYS_AVAILABLE)
+    hidden = set(builtincmd.AVAILABLE_BY_DEFAULT)
     sudo_commands = sorted(set(policy.get("sudo_commands") or []), key=str)
     if sudo_commands:
         # It has its own line.
@@ -517,9 +523,10 @@ def print_user_view(policy):
     for label, value in _user_limits(policy):
         _print_row(label, [value])
 
-    print(
-        "\nType 'lshow <command>' to check a command, or 'help' for built-in commands."
-    )
+    hint = "Type 'lshow <command>' to check a command"
+    if "help" not in policy.get("disabled_builtins", []):
+        hint += ", or 'help' for built-in commands"
+    print(f"\n{hint}.")
 
 
 def print_user_decision(command_line, policy):

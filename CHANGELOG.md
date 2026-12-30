@@ -66,6 +66,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Runtime: `help` lists the allowed commands and the built-in commands of lshell in two groups. `help COMMAND` describes a built-in command. Scripts that read the output of `help` may need a change.
 - Runtime: `lshow` is shorter: it no longer lists the built-in commands, and only shows the limits that are set. `lshow COMMAND` only prints the answer, such as `DENIED: 'rm' is not an allowed command`.
 - Runtime: `bg` is no longer listed or completed, as it is not supported.
+- Config: `disabled_builtins` turns off built-in commands, such as `['lshow', 'source']`. They were always available, even when `allowed` did not list them. `exit` keeps its own setting, `disable_exit`.
 - Config: Mistakes in the configuration file give one line that names the option or the file, instead of a Python traceback. An option without a value, such as `sudo_commands :`, means an empty one.
 - Config: The files of `include_dir` are loaded in the order of their names, so the last one wins. The order was arbitrary.
 - Docs: Corrected the example configuration of the manual. Its `env_path` was refused, so nobody could log in with it.
@@ -77,7 +78,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - Security: Existing files without an extension are checked against `allowed_file_extensions`.
 - Breaking: Redirections and command/process substitution are rejected by default. Set `runtime_executor : bash_compat` to restore them.
 - Breaking: Scripts without a `#!` interpreter line are rejected by default with exit code 126.
-- Breaking: Removed `policy_commands`, which could hide the policy commands (`policy-show`, `lpath`, `lsudo`...) from users. Their replacement, `lshow`, is always available. The key is ignored in configuration files, and the `--policy_commands` option is rejected.
+- Breaking: Removed `policy_commands`, which could hide the policy commands (`policy-show`, `lpath`, `lsudo`...) from users. Their replacement, `lshow`, is available by default, and `disabled_builtins` can turn it off. The key is ignored in configuration files, and the `--policy_commands` option is rejected.
 - CLI: Restored split diagnostics naming: `policy-show` as the external subcommand and `lshow` as the in-shell builtin.
 - CLI: Removed legacy/extra diagnostics commands `lpath`, `lsudo`, `policy-path`, and `policy-sudo`.
 - CLI: `policy-show` and `lshow` also apply the rules of the configured `runtime_executor`. A redirection is denied in `shellless`, for example.

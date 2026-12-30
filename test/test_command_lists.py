@@ -13,7 +13,7 @@ from lshell import builtincmd, completion
 from lshell.config import diagnostics
 
 POLICY = {
-    "allowed": ["ls", "echo", "sudo", *sorted(builtincmd.ALWAYS_AVAILABLE)],
+    "allowed": ["ls", "echo", "sudo", *sorted(builtincmd.AVAILABLE_BY_DEFAULT)],
     "sudo_commands": ["ls", "id"],
     "aliases": {"ll": "ls -l"},
     "forbidden": [";", "&"],

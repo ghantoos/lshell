@@ -27,6 +27,7 @@ MERGE_LIST_KEYS = {
     "allowed_shell_escape",
     "allowed_file_extensions",
     "forbidden",
+    "disabled_builtins",
 }
 
 _MERGE_TOKEN_SPLIT = re.compile(r"((?:\+|-)\s*\[[^\]]+\])")

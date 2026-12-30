@@ -22,7 +22,7 @@ with atheris.instrument_imports():
 class _NullLog:
     """Minimal logger required by security helpers during fuzzing."""
 
-    def critical(self, _message):
+    def critical(self, _message, extra=None):  # pylint: disable=unused-argument
         """Discard critical log messages during fuzzing."""
         return None
 

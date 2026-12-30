@@ -38,6 +38,14 @@ def _allowed_commands(policy, ssh=False):
     return set(policy.get("allowed", []))
 
 
+def forbidden_character_denial(line, policy, ast=None):
+    """Return a denial when the line contains a forbidden character, or None."""
+    token = sec.forbidden_character(line, policy)
+    if token is None:
+        return None
+    return _deny(reasons.FORBIDDEN_CHARACTER, ast, token=token, line=line)
+
+
 def _authorize_nested(inner_line, policy, mode, ssh, depth):
     return authorize_line(
         inner_line,
@@ -102,14 +110,9 @@ def authorize(
             line=oline,
         )
 
-    forbidden_item = sec.forbidden_character(line, policy)
-    if forbidden_item is not None:
-        return _deny(
-            reasons.FORBIDDEN_CHARACTER,
-            canonical_ast,
-            token=forbidden_item,
-            line=oline,
-        )
+    denial = forbidden_character_denial(line, policy, canonical_ast)
+    if denial:
+        return denial
 
     expansion_inspection = sec.inspect_shell_expansions(line)
     if expansion_inspection.malformed:
@@ -331,4 +334,5 @@ __all__ = [
     "authorize",
     "authorize_line",
     "execution_denial",
+    "forbidden_character_denial",
 ]

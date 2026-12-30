@@ -42,7 +42,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 #### New
 - `runtime_executor` selects how commands run: `shellless` (default) or `bash_compat`.
 - `disabled_builtins` turns off built-in commands, such as `['lshow', 'source']`. For `exit`, use `disable_exit`.
-- `lshow` shows users their policy, and `lshow COMMAND` tells whether a command is allowed.
+- `lshow` shows users their policy, and `lshow COMMAND` tells whether a command is allowed. Like a session, it reads the values of variables.
 - `help COMMAND` describes a built-in command.
 - `help`, `history`, `jobs` and `lshow` can be piped to a command.
 - `.lsh` scripts accept arguments, and commands on several lines.

@@ -21,6 +21,7 @@ from lshell import builtincmd
 from lshell.config import policy as policy_builder
 from lshell.config import schema
 from lshell.config import resolve
+from lshell import utils
 from lshell import variables
 
 DISPLAY_KEY_ORDER = [
@@ -99,11 +100,12 @@ def _user_home(username):
 def _enter_home(policy):
     """Go to the home of the user, as a session does, and return a warning or None.
 
-    The checks of a command read "~", $HOME and relative paths from there.
+    The checks of a command read "~", variables and relative paths from there.
     """
     home = _user_home(policy["username"])
     if home:
         os.environ["HOME"] = home
+    os.environ.update({name: str(text) for name, text in policy["env_vars"].items()})
     try:
         os.chdir(policy["home_path"])
     except OSError as exception:
@@ -194,16 +196,35 @@ def _decide(command_line, policy):
     from lshell.engine import normalizer as engine_normalizer  # pylint: disable=import-outside-toplevel
     from lshell.engine import parser as engine_parser  # pylint: disable=import-outside-toplevel
 
-    parsed = engine_parser.parse(command_line)
-    canonical = engine_normalizer.normalize(parsed)
+    def read(line):
+        return engine_normalizer.normalize(engine_parser.parse(line))
+
+    typed = read(command_line)
+    lines = [typed]
+    if not typed.parse_error:
+        # As in a session: no value can contain a forbidden character, and then the
+        # values are part of the words that are checked.
+        denial = engine_authorizer.forbidden_character_denial(
+            utils.expand_variables(command_line), policy, typed
+        )
+        if denial:
+            return denial
+        special = {"?": "0", "$": str(os.getpid())}
+        expanded = utils.expand_variables(command_line, escape_values=True, special=special)
+        lines = [read(expanded)]
+        if policy.get("runtime_executor") != schema.RUNTIME_EXECUTOR_BASH_COMPAT:
+            # Once replaced, an unsupported ${...} could look like plain text.
+            lines.append(typed)
+
     decision = engine_authorizer.authorize(
-        canonical,
-        policy,
-        mode="policy",
-        check_current_dir=False,
+        lines[0], policy, mode="policy", check_current_dir=False
     )
-    if decision.allowed:
-        decision = engine_authorizer.execution_denial(canonical, policy) or decision
+    if not decision.allowed:
+        return decision
+    for line in lines:
+        denial = engine_authorizer.execution_denial(line, policy)
+        if denial:
+            return denial
     return decision
 
 

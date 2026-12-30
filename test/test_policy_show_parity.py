@@ -116,6 +116,32 @@ class TestPolicyShowParity(LshellTestCase):
         self.assertIn("no user named 'no-such-user'", output)
         self.assertEqual(check("no-such-user", f"cat {self.home}/a.txt")[0], 2)
 
+    def test_values_of_variables(self):
+        """Both read them, as in env_vars, before they check the line."""
+        config = self.config(
+            allowed="['cat', 'echo a']",
+            forbidden="['|']",
+            env_vars="{'C': 'cat', 'A': 'a', 'P': 'x|y', 'N': '/etc/hostname'}",
+            home_path=f"'{self.home}'",
+        )
+        self.write("a", "text of the file\n")
+        for line, reason in (
+            ("$C a", None),
+            ("echo $A", None),
+            ("echo $C", "unknown syntax 'echo cat'"),
+            ("cat $P", "forbidden character '|'"),
+            ("cat $N", "forbidden path"),
+            ("cat a$?", None),
+        ):
+            with self.subTest(line=line):
+                allowed, text = self.decision(line, config)
+                self.assertEqual(allowed, reason is None, text)
+                self.assertIn(reason or "allowed by final policy", text)
+                output = self.run_lshell(f"lshow {line}\n{line}", config=config).stdout
+                shown = "ALLOWED" if allowed else "DENIED"
+                self.assertIn(f"{shown}: ", output)
+                self.assertEqual("lshell: " in output, not allowed, output)
+
     def test_lshow_in_a_session(self):
         """The command of the session gives the same answer."""
         output = self.run_lshell("lshow echo a > out\nlshow echo a").stdout

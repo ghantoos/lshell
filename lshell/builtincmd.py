@@ -209,32 +209,6 @@ def leave_forbidden_directory(conf):
     conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
 
 
-def cmd_lpath(conf):
-    """Show path policy in a concise, readable format."""
-    current_dir = os.path.realpath(os.getcwd())
-    current_status = "allowed" if sec_policy.path_allowed(current_dir, conf) else "denied"
-
-    sys.stdout.write("Path Policy\n")
-    sys.stdout.write("-----------\n")
-    sys.stdout.write(f"Current directory      : {current_dir} ({current_status})\n")
-    sys.stdout.write("\nAllowed paths\n")
-    sys.stdout.write("-------------\n")
-    lpath_allowed = sorted(path for path in conf["path"][0].split("|") if path)
-    if lpath_allowed:
-        for path in lpath_allowed:
-            sys.stdout.write(f"{path}\n")
-    else:
-        sys.stdout.write("none\n")
-
-    lpath_denied = sorted(path for path in conf["path"][1].split("|") if path)
-    if lpath_denied:
-        sys.stdout.write("\nDenied paths\n")
-        sys.stdout.write("------------\n")
-        for path in lpath_denied:
-            sys.stdout.write(f"{path}\n")
-    return 0
-
-
 def cmd_clear():
     """Clear the terminal and its scrollback."""
     if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":

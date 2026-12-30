@@ -8,8 +8,6 @@ import re
 import subprocess
 import os
 import sys
-import random
-import string
 import shutil
 import tempfile
 import threading
@@ -42,16 +40,6 @@ def version():
     """Prints the version"""
     sys.stderr.write(f"lshell-{variables.__version__} - Limited Shell\n")
     sys.exit(0)
-
-
-def random_string(length):
-    """generate a random string"""
-    randstring = ""
-    for char in range(length):
-        char = random.choice(string.ascii_letters + string.digits)
-        randstring += char
-
-    return randstring
 
 
 def _mask_quoted(line):

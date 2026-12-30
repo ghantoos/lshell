@@ -302,12 +302,7 @@ def validate_profile(profile_name, profile_data):
     return errors
 
 
-def run_sanity_checks(rendered_config):
-    """Sanity-parse generated config and return (ok, details)."""
-    return run_sanity_checks_for_targets(rendered_config, [])
-
-
-def run_sanity_checks_for_targets(rendered_config, target_sections):
+def run_sanity_checks(rendered_config, target_sections=()):
     """Sanity-parse generated config and validate required section keys."""
     details = []
     parser = configparser.ConfigParser(interpolation=None)
@@ -464,7 +459,7 @@ def _run_wizard():
         return 1
 
     target_sections = [f"grp:{item}" for item in groups] + [f"user:{item}" for item in users]
-    ok, details = run_sanity_checks_for_targets(rendered, target_sections)
+    ok, details = run_sanity_checks(rendered, target_sections)
     _print_sanity_checks(details, ok)
     if not ok:
         return 1
@@ -590,7 +585,7 @@ def main(argv=None):
     target_sections = [f"grp:{item}" for item in args.group] + [
         f"user:{item}" for item in args.user
     ]
-    ok, details = run_sanity_checks_for_targets(rendered, target_sections)
+    ok, details = run_sanity_checks(rendered, target_sections)
     if args.dry_run:
         print(rendered.rstrip())
         _print_sanity_checks(details, ok)

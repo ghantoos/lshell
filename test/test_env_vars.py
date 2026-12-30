@@ -2,12 +2,10 @@
 
 import os
 import unittest
+import uuid
 from getpass import getuser
 import tempfile
 import pexpect
-
-# import lshell specifics
-from lshell import utils
 
 TOPDIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONFIG = f"{TOPDIR}/test/testfiles/test.conf"
@@ -70,7 +68,7 @@ class TestFunctions(unittest.TestCase):
         )
         child.expect(PROMPT)
 
-        random = utils.random_string(32)
+        random = uuid.uuid4().hex
 
         expected = f"lshell: {os.path.expanduser('~')}/random_{random}: No such file or directory"
         child.sendline(f"export A=random_{random}")

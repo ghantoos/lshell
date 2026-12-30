@@ -301,8 +301,6 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
         retcode = builtincmd.cmd_clear()
     elif executable == "cd":
         retcode, shell_context.conf = builtincmd.cmd_cd(argument, shell_context.conf)
-    elif executable == "ls":
-        retcode = exec_cmd(full_command, conf=shell_context.conf, log=shell_context.log)
     elif executable == "export":
         retcode, var = builtincmd.export_words(
             word_expansion.expand_assignment_words(

@@ -42,6 +42,9 @@ INTERNAL_BUILTINS = frozenset(builtins_list) - {"clear", "ls"}
 # Shell builtins without an executable, available when listed in 'allowed'.
 OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
 
+# Commands that lshell runs itself. Every user can run 'ls', but it is a program.
+RUN_BY_LSHELL = (frozenset(builtins_list) - {"ls"}) | frozenset(OPTIONAL_BUILTINS)
+
 # Builtins whose output can be piped to a command.
 OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
 

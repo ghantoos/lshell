@@ -387,10 +387,7 @@ def execute(decisions, runtime):
 
         if (
             len(pipeline_parts) == 1
-            and (
-                executable in builtincmd.builtins_list
-                or executable in builtincmd.OPTIONAL_BUILTINS
-            )
+            and executable in builtincmd.RUN_BY_LSHELL
             and not background
         ):
             audit.log_command_event(

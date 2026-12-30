@@ -3,7 +3,7 @@
 import io
 import os
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from lshell import sec
 from lshell import utils
@@ -91,8 +91,8 @@ class TestExtensionParser(unittest.TestCase):
         self.assertEqual(ret, 0)
 
     @patch("lshell.utils.exec_cmd", return_value=0)
-    def test_cmd_parse_execute_treats_ls_as_builtin(self, mock_exec_cmd):
-        """Dispatch ls through builtin handling path."""
+    def test_ls_runs_like_the_other_programs(self, mock_exec_cmd):
+        """ls is always allowed, and the noexec library applies to it."""
         conf = CheckConfig(
             self.args
             + [
@@ -102,13 +102,15 @@ class TestExtensionParser(unittest.TestCase):
                 "--strict=1",
             ]
         ).returnconf()
+        conf["path_noexec"] = "/usr/lib/noexec.so"
         shell_context = DummyShellContext(conf)
         retcode = utils.cmd_parse_execute("ls /tmp", shell_context=shell_context)
         self.assertEqual(retcode, 0)
-        mock_exec_cmd.assert_called_once_with(
-            "ls /tmp",
-            conf=ANY,
-            log=ANY,
+        mock_exec_cmd.assert_called_once()
+        self.assertEqual(mock_exec_cmd.call_args.args, ("ls /tmp",))
+        self.assertEqual(
+            mock_exec_cmd.call_args.kwargs["extra_env"],
+            {"LD_PRELOAD": "/usr/lib/noexec.so"},
         )
 
 

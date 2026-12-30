@@ -31,6 +31,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - The policy and both executors now split a command line into words in the same way, which is the way of a shell. As a result, `$(echo ")")` is accepted and only ASCII spaces separate words. A redirection needs a command: `$(<file)` is refused.
 - In `bash_compat`, arrays (`X=(a b)`), and variables that are set without a command inside `$(...)`, are refused.
 - The rules of `sudo_commands` are applied again to the final arguments of `sudo`.
+- `ls` runs with the noexec library, like the other programs.
 - `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
 - `max_sessions_per_user` keeps its records in one directory per user, so a user can no longer lock out the others.
 - When the configuration is reloaded, command line options stay in force, and relative paths keep the meaning they had at login.

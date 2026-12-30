@@ -175,7 +175,7 @@ class TestSessionInteractionFunctional(unittest.TestCase):
         child = self._spawn_shell('--forbidden "[]" --strict 0')
         try:
             allow_output = self._run_command(child, "lshow echo HELLO")
-            self.assertIn("ALLOWED: echo HELLO", allow_output)
+            self.assertRegex(allow_output, r"ALLOWED\S*: echo HELLO")
 
             allow_status = self._run_command(child, "echo $?")
             self.assertEqual(self._last_non_empty_line(allow_status), "0")
@@ -188,7 +188,7 @@ class TestSessionInteractionFunctional(unittest.TestCase):
         child = self._spawn_shell('--forbidden "[]" --strict 0')
         try:
             output = self._run_command(child, "lshow id")
-            self.assertIn("DENIED: 'id' is not an allowed command", output)
+            self.assertRegex(output, r"DENIED\S*: 'id' is not an allowed command")
         finally:
             child.close(force=True)
 

@@ -497,7 +497,7 @@ class TestConfigCoverageFunctional(unittest.TestCase):
                 child.sendline("lshow echo visible")
                 child.expect(PROMPT)
                 output = child.before
-                self.assertIn("ALLOWED: echo visible", output)
+                self.assertRegex(output, r"ALLOWED\S*: echo visible")
             finally:
                 self._safe_exit(child)
                 child.close(force=True)

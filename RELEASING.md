@@ -27,6 +27,23 @@ Yellow is for testing, green is for everyone.
 - To publish a release candidate, change `__version__` in `lshell/variables.py`, for example to `0.12.0rc2`, and `Version` in `rpm/lshell.spec`, to `0.12.0~rc2`, in a pull request to `pre-release`. It is published on PyPI when the pull request is merged. Do not tag it: the tag would publish the same version again, and PyPI refuses that.
 - `pip install limited-shell` ignores release candidates, unless `--pre` is added.
 
+## Fixes for 0.11
+
+0.11 is maintained while 1.0 is developed, but it only gets fixes for:
+
+- a crash, or a session that ends or hangs,
+- lost data, such as the history,
+- something that worked in an earlier version of 0.11,
+- a security problem.
+
+Everything else goes to the next version only.
+
+- Start from `main`, with a pull request into `main`, as for any urgent fix.
+- The code of the two versions is different: write the fix again in each one, with its own unit test and its own line in the changelog, instead of copying the commit. Fix `pre-release` at the same time, so that 1.0 does not bring the problem back.
+- When you merge `main` back, keep the code of `pre-release` where the two conflict.
+
+Once 1.0.0 is released, `main` holds 1.0. The fixes for 0.11 then need a branch of their own, `0.11`, created from its last tag. The `just release` commands only run on `main`, so they have to accept this branch first.
+
 ## Which command?
 
 Run it on `main`. The number is counted from the last release, so there is nothing to type.

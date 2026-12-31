@@ -11,13 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/limited-shell
-    permissions:
-      id-token: write
+    outputs:
+      should_publish: ${{ steps.decide.outputs.should_publish }}
 
     steps:
     - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
@@ -89,6 +86,31 @@ jobs:
       run: |
         python3 -m pip install --upgrade build
         python3 -m build
-    - name: Publish distribution 📦 to PyPI
+    - name: Keep the distribution for the next job
       if: steps.decide.outputs.should_publish == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: dist
+        path: dist/
+        if-no-files-found: error
+        retention-days: 1
+
+  # Only this job can publish, and it runs no code of the repository.
+  publish:
+    needs: build
+    if: needs.build.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/limited-shell
+    permissions:
+      id-token: write
+
+    steps:
+    - name: Get the distribution
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        name: dist
+        path: dist/
+    - name: Publish distribution 📦 to PyPI
       uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

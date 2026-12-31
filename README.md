@@ -199,6 +199,7 @@ Operational notes:
 - Use `allowed_file_extensions` when users are expected to work with a known set of file types.
 - Keep `warning_counter` enabled (avoid `-1` unless you intentionally want warning-only behavior).
 - Use `policy-show` during reviews to validate effective policy before assigning it to users.
+- `lshell` trusts the environment that the login gives it. If `/etc/pam.d/sshd` has `user_readenv=1`, which is the default on Ubuntu 24.04, users choose variables in `~/.pam_environment` before `lshell` starts. Remove this option, and do not use `PermitUserEnvironment` in `sshd_config`.
 - For pip installs, do not rely on installation side effects for system setup. Use `lshell setup-system` (or distro package post-install hooks) to create groups, `/var/log/lshell`, and login-shell registration.
 
 ### Section model and precedence

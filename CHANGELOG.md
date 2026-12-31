@@ -38,6 +38,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
 - `max_sessions_per_user` keeps its records in one directory per user, so a user can no longer lock out the others. On Linux, it also counts the lshell processes of the user.
 - Log files have mode 600 and their directory 3770, so users have no access to the logs of the others. Existing files change when their user logs in. A file shared by all users, with a `logfilename` that has no `%u`, keeps mode 660. If you created the directory yourself, run `chmod 3770 /var/log/lshell`. Users own their log file: to keep logs that they cannot change, use `logfilename : syslog`.
+- Users can no longer set the variables of git (`GIT_*`) and `TAR_OPTIONS`. If they need one, set it with `env_vars`.
 - When the configuration is reloaded, command line options stay in force, and relative paths keep the meaning they had at login.
 
 #### New

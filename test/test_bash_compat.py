@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest.mock import patch
 
 from test.support import LshellTestCase
 
@@ -446,6 +447,20 @@ class TestBashBuiltins(ExpandedWordsTestCase):
                     self.assertFalse(
                         os.path.exists(os.path.join(self.home, "created")), output
                     )
+
+    def test_encoding_of_bash(self):
+        """Bash reads the text of lshell as UTF-8, whatever the locale of the session."""
+        bash_path = utils.resolve_trusted_bash_path()
+        environment = {"LC_ALL": "zh_CN.GBK", "LANG": "zh_CN.GBK", "NAME": "value"}
+        with patch(
+            "lshell.bash_compat.subprocess.Popen", wraps=bash_compat.subprocess.Popen
+        ) as popen:
+            script = bash_compat.build_script("echo $(echo a)", {}, bash_path, environment)
+        self.assertEqual(script, "'echo' a")
+        given = popen.call_args.kwargs["env"]
+        self.assertEqual(given["LC_ALL"], "C.UTF-8")
+        self.assertEqual(given["NAME"], "value")
+        self.assertEqual(environment["LC_ALL"], "zh_CN.GBK")
 
     def test_keywords_are_not_given_to_bash(self):
         """Without the noexec library, no variable comes before them."""

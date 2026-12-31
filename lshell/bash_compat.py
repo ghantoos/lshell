@@ -100,7 +100,9 @@ class _Renderer:
     ):
         self.conf = conf or {}
         self.bash_path = bash_path
-        self.environment = environment
+        # lshell quotes and checks the text as UTF-8. With another encoding, bash could
+        # read a quote or a backslash as a part of the character before it.
+        self.environment = {**environment, "LC_ALL": "C.UTF-8"}
         self.noexec_library = noexec_library
         self.check_arguments = check_arguments
         self.limits = containment.get_runtime_limits(self.conf)

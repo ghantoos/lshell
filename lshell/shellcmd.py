@@ -115,7 +115,7 @@ class ShellCmd(cmd.Cmd, object):
         if session_id:
             conf["session_id"] = session_id
         self.conf = conf
-        self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
+        self._update_prompt()
         self.log = self.conf["logpath"]
 
     def run_line(self, line):
@@ -131,10 +131,23 @@ class ShellCmd(cmd.Cmd, object):
 
         self.log.info(f'CMD: "{line}"')
 
-        self.retcode = utils.cmd_parse_execute(line, shell_context=self)
+        try:
+            self.retcode = utils.cmd_parse_execute(line, shell_context=self)
+        except FileNotFoundError:
+            if not utils.directory_was_removed():
+                raise
+            self._report_removed_directory()
 
         if self.conf["timer"] > 0:
             self.mytimer(self.conf["timer"])
+
+    def _report_removed_directory(self):
+        """Refuse a command: nobody can tell which files it would use."""
+        self.stderr.write(
+            "lshell: the current directory was removed: "
+            "type 'cd' to go back to your home directory\n"
+        )
+        self.retcode = 1
 
     def run_overssh(self):
         """This method checks if the user is trying to SCP a file onto the
@@ -378,6 +391,9 @@ class ShellCmd(cmd.Cmd, object):
         self.stderr.write("lshell: unexpected end of input: missing quote\n")
         self.retcode = 2
 
+    def _update_prompt(self):
+        self.conf["promptprint"] = utils.updateprompt(utils.shown_directory(), self.conf)
+
     def _shown_prompt(self):
         """Return the prompt to print before reading a line."""
         # WinSCP reads the prompt as part of the output of its commands.
@@ -449,9 +465,7 @@ class ShellCmd(cmd.Cmd, object):
                                 self.stdout.write("\n")
                                 if partial_line:
                                     partial_line = ""
-                                    self.conf["promptprint"] = utils.updateprompt(
-                                        os.getcwd(), self.conf
-                                    )
+                                    self._update_prompt()
                                 continue
                         else:
                             self.stdout.write(self._shown_prompt())
@@ -484,22 +498,20 @@ class ShellCmd(cmd.Cmd, object):
                                 self.conf["promptprint"] = self.prompt2
                                 continue
                         partial_line = ""
-                        self.conf["promptprint"] = utils.updateprompt(
-                            os.getcwd(), self.conf
-                        )
+                        self._update_prompt()
                     line = self._queue_winscp_marker(line)
                     line = self.precmd(line)
                     stop = self.onecmd(line)
                     stop = self.postcmd(stop, line)
+                    # The command may have changed the directory, or LPS1.
+                    self._update_prompt()
                 except KeyboardInterrupt:
                     # Keep prompt handling local to cmdloop even when Ctrl+C
                     # races outside input() (e.g. background-job checks).
                     self.stdout.write("\n")
                     self.stdout.flush()
                     partial_line = ""
-                    self.conf["promptprint"] = utils.updateprompt(
-                        os.getcwd(), self.conf
-                    )
+                    self._update_prompt()
                     continue
             self.postloop()
         finally:
@@ -676,6 +688,11 @@ class ShellCmd(cmd.Cmd, object):
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
         else:
+            if utils.directory_was_removed():
+                if cmd != "cd" or arg not in ("", "~"):
+                    self._report_removed_directory()
+                    return None
+                os.chdir(self.conf["home_path"])
             self.run_line(line)
         return None
 

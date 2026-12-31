@@ -990,7 +990,7 @@ def parse_ps1(ps1):
     """Parse and format $PS1-style prompt with lshell-compatible values"""
     user = getuser()
     host = os.uname()[1]
-    cwd = os.getcwd()
+    cwd = shown_directory()
     home = os.path.expanduser("~")
     prompt_symbol = "#" if os.geteuid() == 0 else "$"
 
@@ -1029,6 +1029,26 @@ def getpromptbase(conf):
         promptbase = promptbase.replace("%h", os.uname()[1].split(".")[0])
 
     return promptbase
+
+
+def directory_was_removed():
+    """Return True when the current directory no longer exists."""
+    try:
+        os.getcwd()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def shown_directory():
+    """Return the current directory, or its last name when it was removed.
+
+    Only to show it: a path cannot be checked in a directory that no longer exists.
+    """
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        return os.environ.get("PWD", "?")
 
 
 def updateprompt(path, conf):

@@ -4,7 +4,7 @@ import os
 import unittest
 
 from test.e2e.support import (
-    CTRL_C, CTRL_Z, PRIVATE, SSH_OPTIONS, UserTest, create_account, on_server,
+    CTRL_C, CTRL_Z, HOST, PRIVATE, SSH_OPTIONS, Terminal, UserTest, create_account, on_server,
 )  # fmt: skip
 
 RSYNC_REFUSED = "lshell: forbidden transfer command"
@@ -239,6 +239,61 @@ class TestReadOnlyProfile(UserTest):
         self.assert_refused(self.ssh("cat app.yaml"))
         self.assert_refused(self.scp(":app.yaml", "."))
         self.assertNotEqual(self.sftp("ls")[0], 0)
+
+
+class TestFromTheServer(UserTest):
+    """Administrators, cron and other programs of the server start the shell of an account."""
+
+    user = "cronus"
+    config = """
+        prompt               : 'P'
+        allowed              : ['cat', 'echo', 'ls']
+        forbidden            : []
+        warning_counter      : -1
+    """
+    files = "echo note > 'my notes.txt'"
+
+    def as_root(self, command):
+        """Run a command like a service, without the variables of ssh."""
+        output = on_server(f"env -i PATH=$PATH {command}; echo status=$?")
+        output, _separator, status = output.rpartition("status=")
+        return int(status), output
+
+    def test_commands(self):
+        """The result is only the one of the command."""
+        for start in ("su - cronus -c", "su cronus -c", "runuser -l cronus -c"):
+            for command, expected in (
+                ("'cat ~/my\\ notes.txt'", (0, "note\n")),
+                ("'echo a | cat; echo \"b  c\"'", (0, "a\nb  c\n")),
+                ("'ls /home/cronus/*.txt'", (0, "/home/cronus/my notes.txt\n")),
+            ):
+                with self.subTest(start=start, command=command):
+                    self.assertEqual(self.as_root(f"{start} {command}"), expected)
+            for command in ("id", "'cat /srv/private/file.txt'"):
+                with self.subTest(start=start, command=command):
+                    status, output = self.as_root(f"{start} {command}")
+                    self.assertNotEqual(status, 0)
+                    self.assertIn("lshell: ", output)
+                    self.assertNotIn(PRIVATE, output)
+        self.assertEqual(self.as_root("sudo -iu cronus echo hello"), (0, "hello\n"))
+        self.assertEqual(self.as_root("su - cronus -c 'ls missing'")[0], 2)
+
+    def test_lines(self):
+        """A text is sent to a session."""
+        status, output = self.as_root("su - cronus <<< $'echo one\\necho two'")
+        self.assertEqual(status, 0)
+        self.assertIn("one\n", output)
+        self.assertIn("two\n", output)
+
+    def test_session_of_an_administrator(self):
+        """root opens a session to see what the user sees."""
+        window = Terminal(["ssh", *SSH_OPTIONS, "-tt", f"root@{HOST}", "su - cronus"])
+        self.addCleanup(window.close)
+        window.wait()
+        self.assertEqual(window.run("echo $USER ~").strip(), "cronus /home/cronus")
+        self.assertIn("lshell: ", window.run("id"))
+        window.keys("exit\r")
+        self.assertEqual(window.end(), 1)
 
 
 class TestSurprises(UserTest):

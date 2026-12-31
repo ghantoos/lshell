@@ -67,6 +67,9 @@ NEEDS_BASH = {
     "echo $((2+3))": "arithmetic expansion ($((...)))",
 }
 
+# Where Enter is pressed before the end of a command
+NEXT_LINE = "¶"
+
 
 class OrdinaryLines(UserTest):
     """Accounts that may use the usual programs, without a limit on the paths."""
@@ -134,6 +137,10 @@ class OrdinaryLines(UserTest):
         results = []
         for line in lines:
             shown = []
+            *first, line = line.split(NEXT_LINE)
+            for typed in first:
+                window.keys(typed, "\r")
+                window.wait(r"\n> $")
             for typed in (line, "echo $?"):
                 window.keys(typed, "\r")
                 try:
@@ -480,9 +487,70 @@ A=1 B=2
 echo $A$B
 unset OTHER
 echo "[$OTHER]"
+COPY=$NAME
+echo "$COPY"
+COPY=${NAME}/$NAME
+echo "$COPY"
+export COPY=$NAME
+printenv COPY
+TEXT="it's (a) \"b\" # c & d; e | f"
+echo $TEXT
+echo "$TEXT"
+PRICE='5$ `a` \n'
+COPY=$PRICE
+echo "$COPY"
+COPY="$PRICE"
+echo "$COPY"
+cd src/lib
+echo $PWD $OLDPWD
+cd ../..
+echo "$PWD"
 TZ=UTC date -d @0
 date -d '2026-01-01' +%Y-%m-%d
 date +%Y | wc -c
+"""
+
+    def test_same_result(self):
+        """Output, status and directory."""
+        self.compare()
+
+
+class TestSeveralLines(OrdinaryLines):
+    """Text and commands that are longer than one line"""
+
+    name = "lina"
+    lines = r"""
+echo "first¶second"
+echo 'first¶¶  third'
+echo "it's¶fine" 'and¶"this"'
+echo "a \"¶quote"
+printf '%s|' 'a¶b' c
+awk '{¶  print $1¶}' logs/app.log
+sed -e 's/apple/pear/¶s/cherry/plum/' notes.txt
+grep -e 'banana¶cherry' notes.txt
+jq '.name,¶.size[0]' data.json
+sqlite3 :memory: 'select 1¶ + 1;'
+python3 -c 'for i in range(2):¶    print(i)'
+sh -c 'echo one¶echo two'
+echo 'a¶b' | wc -l
+echo 'a¶b' && echo c
+MESSAGE="line one¶line two"
+echo $MESSAGE
+echo "$MESSAGE"
+COPY=$MESSAGE
+echo "$COPY"
+export COPY="$MESSAGE"
+printenv COPY
+touch "two¶lines.txt"
+ls two*
+rm two*
+ls two*
+echo one \¶two
+echo one\¶two
+echo "one \¶two"
+ls -1 \¶  logs \¶  src
+echo a && \¶echo b
+cat notes.txt | \¶  grep apple | \¶  wc -l
 """
 
     def test_same_result(self):
@@ -654,6 +722,33 @@ rm out.txt errors.txt both.txt sorted.txt copy.txt
                 self.assertIn("lshell: unsupported shell syntax: ", window.run(line))
                 self.assertEqual(window.status(), "1")
         self.assertIn("No such file", window.run("ls out.txt"))
+
+
+class TestSyntaxOfBash(OrdinaryLines):
+    """People try what they know from bash. Every line gives a message, and nothing runs."""
+
+    name = "bastian"
+
+    def test_refused(self):
+        """The session goes on, and does not wait for the rest of a loop."""
+        for number, executor in enumerate(("shellless", "bash_compat"), 1):
+            window = self.open_lshell(f"{self.name}{number}", executor)
+            for line in (
+                "for i in 1 2; do echo ran; done", "while true; do echo ran; done",
+                "if true; then echo ran; fi", "(cd logs; echo ran)", "{ echo ran; }",
+                "[[ -f notes.txt ]]", "hello() { echo ran; }", "!!", "!echo", "alias x=ls",
+                "set -x", "eval echo ran", "exec echo ran", "command echo ran", "builtin echo ran",
+                "type ls", ". ./run.sh", "cat << END", "cat <<< ran", "echo $'ran'",
+                "LIST=(1 2)", "let X=1", "read NAME", "trap ls EXIT", "ulimit -a", "pushd logs",
+                "echo a &&", "echo a |",
+            ):  # fmt: skip
+                with self.subTest(line=line, executor=executor):
+                    output = window.run(line)
+                    self.assertIn("lshell: ", output)
+                    self.assertNotIn("Traceback", output)
+                    self.assertNotIn("\nran", f"\n{output}")
+                    self.assertNotEqual(window.status(), "0")
+                    self.assertEqual(window.directory(), "~")
 
 
 if __name__ == "__main__":

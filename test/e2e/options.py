@@ -156,6 +156,17 @@ class TestCommands(OptionsTest):
         self.assertIn("lshell: unknown syntax: id", output)
         self.assertIn("end", output)
 
+    def test_lsh_script_on_several_lines(self):
+        """A long command, and a text."""
+        self.configure(
+            allowed="['echo', './script.lsh']", allowed_shell_escape="['./script.lsh']",
+            files=r"""
+                printf '#!/usr/local/bin/lshell\necho one \\\n  two\necho "a\n  b"\n' > script.lsh
+                chmod 755 script.lsh
+            """,
+        )  # fmt: skip
+        self.assertEqual(self.login().run("./script.lsh"), "one two\na\n  b\n")
+
     def test_extensions(self):
         """allowed_file_extensions"""
         self.configure(

@@ -64,6 +64,11 @@ class TestRemoteCommands(UserTest):
             ("  echo   spaces  ", (0, b"spaces\n", b"")),
             ("echo hello\n", (0, b"hello\n", b"")),
             ("tty", (1, b"not a tty\n", b"")),
+            # Text on several lines, and with a tab
+            ("echo 'a\n\n  b'", (0, b"a\n\n  b\n", b"")),
+            ('echo "a\tb"; echo "it\'s\nc"', (0, b"a\tb\nit's\nc\n", b"")),
+            ("grep -c '1\n2' numbers", (0, b"3\n", b"")),
+            ("TEXT='a\nb'; echo \"$TEXT\"", (0, b"a\nb\n", b"")),
         ):
             with self.subTest(command=command):
                 self.assertEqual(self.run_apart(command), expected)
@@ -139,6 +144,7 @@ class TestRemoteCommands(UserTest):
     def test_refused(self):
         """There is one clear message, a failure, and nothing runs."""
         for command in (
+            "echo a\nid", "echo 'a'\nid",
             "id", "/usr/bin/id", "sh -c id", "bash", "cat /srv/private/file.txt", "echo a; id",
             "echo $(id)", "echo a > file", "scp -t .", "rsync --server . .", "nosuchcommand",
             "mkdir -p .ssh && cat >> .ssh/authorized_keys",
@@ -182,6 +188,14 @@ class TestSessionsWithoutATerminal(UserTest):
         self.assertIn("two\n", output)
         self.assertEqual(status, 2)
         self.assertEqual(self.run_lines("exit 5\necho never\n")[0], 5)
+
+    def test_text_on_several_lines(self):
+        """A line break in quotes belongs to the text."""
+        status, output = self.run_lines("echo 'one\n\n\ttwo'\necho \"it's\r\nthree\"\n")
+        self.assertIn("one\n\n\ttwo\n", output)
+        # The line ends of Windows are not kept.
+        self.assertIn("it's\nthree\n", output)
+        self.assertEqual(status, 0)
 
     def test_without_the_last_end_of_line(self):
         """The last line runs too."""

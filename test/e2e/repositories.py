@@ -206,5 +206,76 @@ class TestGitLimits(GitTest):
         self.assertNotIn("Traceback", output)
 
 
+class TestGitInASession(UserTest):
+    """A developer who works on the server."""
+
+    user = "devon"
+    config = """
+        prompt               : 'P'
+        allowed              : ['cat', 'cd', 'echo', 'git', 'head', 'ls', 'mkdir', 'touch', 'vim']
+        allowed_shell_escape : ['git']
+        env_vars             : {'EDITOR': 'vim'}
+        forbidden            : []
+        warning_counter      : -1
+    """
+    files = """
+        printf '[user]\\nname = Devon\\nemail = d@example.com\\n' > .gitconfig
+        printf '[init]\\ndefaultBranch = main\\n' >> .gitconfig
+        git init -q --bare -b main shared.git
+    """
+
+    def test_a_change(self):
+        """init, add, commit, log, diff, branches, push and pull."""
+        window = self.login(dimensions=(24, 80))
+        window.run("git init -q project")
+        window.run("cd project")
+        window.run("touch 'my file.txt' b.txt")
+        self.assertIn("my file.txt", window.run("git status"))
+        window.run("git add .")
+        # A message with a title and a description
+        for typed in ('git commit -m "First version', "", "It's a start"):
+            window.keys(typed, "\r")
+            window.wait(r"\n> $")
+        self.assertIn("First version", window.run('- with a list"'))
+        self.assertEqual(
+            window.run("git log --format=%B | cat").strip(),
+            "First version\n\nIt's a start\n- with a list",
+        )
+        # The message is written in vim
+        window.run("git checkout -b topic")
+        window.run("git mv b.txt c.txt")
+        window.keys("git commit\r")
+        window.settle(0.5)
+        window.keys("iRename a file\x1b:wq\r")
+        self.assertIn("Rename a file", window.wait())
+        self.assertIn("b.txt => c.txt", window.run("git show --stat | cat"))
+        window.run("git checkout main")
+        self.assertIn("Fast-forward", window.run("git merge topic"))
+        window.run("git remote add origin ../shared.git")
+        self.assertIn("main -> main", window.run("git push -u origin main"))
+        self.assertIn("up to date", window.run("git pull").lower())
+        window.run("cd ..")
+        window.run("git clone -q shared.git copy")
+        self.assertIn("c.txt", window.run("ls copy"))
+
+    def test_pager(self):
+        """A long log is shown in less."""
+        window = self.login(dimensions=(24, 80))
+        window.run("git init -q long")
+        window.run("cd long")
+        on_server("""
+            cd /home/devon/long
+            runuser -u devon -- bash -c \
+                'for i in $(seq 60); do git commit -q --allow-empty -m "change $i"; done'
+            """)
+        window.keys("git log --oneline\r")
+        self.assertIn("change 60", window.visible())
+        window.keys("G")
+        self.assertIn("change 1\n", window.visible())
+        window.keys("q")
+        window.wait()
+        self.assertIn("change 60", window.run("git log --oneline | head -n 1"))
+
+
 if __name__ == "__main__":
     unittest.main()

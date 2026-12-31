@@ -72,6 +72,16 @@ class TestEditors(UserTest):
         window.wait()
         self.assertEqual(self.content("other.txt"), "before and after\n")
 
+    def test_vim_after_a_pipe(self):
+        """It reads a text from the command before it, and keys from the terminal."""
+        window = self.login()
+        window.keys("ls | vim -\r")
+        self.assertIn("notes.txt", window.visible())
+        window.keys(":w names\r", ":q\r")
+        window.wait()
+        self.assertIn("notes.txt\n", self.content("names"))
+        self.assertEqual(window.run("echo typed").strip(), "typed")
+
     def test_vim_starts_nothing(self):
         """The programs that vim starts are refused, and vim goes on."""
         window = self.login()
@@ -101,6 +111,98 @@ class TestEditors(UserTest):
         window.keys("\r")
         window.wait()
         self.assertEqual(self.content("list.txt"), "milk\nbread\neggs\n")
+
+
+class TestConnections(UserTest):
+    """Is the other server there, and what does it say?"""
+
+    user = "neil"
+    config = CONFIG
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        on_server("""
+            mkdir -p /srv/web
+            seq 1 1000 > /srv/web/list.txt
+            cd /srv/web
+            pkill -f 'http.server 8099' || true
+            setsid python3 -m http.server 8099 >/dev/null 2>&1 </dev/null &
+            """)
+
+    def test_ping(self):
+        """A count, and Ctrl+C, after which ping shows its results."""
+        window = self.login()
+        self.assertIn("1 received", window.run("ping -c 1 127.0.0.1"))
+        window.keys("ping 127.0.0.1\r")
+        window.expect("icmp_seq=2")
+        window.keys(CTRL_C)
+        self.assertIn("packets transmitted", window.wait())
+        self.assertEqual(window.run("echo typed").strip(), "typed")
+
+    def test_download(self):
+        """curl and wget, on the screen, after a pipe, and in a file."""
+        window = self.login()
+        url = "http://127.0.0.1:8099/list.txt"
+        for command in (f"curl -s {url} | tail -n 1", f"wget -qO- {url} | tail -n 1"):
+            with self.subTest(command=command):
+                self.assertEqual(window.run(command).strip(), "1000")
+        for command, name in ((f"curl -O {url}", "list.txt"), (f"wget {url} -O b.txt", "b.txt")):
+            with self.subTest(command=command):
+                self.assertIn("100", window.run(command))
+                self.assertEqual(window.status(), "0")
+                self.assertEqual(window.run(f"cat {name} | wc -l").strip(), "1000")
+        self.assertIn("404", window.run(f"curl -I {url}.old"))
+
+
+class TestWindows(UserTest):
+    """tmux and screen: work that goes on without its terminal."""
+
+    user = "wendy"
+    config = """
+        prompt               : 'P'
+        allowed              : ['cat', 'echo', 'ls', 'screen', 'sleep', 'tmux']
+        allowed_shell_escape : ['screen', 'tmux']
+        forbidden            : []
+        warning_counter      : -1
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # From an account that had the same name
+        on_server(f"rm -rf /run/screen/S-{cls.user}")
+
+    def work(self, start, leave, back):
+        """Start it, leave it, come back in another session, and end it."""
+        window = self.login()
+        window.keys(start, "\r")
+        window.settle(0.8)
+        on_server(f"pgrep -u {self.user} -xif '{start}'")
+        window.keys("echo inside\r")
+        window.settle()
+        window.keys("id\r")
+        self.assertRegex(window.visible(), r"P:~\$ echo inside\ninside\n")
+        self.assertIn("lshell: unknown syntax: id", window.visible())
+        window.keys(leave)
+        window.settle(0.5)
+        self.assertEqual(window.run("echo outside").strip(), "outside")
+        window.close()
+        window = self.login()
+        window.keys(back, "\r")
+        window.settle(0.8)
+        self.assertRegex(window.visible(), r"P:~\$ echo inside\ninside\n")
+        window.keys("exit\r")
+        window.settle(0.5)
+        self.assertEqual(window.run("echo outside").strip(), "outside")
+
+    def test_tmux(self):
+        """The shell of its windows is lshell."""
+        self.work("tmux new -s work", "\x02d", "tmux attach -t work")
+
+    def test_screen(self):
+        """The same."""
+        self.work("screen -S work", "\x01d", "screen -r work")
 
 
 class TestPagers(UserTest):
@@ -338,7 +440,7 @@ class TestSudo(UserTest):
     config = """
         prompt               : 'P'
         allowed              : ['cat', 'echo', 'grep', 'head', 'less', 'ls', 'sudo', 'whoami']
-        sudo_commands        : ['cat', 'ls', 'whoami', 'tail', '-u']
+        sudo_commands        : ['cat', 'ls', 'restart-app', 'whoami', 'tail', '-u']
         path                 : ['/var/log/sunny']
         forbidden            : []
         warning_counter      : -1
@@ -353,6 +455,8 @@ class TestSudo(UserTest):
             install -d /var/log/{cls.user}
             seq 1 300 | sed 's/^/entry /' > /var/log/{cls.user}/system.log
             chmod 600 /var/log/{cls.user}/system.log
+            printf '#!/bin/sh\necho "restart $1"\necho "as $(id -un)"\n' > /usr/local/bin/restart-app
+            chmod 755 /usr/local/bin/restart-app
             """)
 
     def test_password(self):
@@ -396,6 +500,30 @@ class TestSudo(UserTest):
         window.settle()
         window.keys("echo typed")
         self.assertEqual(window.line(), "P:~$ echo typed")
+
+    def test_script_of_the_administrator(self):
+        """A service is restarted by a script, which starts other programs."""
+        window = self.login()
+        window.keys("sudo restart-app web\r")
+        window.expect(f"password for {self.user}: ")
+        window.keys(f"{self.password}\r")
+        self.assertIn("restart web\nas root\n", window.wait())
+
+    def test_complete(self):
+        """Tab, for the commands of sudo and for their files."""
+        window = self.login()
+        for keys, expected in (
+            ("sud\t", "sudo "),
+            ("sudo wh\t", "sudo whoami "),
+            ("sudo res\t", "sudo restart-app "),
+            (f"sudo cat /var/log/{self.user}/sy\t", f"sudo cat /var/log/{self.user}/system.log "),
+        ):
+            with self.subTest(keys=keys):
+                window.keys(keys)
+                line = window.line()
+                window.keys(CTRL_C)
+                window.wait()
+                self.assertEqual(line, f"P:~$ {expected}")
 
     def test_cancelled(self):
         """Ctrl+C at the question gives the prompt back, with the keys visible."""

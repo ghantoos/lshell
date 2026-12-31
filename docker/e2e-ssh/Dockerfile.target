@@ -15,9 +15,11 @@ RUN apt-get update \
         bc \
         bsdextrautils \
         bzip2 \
+        curl \
         file \
         git \
         htop \
+        iputils-ping \
         jq \
         less \
         nano \
@@ -25,10 +27,13 @@ RUN apt-get update \
         procps \
         psmisc \
         rsync \
+        screen \
         sqlite3 \
+        tmux \
         tree \
         unzip \
         vim \
+        wget \
         xz-utils \
         zip \
     && rm -rf /var/lib/apt/lists/*

@@ -10,8 +10,8 @@ from test.e2e.support import (
 
 CONFIG = """
     prompt               : 'P'
-    allowed              : ['cat', 'echo', 'grep', 'less', 'ls', 'pwd', 'seq', 'sleep', 'stty',
-                            'tail', 'touch', 'true', 'vim']
+    allowed              : ['cat', 'echo', 'grep', 'less', 'ls', 'nohup', 'pwd', 'seq', 'sleep',
+                            'stty', 'tail', 'touch', 'true', 'vim']
     forbidden            : []
     warning_counter      : -1
 """
@@ -41,6 +41,10 @@ class TestLineEditing(UserTest):
             (["echo one two", ESCAPE + "b", "X"], "one Xtwo"),
             (["echo one two", ESCAPE + "b", ESCAPE + "d"], "one"),
             (["echo ab", "\x14"], "ba"),
+            # Ctrl+Left, Ctrl+Right, and Ctrl+V for a Tab in a text
+            (["echo one two", "\x1b[1;5D", "X"], "one Xtwo"),
+            (["echo one two", HOME_KEY, "\x1b[1;5C", " zero"], "zero one two"),
+            (["echo 'a", "\x16\t", "b'"], "a\tb"),
             (["echo été", BACKSPACE, LEFT, BACKSPACE, "E"], "Et"),
             (["echo ☕", BACKSPACE, "thé"], "thé"),
             (["echo x", "\x1f", "echo undone"], "undone"),
@@ -375,7 +379,7 @@ class TestJobs(UserTest):
     """Ctrl+C, Ctrl+Z, & and the commands for jobs."""
 
     user = "juggler"
-    config = CONFIG
+    config = f"{CONFIG}\n    allowed_shell_escape : ['nohup']"
     files = "seq 1 5 > app.log"
 
     def test_ctrl_c(self):
@@ -462,6 +466,38 @@ class TestJobs(UserTest):
         window.keys("exit\r")
         window.end()
         self.wait_for_process("sleep 102", running=False)
+
+    def test_nohup(self):
+        """A long job goes on after the logout, as nohup is for."""
+        window = self.login()
+        window.keys("nohup sleep 104 &\r")
+        window.wait()
+        self.wait_for_process("sleep 104")
+        # Without a warning: exit does not stop it.
+        window.keys("exit\r")
+        self.assertEqual(window.end(), 0)
+        time.sleep(0.5)
+        self.wait_for_process("sleep 104")
+        on_server(f"pkill -u {self.user} sleep")
+
+    def test_killed_program(self):
+        """The terminal is usable after a program that could not clean it."""
+        window = self.login()
+        window.keys("vim app.log\r")
+        self.wait_for_process("vim app.log")
+        window.settle()
+        on_server(f"pkill -KILL -u {self.user} vim")
+        window.wait()
+        self.assertEqual(window.status(), "137")
+        window.keys("cat\r")
+        self.wait_for_process("cat")
+        window.settle()
+        window.keys("seen")
+        self.assertIn("seen", window.line())
+        window.keys("\r")
+        window.expect("\r\nseen\r\n")
+        window.keys(CTRL_C)
+        window.wait()
 
     def test_type_ahead(self):
         """What is typed while a command runs is used after it."""

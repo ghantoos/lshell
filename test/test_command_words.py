@@ -133,6 +133,22 @@ class TestWords(CommandWordsTestCase):
                 self.assertIn(UNKNOWN, output)
                 self.assertIn("$ done", output)
 
+    def test_encoding(self):
+        """Bash reads the text as UTF-8 where another encoding would change its meaning."""
+        options = {"allowed": "['echo', 'env', 'export', 'grep']"}
+        for word, expected in (
+            ("\u00e9", "POSIX"),
+            ("\u00e9 '|'", "POSIX"),
+            ("\u00e9\\|", "C.UTF-8"),
+            ("'\u00e9{'", "C.UTF-8"),
+            ("\u00e9`echo`", "C.UTF-8"),
+        ):
+            with self.subTest(word=word):
+                line = f"export LC_ALL=POSIX\necho $(env | grep ^LC_ALL=) {word}"
+                self.assertIn(f"$ LC_ALL={expected} \u00e9", self.session(line, **options))
+        line = "echo $(export LC_ALL=POSIX; env | grep ^LC_ALL=) \u00e9\\|"
+        self.assertNotIn("LC_ALL=POSIX", self.session(line, **options))
+
     def test_time_is_a_program(self):
         """The keyword of bash is not used."""
         options = {"allowed": "['echo', 'time']"}

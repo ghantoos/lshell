@@ -3,6 +3,7 @@
 #
 # -I makes Python ignore the files and the PYTHON* variables of the user. Installers
 # drop the options of a "#!python" line, so this script has to give it.
+# -X utf8 makes Python read every command line as UTF-8, whatever the locale of the login.
 
 script=$(command -p readlink -f -- "$0" 2>/dev/null) || script=$0
 prefix=${script%/*}
@@ -25,4 +26,4 @@ if [ -z "${found_python-}" ]; then
     echo "lshell: cannot find the lshell package, or the Python it was installed for" >&2
     exit 1
 fi
-exec "$found_python" -I "$found_package/launcher.py" "$script" "$@"
+exec "$found_python" -I -X utf8 "$found_package/launcher.py" "$script" "$@"

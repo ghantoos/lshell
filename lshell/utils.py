@@ -469,6 +469,10 @@ _LSHELL_ONLY_BUILTINS = ("bg", "fg", "help", "history", "jobs", "source")
 # Builtins of bash that evaluate their arguments. The programs with the same name do not.
 _DISABLED_BUILTINS = ("[", "declare", "let", "local", "printf", "test", "typeset")
 
+# lshell reads the text as UTF-8 (see launcher/lshell). With some other encodings, bash
+# reads one of these ASCII characters as a part of the character before it.
+_NEEDS_UTF8 = re.compile(r"[^\x00-\x7f][@\[\\\]^`{|}~]")
+
 
 def _bash_script(stages, conf):
     """Return what bash has to run for the stages of a pipeline.
@@ -500,6 +504,8 @@ def _bash_script(stages, conf):
         for name in _LSHELL_ONLY_BUILTINS
     ]
     setup.append(f"readonly -f {' '.join(_LSHELL_ONLY_BUILTINS)}")
+    if any(map(_NEEDS_UTF8.search, stages)):
+        names.append("LC_ALL")  # exec_cmd() sets it
     setup.append(f"readonly {' '.join(names)}")
     setup.append(f"enable -n {' '.join(_DISABLED_BUILTINS)}")
     if all(protected) and library:
@@ -1086,6 +1092,8 @@ def exec_cmd(cmd, background=False, stages=None, conf=None, log=None):
         signal.signal(signal.SIGTSTP, handle_sigtstp)
         signal.signal(signal.SIGCONT, handle_sigcont)
         cmd_args = ["bash", "-c", _bash_script(stages or [cmd], conf)]
+        if any(map(_NEEDS_UTF8.search, stages or [cmd])):
+            exec_env["LC_ALL"] = "C.UTF-8"
         try:
             split_cmd = shlex.split(cmd, posix=True)
         except ValueError:

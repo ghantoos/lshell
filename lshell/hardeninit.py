@@ -125,7 +125,6 @@ PROFILE_DEFINITIONS = {
             "allowed": [
                 "cat",
                 "cp",
-                "git",
                 "ln",
                 "ls",
                 "mkdir",
@@ -203,7 +202,10 @@ FIELD_COMMENTS = {
     "allowed_file_extensions": (
         "Optional file-type allow-list; empty means no extension restriction."
     ),
-    "path": "Optional path restrictions; empty list disables path ACL enforcement.",
+    "path": (
+        "Directories the user can reach besides their home; empty means only the home. "
+        "Not applied to SFTP: use ChrootDirectory in sshd_config."
+    ),
     "umask": "Conservative process umask for files created in shell sessions.",
     "logpath": "Centralized log directory used by lshell.",
     "loglevel": "Logging verbosity (0-4). Use >=2 for security operations.",
@@ -302,12 +304,7 @@ def validate_profile(profile_name, profile_data):
     return errors
 
 
-def run_sanity_checks(rendered_config):
-    """Sanity-parse generated config and return (ok, details)."""
-    return run_sanity_checks_for_targets(rendered_config, [])
-
-
-def run_sanity_checks_for_targets(rendered_config, target_sections):
+def run_sanity_checks(rendered_config, target_sections=()):
     """Sanity-parse generated config and validate required section keys."""
     details = []
     parser = configparser.ConfigParser(interpolation=None)
@@ -371,6 +368,8 @@ def render_profile(profile_name, profile_data, groups=None, users=None):
         f"# Generated (UTC): {timestamp}",
         "# Review this baseline and scope per-user/group overrides as needed.",
         "",
+        "# lshell only reads [global] from its main configuration file. When include_dir",
+        "# loads this file, copy these options there.",
         "[global]",
     ]
 
@@ -420,6 +419,14 @@ def _write_output(path, rendered_config):
         os.chmod(path, 0o644)
 
 
+def _print_written(path):
+    print(f"lshell harden-init: wrote {path}")
+    print(
+        "lshell harden-init: note: when include_dir loads this file, its [global] "
+        "options have no effect. Set them in the main configuration file."
+    )
+
+
 def _default_output_path(profile_name):
     return f"/etc/lshell.d/{profile_name}.conf"
 
@@ -464,13 +471,13 @@ def _run_wizard():
         return 1
 
     target_sections = [f"grp:{item}" for item in groups] + [f"user:{item}" for item in users]
-    ok, details = run_sanity_checks_for_targets(rendered, target_sections)
+    ok, details = run_sanity_checks(rendered, target_sections)
     _print_sanity_checks(details, ok)
     if not ok:
         return 1
 
     _write_output(output_path, rendered)
-    print(f"lshell harden-init: wrote {output_path}")
+    _print_written(output_path)
     return 0
 
 
@@ -590,7 +597,7 @@ def main(argv=None):
     target_sections = [f"grp:{item}" for item in args.group] + [
         f"user:{item}" for item in args.user
     ]
-    ok, details = run_sanity_checks_for_targets(rendered, target_sections)
+    ok, details = run_sanity_checks(rendered, target_sections)
     if args.dry_run:
         print(rendered.rstrip())
         _print_sanity_checks(details, ok)
@@ -616,7 +623,7 @@ def main(argv=None):
         print(f"lshell harden-init: {exception}", file=sys.stderr)
         return 1
 
-    print(f"lshell harden-init: wrote {args.output}")
+    _print_written(args.output)
     return 0
 
 

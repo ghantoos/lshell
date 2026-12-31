@@ -17,6 +17,7 @@ from lshell.config.runtime import CheckConfig, InvalidConfig
 from lshell import utils
 from lshell import builtincmd
 from lshell import jobcontrol
+from lshell import lexer
 from lshell import messages
 from lshell import sec
 from lshell import transfer
@@ -352,14 +353,14 @@ class ShellCmd(cmd.Cmd, object):
         with open(script, "r") as script_file:
             for line in script_file:
                 line = partial_line + line.rstrip("\r\n")
-                reason = utils.continuation(line)
+                reason = lexer.continuation(line)
                 if reason:
                     # As at the prompt, the command goes on with the next line.
                     partial_line = line[:-1] if reason == "backslash" else line
                     continue
                 partial_line = ""
                 self._run_script_line(line)
-        if utils.continuation(partial_line):
+        if lexer.continuation(partial_line):
             self._report_open_quote()
         else:
             self._run_script_line(partial_line)
@@ -467,12 +468,12 @@ class ShellCmd(cmd.Cmd, object):
                         if end_of_input and partial_line:
                             # Nothing can complete the line any more.
                             line = partial_line
-                            if utils.continuation(line):
+                            if lexer.continuation(line):
                                 self._report_open_quote()
                                 line = ""
                         else:
                             line = partial_line + line
-                            reason = utils.continuation(line)
+                            reason = lexer.continuation(line)
                             if reason:
                                 # Expect the rest of the command on the next line,
                                 # and show it with a bash like PS2 prompt.

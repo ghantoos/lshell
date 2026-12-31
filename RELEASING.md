@@ -43,6 +43,29 @@ flowchart LR
 
 `CHANGELOG.md` must already have a section for that version, such as `### v0.11.2 (UNRELEASED)`. If it doesn't, the command stops, which also catches a wrong choice of command. `debian/changelog` needs an entry for it too.
 
+## Writing the changelog
+
+The changelog is for people, not a copy of the commits. Each version has one short section:
+
+```
+A fix release, recommended for everyone.
+
+- **Logs and sessions:** each user has a private log file and private session records.
+- **`path`:** wildcards leave out the symbolic links that do not belong to root.
+
+**Before upgrading**
+
+- If you created the log directory yourself, run `chmod 3770 /var/log/lshell`.
+```
+
+- **First, what changed:** one line per theme, which starts with its name and groups all the related changes. Say what is different now, in plain words.
+- **Then, breaking changes:** what can stop an existing setup from working, one line each, under a "Breaking changes" heading. This list is complete, even for rare cases.
+- **Last, before upgrading:** the steps that users or admins need to follow, and what they need to know.
+
+Leave out a heading that has nothing under it.
+
+Do not write one entry per change. Leave out internal work, and group small fixes in one line.
+
 ## What happens when you run it?
 
 The three commands follow the same steps. You answer two questions, and the rest is automatic. They need [gh](https://cli.github.com), signed in with `gh auth login`.

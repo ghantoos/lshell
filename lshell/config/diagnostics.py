@@ -18,9 +18,10 @@ import sys
 from getpass import getuser
 
 from lshell import builtincmd
-from lshell import containment
+from lshell.config import policy as policy_builder
 from lshell.config import schema
 from lshell.config import resolve
+from lshell import utils
 from lshell import variables
 
 DISPLAY_KEY_ORDER = [
@@ -86,103 +87,33 @@ def _merge_error(message):
     raise ValueError(message)
 
 
-def _build_runtime_policy(conf_raw, username):
-    """Convert raw merged config values into effective runtime policy."""
-    policy = {}
+def _user_home(username):
+    """Return the home that a session of this user starts with, or None."""
+    if username == getuser() and os.environ.get("HOME"):
+        return os.environ["HOME"]
+    try:
+        return pwd.getpwnam(username).pw_dir
+    except KeyError:
+        return None
 
-    for item in [
-        "allowed",
-        "allowed_shell_escape",
-        "allowed_file_extensions",
-        "forbidden",
-        "sudo_commands",
-        "warning_counter",
-        "overssh",
-        "strict",
-        "runtime_executor",
-        "aliases",
-        "messages",
-        "allowed_cmd_path",
-        "winscp",
-        "scp_upload",
-        "scp_download",
-        "disabled_builtins",
-    ]:
-        try:
-            policy[item] = _safe_eval(conf_raw[item], item)
-        except KeyError:
-            if item in [
-                "allowed",
-                "allowed_shell_escape",
-                "allowed_file_extensions",
-                "overssh",
-                "sudo_commands",
-                "allowed_cmd_path",
-                "disabled_builtins",
-            ]:
-                policy[item] = []
-            elif item in ["scp_upload", "scp_download"]:
-                policy[item] = 1
-            elif item in ["runtime_executor"]:
-                policy[item] = schema.RUNTIME_EXECUTOR_SHELLLESS
-            elif item in ["aliases", "messages"]:
-                policy[item] = {}
-            else:
-                policy[item] = 0
 
-    schema.validate_runtime_executor(policy["runtime_executor"])
-    builtincmd.validate_disabled_builtins(policy["disabled_builtins"])
+def _enter_home(policy):
+    """Go to the home of the user, as a session does, and return a warning or None.
 
-    policy["username"] = username
-
-    if "home_path" in conf_raw:
-        home_path = conf_raw["home_path"].replace("%u", username)
-        policy["home_path"] = os.path.normpath(_safe_eval(home_path, "home_path"))
-    else:
-        policy["home_path"] = os.environ.get("HOME", "/")
-
-    if "path" in conf_raw:
-        policy["path"] = _safe_eval(conf_raw["path"], "path")
-        policy["path"][0] += policy["home_path"]
-    else:
-        policy["path"] = ["", ""]
-        policy["path"][0] = policy["home_path"]
-
-    policy["allowed"] += list(set(builtincmd.builtins_list) - set(["export"]))
-    if policy["sudo_commands"]:
-        policy["allowed"].append("sudo")
-
-    for path in policy.get("allowed_cmd_path", []):
-        if os.path.isdir(path):
-            for item in os.listdir(path):
-                cmd = os.path.join(path, item)
-                if os.access(cmd, os.X_OK):
-                    policy["allowed"].append(item)
-
-    builtincmd.remove_disabled_builtins(policy)
-
-    if "sudo_commands" in conf_raw and schema.is_all_literal(
-        str(conf_raw["sudo_commands"])
-    ):
-        exclude = [cmd for cmd in builtincmd.builtins_list if cmd != "ls"] + ["sudo"]
-        policy["sudo_commands"] = list(
-            dict.fromkeys(x for x in policy["allowed"] if x not in exclude)
+    The checks of a command read "~", variables and relative paths from there.
+    """
+    home = _user_home(policy["username"])
+    if home:
+        os.environ["HOME"] = home
+    os.environ.update({name: str(text) for name, text in policy["env_vars"].items()})
+    try:
+        os.chdir(policy["home_path"])
+    except OSError as exception:
+        return (
+            f"cannot enter {policy['home_path']}: {exception.strerror}. "
+            f"Relative paths are read from {os.getcwd()}"
         )
-
-    policy["allowed"] += policy["allowed_shell_escape"]
-
-    if policy.get("winscp") == 1:
-        policy["allowed"].extend(["scp", "env", "pwd", "groups", "unset", "unalias"])
-        policy["scp_upload"] = 1
-        policy["scp_download"] = 1
-        policy["allowed"] = list(set(policy["allowed"]))
-        if ";" in policy["forbidden"]:
-            policy["forbidden"].remove(";")
-
-    runtime_limits = containment.get_runtime_limits(conf_raw)
-    for key in containment.RUNTIME_LIMIT_INT_KEYS:
-        policy[key] = getattr(runtime_limits, key)
-    return policy
+    return None
 
 
 def resolve_policy(configfile, username, groups):
@@ -239,7 +170,14 @@ def resolve_policy(configfile, username, groups):
         for section in ["global", *applied_sections]
         for key in parser.options(section)
     ]
-    policy = _build_runtime_policy(conf_raw, username)
+    if include_dir and not include_files:
+        warnings.append(resolve.no_included_file(include_dir))
+    home = _user_home(username)
+    if not home:
+        home = f"/home/{username}"
+        if "home_path" not in conf_raw:
+            warnings.append(f"no user named '{username}': using {home} as home")
+    policy = policy_builder.build(conf_raw, username, home, _safe_eval, warnings.append)
     return {
         "warnings": [warning for warning in warnings if warning],
         "configfile": configfile,
@@ -258,16 +196,35 @@ def _decide(command_line, policy):
     from lshell.engine import normalizer as engine_normalizer  # pylint: disable=import-outside-toplevel
     from lshell.engine import parser as engine_parser  # pylint: disable=import-outside-toplevel
 
-    parsed = engine_parser.parse(command_line)
-    canonical = engine_normalizer.normalize(parsed)
+    def read(line):
+        return engine_normalizer.normalize(engine_parser.parse(line))
+
+    typed = read(command_line)
+    lines = [typed]
+    if not typed.parse_error:
+        # As in a session: no value can contain a forbidden character, and then the
+        # values are part of the words that are checked.
+        denial = engine_authorizer.forbidden_character_denial(
+            utils.expand_variables(typed.line), policy, typed
+        )
+        if denial:
+            return denial
+        special = {"?": "0", "$": str(os.getpid())}
+        expanded = utils.expand_variables(typed.line, escape_values=True, special=special)
+        lines = [read(expanded)]
+        if policy.get("runtime_executor") != schema.RUNTIME_EXECUTOR_BASH_COMPAT:
+            # Once replaced, an unsupported ${...} could look like plain text.
+            lines.append(typed)
+
     decision = engine_authorizer.authorize(
-        canonical,
-        policy,
-        mode="policy",
-        check_current_dir=False,
+        lines[0], policy, mode="policy", check_current_dir=False
     )
-    if decision.allowed:
-        decision = engine_authorizer.execution_denial(canonical, policy) or decision
+    if not decision.allowed:
+        return decision
+    for line in lines:
+        denial = engine_authorizer.execution_denial(line, policy)
+        if denial:
+            return denial
     return decision
 
 
@@ -309,7 +266,7 @@ def _resolve_user_groups(username, explicit_groups):
 
 def _resolve_key_value_display(conf_raw, key):
     if key == "path":
-        return _safe_eval(conf_raw[key], key)
+        return resolve.parse_paths(conf_raw[key])
     try:
         value = _safe_eval(conf_raw[key], key)
         if isinstance(value, list):
@@ -484,10 +441,7 @@ def print_user_view(policy):
         hidden.add("sudo")
     allowed = sorted(set(policy.get("allowed", [])) - hidden, key=str)
     aliases = policy.get("aliases") or {}
-    allowed_paths, denied_paths = (
-        sorted(path for path in paths.split("|") if path)
-        for paths in policy.get("path", ["", ""])
-    )
+    allowed_paths, denied_paths = map(sorted, policy.get("path", [[], []]))
 
     print(heading("Commands"))
     _print_row("Allowed", allowed)
@@ -580,6 +534,7 @@ def main(argv):
         result = resolve_policy(configfile, args.user, groups)
         decision = None
         if command_line:
+            result["warnings"] += filter(None, [_enter_home(result["policy"])])
             decision = policy_command_decision(command_line, result["policy"])
     except (OSError, ValueError) as exception:
         sys.stderr.write(f"lshell: {exception}\n")

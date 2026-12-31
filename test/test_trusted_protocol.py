@@ -29,7 +29,7 @@ class TestTrustedProtocol(LshellTestCase):
         """Start the fake server and return (status, what it wrote)."""
         self.write("result")
         conf = {
-            "path": [self.home, ""],
+            "path": [[self.home], []],
             "runtime_executor": executor,
             "warning_counter": 5,
             "strict": 0,

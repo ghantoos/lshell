@@ -76,7 +76,7 @@ class TestCd(LshellTestCase):
                 self.assertIn("status 1\n", output)
                 with redirect_stdout(io.StringIO()) as stdout:
                     with redirect_stderr(io.StringIO()) as stderr:
-                        builtincmd.cmd_cd(f"{self.home}/{name}", {"path": ["", ""]})
+                        builtincmd.cmd_cd(f"{self.home}/{name}", {"path": [[], []]})
                 self.assertEqual(stdout.getvalue(), "")
                 self.assertIn(reason, stderr.getvalue())
 

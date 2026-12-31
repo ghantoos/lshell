@@ -3,6 +3,7 @@
 import os
 import subprocess
 import unittest
+from getpass import getuser
 from unittest.mock import patch
 
 from test.support import LSHELL, LshellTestCase
@@ -88,6 +89,23 @@ class TestIncludeDirectory(LshellTestCase):
             global_options=f"include_dir : {self.tempdir}/none/*.conf"
         )
         self.assertIn("$ reached\n", self.session().stdout)
+
+    def test_pattern_that_selects_nothing_is_reported(self):
+        """It may contain a mistake, and the restrictions would be missing."""
+        warning = "include_dir: no file matches"
+        self.session()
+        self.assertNotIn(warning, self.log() + self.policy_show().stdout)
+        for value in (self.include_dir, f"{self.include_dir}/*.cnf"):
+            with self.subTest(value=value):
+                self.settings = self.config(global_options=f"include_dir : {value}")
+                self.assertIn("$ reached\n", self.session().stdout)
+                self.assertIn(f"{warning} {value}", self.log())
+                self.assertIn(f"{warning} {value}", self.policy_show().stdout)
+
+    def log(self):
+        """Return the log of the sessions."""
+        with open(f"{self.tempdir}/{getuser()}.log", encoding="utf-8") as handle:
+            return handle.read()
 
     @unittest.skipIf(os.geteuid() == 0, "root can read every file")
     def test_unreadable_files_stop_the_session(self):

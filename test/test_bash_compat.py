@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from unittest.mock import patch
 
 from test.support import LshellTestCase
 
@@ -251,6 +252,11 @@ class TestBashFeatures(ExpandedWordsTestCase):
             "echo a >out; echo b >>out; cat out": "a\nb",
             "echo 2 >out; cat out": "2",
             "echo a 2>&1 | cat": "a",
+            "echo a >&2": "a",
+            "echo a >&out; cat out": "a",
+            "echo a >&'$X'; cat '$X'": "a",
+            "echo a 1>& '$(date)'; cat '$(date)'": "a",
+            "echo a >&\\`date\\`; cat \\`date\\`": "a",
             "ls missing 2>/dev/null || echo failed": "failed",
             "ls missing >out 2>&1; wc -l <out": "1",
             "echo err 2>&1 >&2 | cat": "err",
@@ -310,6 +316,114 @@ class TestBashFeatures(ExpandedWordsTestCase):
         self.assertIn("$ FROM_SCRIPT\n", self.session("./script", allowed="['./script']"))
 
 
+class TestCommandNames(ExpandedWordsTestCase):
+    """The command that is checked is the one that runs, for any way to write it."""
+
+    allowed = "['echo', 'cat', 'printf', 'true']"
+
+    def refused(self, line, executor, created="created"):
+        """Run a line that must not start touch, which is not allowed."""
+        output = self.session(line, executor, allowed=self.allowed)
+        self.assertFalse(os.path.exists(os.path.join(self.home, created)), output)
+        self.assertIn("$ done\n", output)
+        return output
+
+    def test_redirections_before_the_command(self):
+        """The target of a redirection is not the name of the command."""
+        for executor in EXECUTORS:
+            for line in (
+                "X=1> echo touch created",
+                "X=1 > echo touch created",
+                "X=1>echo touch created",
+                "> echo touch created",
+                "2> echo X=1 touch created",
+                "echo $(X=1> echo touch created)",
+                "echo $(X=1< notes touch created)",
+            ):
+                with self.subTest(executor=executor, line=line):
+                    self.refused(line, executor)
+
+    def test_operators_after_escaped_characters(self):
+        """An escaped < or > does not make the next & part of a redirection."""
+        self.write("script", "#!/bin/sh\ntouch created\n", 0o755)
+        for executor in EXECUTORS:
+            for line in (
+                "true \\>& touch created",
+                "true \\<& touch created",
+                "true '>'& touch created",
+                'true \\>&./script"$@"',
+                'true \\<&./script"$@"',
+                "echo $(true \\>& touch created)",
+            ):
+                with self.subTest(executor=executor, line=line):
+                    self.refused(line, executor)
+
+    def test_backslashes_in_backticks(self):
+        """The commands in `...` are checked after the backslashes are removed."""
+        for line in (
+            "echo `echo \\$(touch created)`",
+            "echo `echo \\`touch created\\``",
+            'echo "`echo \\"\\$(touch created)\\"`"',
+        ):
+            with self.subTest(line=line):
+                self.refused(line, "bash_compat")
+        output = self.session("echo `echo \\`echo nested\\``", allowed=self.allowed)
+        self.assertIn("$ nested\n", output)
+
+    def test_quoted_equal_sign(self):
+        """A word with a quoted "=" is the name of a command, not a variable."""
+        self.write("script", "touch created\n", 0o755)
+        for executor in EXECUTORS:
+            for line in (
+                "X'='1 ./script",
+                'X"="1 echo hello',
+                "echo $(X\\=1 ./script)",
+                "X+=1 echo hello",
+            ):
+                with self.subTest(executor=executor, line=line):
+                    output = self.refused(line, executor)
+                    self.assertNotIn("$ hello\n", output)
+
+    def test_values_are_plain_text(self):
+        """A value is never an array, nor an expression that bash evaluates."""
+        self.write("script", "#!/bin/sh\ntouch created\n", 0o755)
+        for line in (
+            "X=([a[\\$\\(./script\\)]]=1$@) echo hello",
+            "X=([a[\\$\\(./script\\)]]=1$@) true",
+            "echo $(X=([a[\\$\\(./script\\)]]=1$@) echo hello)",
+            "echo $(RANDOM=a[\\$\\(./script\\)])",
+            "echo $(RANDOM=a[\\$\\(./script\\)]; echo hello)",
+        ):
+            with self.subTest(line=line):
+                self.refused(line, "bash_compat")
+
+    def test_files_are_only_opened_for_a_command(self):
+        """A redirection alone would read or write without any allowed command."""
+        for line in ("echo $(<notes)", "echo $(> created)", "> created"):
+            with self.subTest(line=line):
+                self.assertNotIn("NOTES", self.refused(line, "bash_compat"))
+
+    def test_quoted_parenthesis_in_a_substitution(self):
+        """It does not end the substitution."""
+        for line in ('echo "$(echo ")" b)"', 'echo $(echo ")" b)'):
+            with self.subTest(line=line):
+                self.assertIn("$ ) b\n", self.session(line, allowed=self.allowed))
+
+    def test_other_spaces_belong_to_words(self):
+        """Only ASCII spaces separate words, as in a shell."""
+        for executor in EXECUTORS:
+            with self.subTest(executor=executor):
+                output = self.refused("echo\u00a0a", executor)
+                self.assertIn("lshell: unknown syntax: echo\u00a0a", output)
+
+    def test_hash_after_a_variable(self):
+        """A # after an empty variable does not start a comment."""
+        for executor in EXECUTORS:
+            with self.subTest(executor=executor):
+                output = self.session("X=\necho a $X#b", executor)
+                self.assertIn("$ a #b\n", output)
+
+
 class TestBashBuiltins(ExpandedWordsTestCase):
     """Policy allows programs. Bash has other commands with the same names."""
 
@@ -334,13 +448,27 @@ class TestBashBuiltins(ExpandedWordsTestCase):
                         os.path.exists(os.path.join(self.home, "created")), output
                     )
 
+    def test_encoding_of_bash(self):
+        """Bash reads the text of lshell as UTF-8, whatever the locale of the session."""
+        bash_path = utils.resolve_trusted_bash_path()
+        environment = {"LC_ALL": "zh_CN.GBK", "LANG": "zh_CN.GBK", "NAME": "value"}
+        with patch(
+            "lshell.bash_compat.subprocess.Popen", wraps=bash_compat.subprocess.Popen
+        ) as popen:
+            script = bash_compat.build_script("echo $(echo a)", {}, bash_path, environment)
+        self.assertEqual(script, "'echo' a")
+        given = popen.call_args.kwargs["env"]
+        self.assertEqual(given["LC_ALL"], "C.UTF-8")
+        self.assertEqual(given["NAME"], "value")
+        self.assertEqual(environment["LC_ALL"], "zh_CN.GBK")
+
     def test_keywords_are_not_given_to_bash(self):
         """Without the noexec library, no variable comes before them."""
         bash_path = utils.resolve_trusted_bash_path()
         for name in ("if", "time"):
             with self.subTest(name=name):
                 script = bash_compat.build_script(f"{name} touch created", {}, bash_path, {})
-                self.assertEqual(script, f"\\{name} touch created")
+                self.assertEqual(script, f"'{name}' touch created")
 
     def test_programs_with_the_name_of_a_builtin_run(self):
         """The usual ones exist as programs, and lose nothing."""

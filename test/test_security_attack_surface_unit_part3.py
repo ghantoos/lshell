@@ -269,7 +269,7 @@ class TestAttackSurfacePart3(unittest.TestCase):
 
         self.assertEqual(ret, 0)
         self.assertEqual(
-            mock_popen.call_args.args[0], ["/bin/bash", "-c", "echo ok"]
+            mock_popen.call_args.args[0], ["/bin/bash", "-c", "'echo' ok"]
         )
         child_env = mock_popen.call_args.kwargs["env"]
         self.assertNotIn("BASH_ENV", child_env)

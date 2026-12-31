@@ -125,7 +125,7 @@ class TestConfiguredFiles(LshellTestCase):
         self.link(self.secret, "link")
         self.link("link", "chain")
         self.link("loop", "loop")
-        conf = {"path": [f"{self.home}/|", ""]}
+        conf = {"path": [[f"{self.home}/"], []]}
         lstat = os.lstat
 
         def resolve(name, root_links):

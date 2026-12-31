@@ -17,6 +17,7 @@ from lshell.shellcmd import LshellTimeOut, ShellCmd
 
 def main():
     """Main CLI entry point."""
+    containment.name_process()
     if len(sys.argv) > 1 and sys.argv[1] == "policy-show":
         sys.exit(policy_mode.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "setup-system":

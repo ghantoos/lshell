@@ -77,12 +77,11 @@ def _deny_with_reason(shell_context, command_line, decision):
         return _unknown_syntax_retcode(shell_context, payload.get("command", command_line))
 
     if payload and payload.get("kind") == "warn_count":
-        _ret, shell_context.conf = sec.warn_count(
-            payload.get("messagetype", "command"),
-            payload.get("command", command_line),
+        _ret, shell_context.conf = sec.warn_refused(
+            reason,
+            command_line,
             shell_context.conf,
             strict=shell_context.conf["strict"],
-            sudo_word=payload.get("sudo_word"),
         )
         audit.log_command_event(
             shell_context.conf,
@@ -193,10 +192,7 @@ def execute(decisions, runtime):
             retcode=retcode, audit_reason=reasons.to_audit_reason(reason)
         )
 
-    forbidden_check_line = utils.expand_vars_quoted(
-        command_line,
-        support_advanced_braced=False,
-    )
+    forbidden_check_line = utils.expand_variables(command_line)
     ret_forbidden_chars, shell_context.conf = sec.check_forbidden_chars(
         forbidden_check_line,
         shell_context.conf,
@@ -279,13 +275,11 @@ def execute(decisions, runtime):
             pipeline_parts.append(command_sequence[j + 2])
             j += 2
 
-        pipeline_parts = [utils.replace_exit_code(part, retcode) for part in pipeline_parts]
         typed_parts = pipeline_parts
         utils.sync_working_directory()
+        special = {"?": str(retcode), "$": str(os.getpid())}
         pipeline_parts = [
-            utils.expand_vars_quoted(
-                part, support_advanced_braced=False, escape_values=True
-            )
+            utils.expand_variables(part, escape_values=True, special=special)
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)
@@ -343,8 +337,7 @@ def execute(decisions, runtime):
 
         executable, argument, _, assignments = parsed_parts[0]
         if not executable and assignments and len(pipeline_parts) == 1:
-            line = word_expansion.expand_assignment_words(pipeline_parts[0])
-            os.environ.update(utils._parse_command(line)[3])
+            os.environ.update(word_expansion.expand_assignments(pipeline_parts[0]))
             audit.log_command_event(
                 shell_context.conf,
                 full_command,
@@ -393,10 +386,7 @@ def execute(decisions, runtime):
 
         if (
             len(pipeline_parts) == 1
-            and (
-                executable in builtincmd.builtins_list
-                or executable in builtincmd.OPTIONAL_BUILTINS
-            )
+            and executable in builtincmd.RUN_BY_LSHELL
             and not background
         ):
             audit.log_command_event(
@@ -413,11 +403,7 @@ def execute(decisions, runtime):
                 argument,
                 shell_context,
             )
-        elif trusted_protocol or all(
-            executable_name
-            and utils._is_allowed_command(executable_name, part, shell_context.conf)
-            for (executable_name, _, _, _), part in zip(parsed_parts, pipeline_parts)
-        ):
+        elif all(name for name, _, _, _ in parsed_parts):
             if not trusted_protocol:
                 names = [name for name, _, _, _ in parsed_parts]
                 if len(names) > 1 and names[0] in builtincmd.OUTPUT_BUILTINS:

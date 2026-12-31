@@ -1,5 +1,7 @@
 """policy-show must give the answer of a session."""
 
+import os
+import pwd
 import subprocess
 
 from test.support import LSHELL, LshellTestCase
@@ -11,7 +13,7 @@ class TestPolicyShowParity(LshellTestCase):
     def decision(self, line, config):
         """Return whether policy-show allows the line, with its explanation."""
         result = subprocess.run(
-            [LSHELL, "policy-show", "--config", config, "--user", "nobody"]
+            [LSHELL, "policy-show", "--config", config]
             + ["--command", line],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -84,6 +86,69 @@ class TestPolicyShowParity(LshellTestCase):
             "shellless",
             [("cat '$X/a.txt'", None), ("cat '$X/../../other'", "forbidden path")],
         )
+
+    def test_home_of_the_target_user(self):
+        """It is the one of --user, not of the administrator who runs the command."""
+        config = self.config(home_path=None)
+        entry = pwd.getpwnam("root" if os.geteuid() else "nobody")
+
+        def check(user, line):
+            result = subprocess.run(
+                [LSHELL, "policy-show", "--config", config, "--user", user]
+                + ["--command", line],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=20,
+                cwd=self.home,
+                env=self.environment(),
+                check=False,
+            )
+            return result.returncode, result.stdout
+
+        for path, status in ((entry.pw_dir, 0), ("~", 0), (self.home, 2)):
+            with self.subTest(path=path):
+                code, output = check(entry.pw_name, f"cat {path}/a.txt")
+                self.assertEqual(code, status, output)
+                self.assertNotIn("no user named", output)
+        code, output = check("no-such-user", "cat /home/no-such-user/a.txt")
+        self.assertEqual(code, 0, output)
+        self.assertIn("no user named 'no-such-user'", output)
+        self.assertEqual(check("no-such-user", f"cat {self.home}/a.txt")[0], 2)
+
+    def test_values_of_variables(self):
+        """Both read them, as in env_vars, before they check the line."""
+        config = self.config(
+            allowed="['cat', 'echo a']",
+            forbidden="['|']",
+            env_vars="{'C': 'cat', 'A': 'a', 'P': 'x|y', 'N': '/etc/hostname'}",
+            home_path=f"'{self.home}'",
+        )
+        self.write("a", "text of the file\n")
+        for line, reason in (
+            ("$C a", None),
+            ("echo $A", None),
+            ("echo $C", "unknown syntax 'echo cat'"),
+            ("cat $P", "forbidden character '|'"),
+            ("cat $N", "forbidden path"),
+            ("cat a$?", None),
+        ):
+            with self.subTest(line=line):
+                allowed, text = self.decision(line, config)
+                self.assertEqual(allowed, reason is None, text)
+                self.assertIn(reason or "allowed by final policy", text)
+                output = self.run_lshell(f"lshow {line}\n{line}", config=config).stdout
+                shown = "ALLOWED" if allowed else "DENIED"
+                self.assertIn(f"{shown}: ", output)
+                self.assertEqual("lshell: " in output, not allowed, output)
+
+    def test_comments(self):
+        """They can contain anything, and the session goes on."""
+        for comment in ("# it's", "# ${", "#x $(", "# `"):
+            with self.subTest(comment=comment):
+                output = self.run_lshell(f"lshow echo a {comment}\necho next").stdout
+                self.assertIn("ALLOWED: echo a", output)
+                self.assertIn("$ next\n", output)
 
     def test_lshow_in_a_session(self):
         """The command of the session gives the same answer."""

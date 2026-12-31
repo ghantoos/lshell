@@ -4,7 +4,7 @@ import unittest
 
 from test.support import PROMPT, LshellTestCase
 
-from lshell import utils
+from lshell import lexer
 
 
 class TestContinuation(unittest.TestCase):
@@ -24,7 +24,7 @@ class TestContinuation(unittest.TestCase):
             'echo "$(echo "a b")"',
         ):
             with self.subTest(line=line):
-                self.assertIsNone(utils.continuation(line))
+                self.assertIsNone(lexer.continuation(line))
 
     def test_incomplete_lines(self):
         """Open quotes and a final backslash need another line."""
@@ -38,7 +38,7 @@ class TestContinuation(unittest.TestCase):
             ('echo "a\\', "backslash"),
         ):
             with self.subTest(line=line):
-                self.assertEqual(utils.continuation(line), reason)
+                self.assertEqual(lexer.continuation(line), reason)
 
 
 class TestInputLines(LshellTestCase):

@@ -22,4 +22,4 @@ echo "Starting interactive lshell on ${DISTRO} with test/samples/${SAMPLE}"
 COMPOSE_CMD="${COMPOSE:-docker compose}"
 # shellcheck disable=SC2206
 COMPOSE_PARTS=(${COMPOSE_CMD})
-"${COMPOSE_PARTS[@]}" run --build --rm --entrypoint lshell "${DISTRO}" --config "/app/test/samples/${SAMPLE}"
+"${COMPOSE_PARTS[@]}" run --build --rm --entrypoint /app/bin/lshell "${DISTRO}" --config "/app/test/samples/${SAMPLE}"

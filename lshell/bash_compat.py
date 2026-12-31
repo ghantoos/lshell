@@ -12,24 +12,17 @@ import re
 import shlex
 import signal
 import subprocess
-from typing import NamedTuple
 
 from lshell import containment
 from lshell import expansion_inspector
+from lshell import lexer
 from lshell import sec
 from lshell import utils
 from lshell import variables
 from lshell import word_expansion
 
-_WHITESPACE = " \t\r\n"
-_OPERATORS = ("&&", "||", "|", ";", "&")
-_REDIRECTION_RE = re.compile(r">>|>\||>&|<&|<>|<|>")
-_FILE_DESCRIPTOR_RE = re.compile(r"\d+-?|-")
-# Devices that give access to nothing the command does not already have.
-_HARMLESS_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
-# ${NAME:-word} forms that lshell expands like bash does.
-_PLAIN_PARAMETER_RE = re.compile(r"#?[A-Za-z_]\w*|[A-Za-z_]\w*:?[-+][^$`'\"\\~{}]*")
-_OPERAND_PARAMETER_RE = re.compile(r"([A-Za-z_]\w*:?[-+=?])(.*)", re.DOTALL)
+# Words of ${NAME:-word} that lshell expands like bash does.
+_PLAIN_OPERAND_RE = re.compile(r"[^$`'\"\\~{}]*")
 # "cd" and the next ones would change what the following, already checked words mean.
 # "jobs -x" runs its arguments, also as the program /usr/bin/jobs of Fedora.
 _REFUSED_BUILTINS = {"cd", "export", "source", "unset", "jobs"}
@@ -48,13 +41,6 @@ _DISABLED_BUILTINS = set(
     . [ alias bind builtin caller command compgen complete compopt declare dirs enable
     eval exec export fc getopts hash history let local mapfile popd printf pushd read
     readarray readonly set shopt source test trap type typeset ulimit unalias unset wait
-    """.split()
-)
-# Keywords that would change how bash reads the words after them.
-_KEYWORDS = set(
-    """
-    case coproc do done elif else esac fi for function if in select then time until
-    while
     """.split()
 )
 
@@ -80,98 +66,29 @@ class ExpansionFailed(Exception):
         self.returncode = returncode
 
 
-class _Redirection(NamedTuple):
-    """A redirection operator, with the file descriptor written before it."""
-
-    operator: str
-
-
-def _expansion_end(text, index, in_double=False):
-    """Return the end of the substitution or ${...} at index, or None."""
-    pair = text[index : index + 2]
-    # pylint: disable=protected-access
-    if text[index] == "`":
-        end, _body = expansion_inspector._read_backtick_expansion(text, index)
-    elif text.startswith("$((", index):
-        end, _body = expansion_inspector._read_arithmetic_expansion(text, index)
-    elif pair == "$(" or (pair in ("<(", ">(") and not in_double):
-        end, _body = expansion_inspector._read_parenthesized_expansion(text, index)
-    elif pair == "${":
-        end, _body = expansion_inspector._read_parameter_expansion(text, index)
-    else:
-        return None
-    if end is None:
-        raise UnsupportedSyntax("unterminated expansion")
-    return end
-
-
-def _split_words(text):
-    """Split one pipeline stage into raw words and redirections."""
-    items = []
-    start = None
-    index = 0
-    in_double = False
-
-    while index < len(text):
-        char = text[index]
-        if char in _WHITESPACE and not in_double:
-            if start is not None:
-                items.append(text[start:index])
-                start = None
-            index += 1
-            continue
-
-        end = _expansion_end(text, index, in_double)
-        if end is None and char in "<>" and not in_double:
-            operator = _REDIRECTION_RE.match(text, index)[0]
-            word = text[start:index] if start is not None else ""
-            descriptor = word if word.isdigit() else ""
-            if word and not descriptor:
-                items.append(word)
-            items.append(_Redirection(descriptor + operator))
-            start = None
-            index += len(operator)
-            continue
-
-        if start is None:
-            start = index
-        if end is not None:
-            index = end
-        elif char == "\\":
-            index += 2
-        elif char == "'" and not in_double:
-            index = text.find("'", index + 1) + 1
-            if index == 0:
-                raise UnsupportedSyntax("unterminated quote")
-        else:
-            if char == '"':
-                in_double = not in_double
-            index += 1
-
-    if in_double:
-        raise UnsupportedSyntax("unterminated quote")
-    if start is not None:
-        items.append(text[start:])
-    return items
-
-
 def _is_process_substitution(raw):
-    return any(
-        raw[index : index + 2] in ("<(", ">(") and not in_double
-        for index, _char, in_double in expansion_inspector.active_characters(raw)
-    )
+    return any(piece.kind == lexer.PROCESS for piece in lexer.pieces(raw))
 
 
 def _needs_bash(raw):
     """Return True when only bash can tell what a word expands to."""
-    for index, char, _in_double in expansion_inspector.active_characters(raw):
-        if char == "`" or re.match(r"\$[(\[0-9@*#?$!-]", raw[index:]):
+    for piece in lexer.pieces(raw):
+        if piece.kind in (lexer.COMMAND, lexer.BACKTICK, lexer.ARITHMETIC):
             return True
-        if raw.startswith("${", index):
-            body = raw[index + 2 : _expansion_end(raw, index) - 1]
-            if not _PLAIN_PARAMETER_RE.fullmatch(body):
+        if piece.kind == lexer.PARAMETER:
+            parameter = expansion_inspector.split_parameter(piece.body)
+            if not parameter or parameter[1][-1:] in ("=", "?"):
                 return True
+            if not _PLAIN_OPERAND_RE.fullmatch(parameter[2]):
+                return True
+        if piece.kind == lexer.PLAIN and re.match(r"\$[\[0-9@*#?$!-]", raw[piece.start :]):
+            return True
     return False
+
+
+def _quote_command(name):
+    """Quote a command name, so that bash reads no keyword and no variable in it."""
+    return "'" + name.replace("'", "'\"'\"'") + "'"
 
 
 class _Renderer:
@@ -183,7 +100,9 @@ class _Renderer:
     ):
         self.conf = conf or {}
         self.bash_path = bash_path
-        self.environment = environment
+        # lshell reads the text as UTF-8 (see launcher/lshell). With another encoding, bash
+        # could read a quote or a backslash as a part of the character before it.
+        self.environment = {**environment, "LC_ALL": "C.UTF-8"}
         self.noexec_library = noexec_library
         self.check_arguments = check_arguments
         self.limits = containment.get_runtime_limits(self.conf)
@@ -201,14 +120,14 @@ class _Renderer:
 
         evaluate is False where bash might not run the text at all.
         """
-        tokens = utils.split_command_sequence(utils.strip_comment(text))
+        tokens = lexer.split_sequence(lexer.strip_comment(text))
         if tokens is None:
             raise UnsupportedSyntax(text)
 
         rendered = []
         previous = None
         for token in tokens:
-            if token in _OPERATORS:
+            if token in lexer.OPERATORS:
                 rendered.append(token)
                 previous = token
                 if token != "|":
@@ -221,59 +140,54 @@ class _Renderer:
 
     def _stage(self, text, evaluate, inherit_stdin):
         """Rewrite one pipeline stage once all its words passed the policy."""
-        items = _split_words(text)
-        assignments = []
-        argv = []
-        operands = []
-        redirections = []
-        targets = []
+        try:
+            stage = lexer.parse_stage(text)
+        except lexer.LexError as exception:
+            raise UnsupportedSyntax(f"{text}: {exception}") from exception
+        if not stage.words:
+            # Bash would open the file, or calculate the value, without any command.
+            raise UnsupportedSyntax(f"{text} without a command")
 
-        position = 0
-        while position < len(items):
-            item = items[position]
-            position += 1
-            if isinstance(item, _Redirection):
-                if position >= len(items) or isinstance(items[position], _Redirection):
-                    raise UnsupportedSyntax("redirection without a target")
-                target = items[position]
-                position += 1
-                redirections.append(
-                    self._redirection(item, target, targets, evaluate, inherit_stdin)
-                )
-            elif not argv and re.match(r"[A-Za-z_]\w*=", item):
-                assignments.append(self._assignment(item, evaluate, inherit_stdin))
-            elif not argv:
-                # Policy authorized this exact command word: never expand it.
-                argv.append(self._command(item))
-            elif _is_process_substitution(item):
-                operands.append(self._process_substitution(item, evaluate))
-            else:
-                words = self._words(item, evaluate, inherit_stdin)
-                argv.extend(words)
-                operands.extend(map(shlex.quote, words))
+        assignments = [
+            self._assignment(raw, evaluate, inherit_stdin) for raw in stage.assignments
+        ]
+        # Policy authorized this exact command word: never expand it.
+        name = self._command(stage.words[0], text)
+        argv = [name]
+        operands = []
+        for raw in stage.words[1:]:
+            if _is_process_substitution(raw):
+                operands.append(self._process_substitution(raw, evaluate))
+                continue
+            words = self._words(raw, evaluate, inherit_stdin)
+            argv.extend(words)
+            operands.extend(map(shlex.quote, words))
+        targets = []
+        redirections = [
+            self._redirection(redirection, targets, evaluate, inherit_stdin)
+            for redirection in stage.redirections
+        ]
 
         self._check_words(argv, targets)
-        if (
-            argv
-            and self.noexec_library
-            and argv[0] not in self.conf.get("allowed_shell_escape", [])
-        ):
+        if self.noexec_library and name not in self.conf.get("allowed_shell_escape", []):
             assignments.append(f"LD_PRELOAD={shlex.quote(self.noexec_library)}")
-        command = [shlex.quote(argv[0])] if argv else []
-        if argv and argv[0] in _KEYWORDS:
-            command = [f"\\{argv[0]}"]
-        return " ".join(assignments + command + operands + redirections)
+        return " ".join(assignments + [_quote_command(name)] + operands + redirections)
 
-    def _command(self, raw):
-        try:
-            words = shlex.split(raw)
-        except ValueError as exception:
-            raise UnsupportedSyntax(raw) from exception
-        if len(words) != 1 or not words[0]:
-            raise UnsupportedSyntax(raw)
-        name = words[0]
+    def _command(self, raw, text):
+        """Return the name of the program that bash will start."""
+        name = lexer.unquote(raw)
+        if not name:
+            raise UnsupportedSyntax(f"{text} without a command")
         if name in _REFUSED_BUILTINS:
             raise UnsupportedSyntax(f"{name} in a pipeline or a substitution")
+        if name in ("sudo", "su"):
+            raise UnsupportedSyntax(f"{name} in a bash command line")
+        if (
+            self.check_arguments
+            and "allowed" in self.conf
+            and not utils._is_allowed_command(name, utils.command_text(text), self.conf)
+        ):
+            raise PolicyViolation("command", name)
         if name in _DISABLED_BUILTINS:
             self.disabled_builtins.add(name)
         return name
@@ -301,60 +215,68 @@ class _Renderer:
         script = f"{_PRINT_WORDS}\nprint_words {text}"
         return self._evaluate(script, inherit_stdin)
 
-    def _redirection(self, redirection, raw, targets, evaluate, inherit_stdin):
-        operator = redirection.operator
-        if operator.endswith("&") and _FILE_DESCRIPTOR_RE.fullmatch(raw):
+    def _redirection(self, redirection, targets, evaluate, inherit_stdin):
+        operator, raw = redirection
+        if lexer.duplicates_descriptor(redirection):
             return operator + raw
+        if "<<" in operator:
+            raise UnsupportedSyntax("here-documents and here-strings (<<, <<<)")
         if _is_process_substitution(raw):
             return f"{operator} {self._process_substitution(raw, evaluate)}"
         words = self._words(raw, evaluate, inherit_stdin)
         if len(words) != 1 or not words[0]:
             raise UnsupportedSyntax(f"ambiguous redirection to {raw}")
-        if words[0] not in _HARMLESS_TARGETS:
+        if words[0] not in sec.HARMLESS_TARGETS:
             targets.append(words[0])
+        if operator.endswith(">&") and not re.fullmatch(r"\d+-?|-", words[0]):
+            if operator[:-2] and int(operator[:-2]) != 1:
+                raise UnsupportedSyntax(f"ambiguous redirection to {raw}")
+            # The same for a file, but bash expands the word of ">&" twice.
+            operator = "&>"
         return f"{operator} {shlex.quote(words[0])}"
 
     def _process_substitution(self, raw, evaluate):
         """Rewrite the commands of <(...) and >(...), which bash has to start."""
-        if raw[:2] not in ("<(", ">(") or _expansion_end(raw, 0) != len(raw):
+        parts = list(lexer.pieces(raw))
+        if len(parts) != 1:
             raise UnsupportedSyntax("process substitution inside a word")
-        return f"{raw[:2]}{self.sequence(raw[2:-1], evaluate)})"
+        return f"{raw[:2]}{self.sequence(parts[0].body, evaluate)})"
 
-    def _bash_text(self, raw, evaluate, inherit_stdin):
+    def _bash_text(self, raw, evaluate, inherit_stdin, quoted=False):
         """Rewrite the commands inside a word, and keep its other text."""
         if not evaluate:
             raise UnsupportedSyntax(
                 f"{raw} after an operator (;, &, && or ||) inside a substitution"
             )
         result = []
-        position = 0
-        for index, char, in_double in expansion_inspector.active_characters(raw):
-            if index < position:
-                continue
-            end = _expansion_end(raw, index, in_double)
-            if end is None:
-                if raw.startswith("$[", index):
-                    raise UnsupportedSyntax("$[...], use $((...))")
-                continue
-            body = raw[index + 2 : end - 1]
-            if char == "`":
-                body = re.sub(r"\\([$`\\])", r"\1", raw[index + 1 : end - 1])
-                text = f"$({self.sequence(body, inherit_stdin=inherit_stdin)})"
-            elif raw.startswith("$((", index):
-                text = self._arithmetic(raw[index + 3 : end - 2], inherit_stdin)
-            elif char == "$" and raw[index + 1] == "(":
-                text = f"$({self.sequence(body, inherit_stdin=inherit_stdin)})"
-            elif char == "$":
-                operand = _OPERAND_PARAMETER_RE.fullmatch(body)
-                if operand:
-                    word = self._bash_text(operand[2], True, inherit_stdin)
-                    body = operand[1] + word
-                text = f"${{{body}}}"
-            else:
+        for piece in lexer.pieces(raw, quoted):
+            text = raw[piece.start : piece.end]
+            if piece.kind in (lexer.COMMAND, lexer.BACKTICK):
+                text = f"$({self.sequence(piece.body, inherit_stdin=inherit_stdin)})"
+            elif piece.kind == lexer.ARITHMETIC:
+                text = self._arithmetic(piece.body, inherit_stdin)
+            elif piece.kind == lexer.PARAMETER:
+                text = self._parameter(piece, inherit_stdin)
+            elif piece.kind == lexer.PROCESS:
                 raise UnsupportedSyntax("process substitution inside a word")
-            result += [raw[position:index], text]
-            position = end
-        return "".join(result) + raw[position:]
+            elif piece.kind == lexer.PLAIN:
+                if raw.startswith("$[", piece.start):
+                    raise UnsupportedSyntax("$[...], use $((...))")
+                if lexer.is_active(piece) and text in "();&|<>":
+                    raise UnsupportedSyntax(f"{text} without quotes in {raw}")
+            result.append(text)
+        return "".join(result)
+
+    def _parameter(self, piece, inherit_stdin):
+        """Rewrite the commands inside ${NAME:-word}."""
+        parameter = expansion_inspector.split_parameter(piece.body)
+        if not parameter:
+            raise UnsupportedSyntax(f"${{{piece.body}}}")
+        name, operator, operand = parameter
+        if operator.endswith("=") and variables.is_forbidden_environment_variable(name):
+            raise PolicyViolation("environment variable", name)
+        word = self._bash_text(operand, True, inherit_stdin, quoted=piece.in_double)
+        return f"${{{name}{operator}{word}}}"
 
     def _arithmetic(self, body, inherit_stdin):
         """Return the value of $((body)).
@@ -364,17 +286,16 @@ class _Renderer:
         source = []
         result = []
         position = 0
-        for index, _char, _in_double in expansion_inspector.active_characters(body):
-            end = _expansion_end(body, index, in_double=True)
-            if end is None:
+        for piece in lexer.pieces(body, quoted=True):
+            if piece.kind not in lexer.EXPANSIONS:
                 continue
-            expansion = body[index:end]
-            if expansion.startswith("${") and re.search(r"['\\]", expansion):
+            expansion = body[piece.start : piece.end]
+            if piece.kind == lexer.PARAMETER and re.search(r"['\\]", expansion):
                 raise UnsupportedSyntax(f"$(({body}))")
-            source.append(body[position:index])
+            source.append(body[position : piece.start])
             result.append(source[-1].replace('"', ""))
-            result.append(self._bash_text(expansion, True, inherit_stdin))
-            position = end
+            result.append(self._bash_text(expansion, True, inherit_stdin, quoted=True))
+            position = piece.end
         source.append(body[position:])
         result.append(source[-1].replace('"', ""))
         if not all(map(_ARITHMETIC_SOURCE_RE.fullmatch, source)):
@@ -454,4 +375,7 @@ def build_script(
     does not apply to the arguments of the commands.
     """
     renderer = _Renderer(conf, bash_path, environment, noexec_library, check_arguments)
-    return renderer.script(renderer.sequence(command, inherit_stdin=stdin))
+    try:
+        return renderer.script(renderer.sequence(command, inherit_stdin=stdin))
+    except lexer.LexError as exception:
+        raise UnsupportedSyntax(f"{command}: {exception}") from exception

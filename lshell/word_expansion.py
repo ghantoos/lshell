@@ -13,11 +13,13 @@ import re
 import shlex
 from typing import NamedTuple
 
+from lshell import expansion_inspector
+from lshell import lexer
 from lshell import sec
 from lshell import transfer
-from lshell import utils
 
-_WHITESPACE = " \t\r\n"
+_VARIABLE_NAME_RE = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*)?")
+_WHITESPACE = lexer.WHITESPACE
 _NO_FANOUT_COMMANDS = {"sudo", "su"}
 
 # Internal markers. NUL cannot appear in argv or in environment values, and
@@ -46,34 +48,9 @@ class ExpandedStage(NamedTuple):
     assignments: list
 
 
-def _split_raw_words(text):
-    """Split on unquoted whitespace (same boundaries as shlex), keeping quotes."""
-    words = []
-    current = []
-    quote = None
-    escaped = False
-
-    for char in text:
-        if quote is None and not escaped and char in _WHITESPACE:
-            if current:
-                words.append("".join(current))
-                current = []
-            continue
-
-        current.append(char)
-        if escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote is not None:
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-
-    if current:
-        words.append("".join(current))
-    return words
+def variable_name(text, start):
+    """Return the name that follows a "$", or an empty string."""
+    return _VARIABLE_NAME_RE.match(text, start)[0]
 
 
 def _value_tokens(value, literal):
@@ -86,58 +63,69 @@ def _value_tokens(value, literal):
     ]
 
 
-def _tokenize_word(raw, fanout):
-    """Remove quotes and expand variables, returning (char, is_literal) tokens."""
+def _tokenize_word(raw, fanout, quoted=False):
+    """Remove quotes and expand variables, returning (char, is_literal) tokens.
+
+    quoted tells that raw is the operand of a ${...} inside double quotes.
+    """
     tokens = []
-    quote = None
-    index = 0
-
-    while index < len(raw):
-        char = raw[index]
-
-        if quote == "'":
-            if char == "'":
-                quote = None
-            else:
-                tokens.append((char, True))
-            index += 1
+    position = 0
+    for piece in lexer.pieces(raw, quoted):
+        if piece.start < position:
             continue
-
-        if char == "\\" and index + 1 < len(raw):
-            following = raw[index + 1]
-            if quote == '"' and following not in '$`"\\':
-                tokens.append((char, True))
-            tokens.append((following, True))
-            index += 2
-            continue
-
-        if char == quote:
-            quote = None
-            index += 1
-            continue
-
-        if char in "'\"" and quote is None:
-            quote = char
+        position = piece.end
+        text = raw[piece.start : piece.end]
+        value = None
+        if piece.kind == lexer.SINGLE_QUOTED:
             tokens.append((_EMPTY_QUOTES, True))
-            index += 1
-            continue
-
-        if char == "$":
-            value, consumed = utils._consume_env_var(raw, index)
-            if value is not None:
-                tokens.extend(_value_tokens(value, quote == '"' or not fanout))
-                index += consumed
+            text = piece.body
+        elif piece.kind == lexer.DOUBLE_QUOTE:
+            tokens.append((_EMPTY_QUOTES, True))
+            text = ""
+        elif piece.kind == lexer.ESCAPED:
+            text = lexer.unescape(piece, text)
+        elif piece.kind == lexer.PARAMETER:
+            expanded = _parameter_tokens(piece, fanout)
+            if expanded is not None:
+                tokens.extend(expanded)
                 continue
-            if raw[index + 1 : index + 2] == "{":
-                # Unsupported ${...} form: keep it literal, not a brace pattern.
-                tokens.extend([("$", True), ("{", True)])
-                index += 2
-                continue
+        elif text == "$":
+            name = variable_name(raw, piece.end)
+            if name:
+                value = os.environ.get(name, "")
+                position += len(name)
 
-        tokens.append((char, quote is not None))
-        index += 1
-
+        if value is not None:
+            tokens.extend(_value_tokens(value, piece.in_double or not fanout))
+        else:
+            literal = piece.in_double or piece.kind != lexer.PLAIN
+            tokens.extend((char, literal) for char in text)
     return tokens
+
+
+def _parameter_tokens(piece, fanout):
+    """Expand ${...}, returning (char, is_literal) tokens, or None when unsupported."""
+    parameter = expansion_inspector.split_parameter(piece.body)
+    if not parameter:
+        return None
+    name, operator, operand = parameter
+    literal = piece.in_double or not fanout
+    if name.startswith("#"):
+        return [(char, True) for char in str(len(os.environ.get(name[1:], "")))]
+    if operator[-1:] in ("=", "?"):
+        return None
+
+    value = os.environ.get(name)
+    is_set = bool(value) if operator.startswith(":") else value is not None
+    if is_set == operator.endswith("+") and operator:
+        # Only spaces and wildcards keep their meaning in the operand.
+        return [
+            (_FIELD_BREAK, False)
+            if token[0] in _WHITESPACE and not token[1] and fanout
+            else (token[0], token[1] or token[0] in "{},~")
+            for token in _tokenize_word(operand, fanout, quoted=piece.in_double)
+        ]
+    return _value_tokens("" if operator.endswith("+") else value or "", literal)
 
 
 def _literal_text(tokens):
@@ -207,7 +195,7 @@ def _split_fields(tokens):
 
 def _expand_assignment_tildes(tokens):
     """Expand ~ after the first = and after each : of a NAME=value word."""
-    name = re.match(r"[A-Za-z_]\w*=", "".join(char for char, _literal in tokens))
+    name = re.match(r"[A-Za-z_][A-Za-z0-9_]*=", "".join(char for char, _literal in tokens))
     if not name or any(literal for _char, literal in tokens[: name.end()]):
         return tokens
 
@@ -329,12 +317,17 @@ def _expand_assignment(raw):
     return name, value
 
 
-def expand_assignment_words(text):
-    """Expand ~ in the NAME=value words of a line, which stays a command line."""
-    return " ".join(
-        shlex.quote(_literal_text(_expand_assignment_tildes(_tokenize_word(raw, False))))
-        for raw in _split_raw_words(text)
-    )
+def expand_assignment_words(raw_words):
+    """Expand the arguments of export. A value is never split into several words."""
+    return [
+        _literal_text(_expand_assignment_tildes(_tokenize_word(raw, fanout=False)))
+        for raw in raw_words
+    ]
+
+
+def expand_assignments(command):
+    """Return the (name, value) pairs before a command, with their final values."""
+    return [_expand_assignment(raw) for raw in lexer.parse_stage(command).assignments]
 
 
 def expand_stage(stage_text):
@@ -343,43 +336,25 @@ def expand_stage(stage_text):
     Raise sec.BraceExpansionLimit when a word gives too many arguments.
     """
     try:
-        words = shlex.split(stage_text, posix=True)
-    except ValueError:
+        stage = lexer.parse_stage(stage_text)
+        # Policy authorized this exact command word: never expand it.
+        argv = [lexer.unquote(raw) for raw in stage.words[:1]]
+    except lexer.LexError:
+        return None
+    if not argv or not argv[0] or stage.redirections:
         return None
 
-    raw_words = _split_raw_words(stage_text)
-    if len(raw_words) != len(words):
-        return None
-
-    position = 0
-    assignments = []
-    while position < len(words) and utils._is_assignment_word(words[position]):
-        assignments.append(_expand_assignment(raw_words[position]))
-        position += 1
-
-    if position >= len(words) or not words[position]:
-        return None
-
-    # Policy authorized this exact command word: never expand it.
-    argv = [words[position]]
     fanout = argv[0] not in _NO_FANOUT_COMMANDS
-    for raw in raw_words[position + 1 :]:
+    for raw in stage.words[1:]:
         argv.extend(_expand_argument(raw, fanout))
-
-    return ExpandedStage(argv, assignments)
+    return ExpandedStage(argv, [_expand_assignment(raw) for raw in stage.assignments])
 
 
 def path_violation(paths, conf):
     """Check literal paths, returning (message type, item) or None."""
-    path_acl = conf.get("path")
-    if not path_acl:
-        return None
-
-    allowed_roots = sec._split_path_acl_entries(path_acl[0])
-    denied_roots = sec._split_path_acl_entries(path_acl[1])
     for path in paths:
         resolved = os.path.realpath(path)
-        if not sec._is_path_allowed(resolved, allowed_roots, denied_roots):
+        if not sec.path_allowed(resolved, conf):
             return "path", sec._format_path_for_message(resolved)
     return None
 
@@ -398,7 +373,7 @@ def extension_violation(argv, conf):
 
 def path_roots(conf):
     """Return the only directories that the user may reach, or [] without a limit."""
-    roots = sec._split_path_acl_entries(conf["path"][0])
+    roots = [os.path.normpath(root) for root in conf["path"][0]]
     return [] if os.sep in roots else roots
 
 
@@ -409,13 +384,21 @@ def hidden_arguments_violation(argv):
     return None
 
 
+def sudo_violation(argv, conf):
+    """Check what sudo will run, returning (message type, item) or None."""
+    if sec.refused_sudo_command(argv, conf.get("sudo_commands", [])) is None:
+        return None
+    return "sudo command", " ".join(argv)
+
+
 def policy_violation(stage, conf):
     """Check the final words of a stage, returning (message type, item) or None."""
     if not conf:
         return None
     paths = sec._argv_path_tokens(stage.argv)
     return (
-        hidden_arguments_violation(stage.argv)
+        sudo_violation(stage.argv, conf)
+        or hidden_arguments_violation(stage.argv)
         or path_violation(paths, conf)
         or extension_violation(stage.argv, conf)
     )

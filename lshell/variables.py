@@ -3,7 +3,7 @@
 import sys
 import os
 
-__version__ = "0.12.0rc4"
+__version__ = "1.0.0rc1"
 
 # Required config variable list per user
 required_config = ["allowed", "forbidden", "warning_counter"]
@@ -45,7 +45,7 @@ Usage: lshell setup-system [OPTIONS]
   --group <name>            : Group for log directory (default lshell)
   --log-dir <path>          : Log directory path (default /var/log/lshell)
   --owner <user>            : Log directory owner (default root)
-  --mode <octal>            : Log directory mode (default 2770)
+  --mode <octal>            : Log directory mode (default 3770)
   --set-shell-user <name>   : Assign lshell as login shell (repeatable)
   --add-group-user <name>   : Add user to log-writer group (repeatable)
 
@@ -116,43 +116,76 @@ configparams = [
     "max_processes=",
 ]
 
+# Users cannot set the variables that sudo removes, nor others that make allowed programs
+# load code or open files that the policy does not see.
 FORBIDDEN_ENVIRON = (
-    "LD_AOUT_LIBRARY_PATH",
-    "LD_AOUT_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_PRELOAD",
-    "LD_ORIGIN_PATH",
-    "LD_DEBUG_OUTPUT",
-    "LD_PROFILE",
     "GCONV_PATH",
+    "GETCONF_DIR",
     "HOSTALIASES",
+    "LIBPATH",
     "LOCALDOMAIN",
     "LOCPATH",
     "MALLOC_TRACE",
+    "NIS_PATH",
     "NLSPATH",
+    "PATH",
+    "PATH_LOCALE",
     "RESOLV_HOST_CONF",
     "RES_OPTIONS",
+    "SHLIB_PATH",
+    "TERMCAP",
+    "TERMINFO",
+    "TERMINFO_DIRS",
+    "TERMPATH",
     "TMPDIR",
     "TZDIR",
-    "LD_USE_LOAD_BIAS",
-    "LD_DEBUG",
-    "LD_DYNAMIC_WEAK",
-    "LD_SHOW_AUXV",
-    "GETCONF_DIR",
-    "LD_AUDIT",
-    "NIS_PATH",
-    "PATH",
     # Shell startup and parsing
     "BASHOPTS",
     "BASH_ENV",
+    "BASH_LOADABLES_PATH",
     "CDPATH",
     "ENV",
+    "FPATH",
     "GLOBIGNORE",
     "IFS",
+    "NULLCMD",
     "PROMPT_COMMAND",
     "PS4",
+    "READNULLCMD",
     "SHELL",
     "SHELLOPTS",
+    "TMPPREFIX",
+    "ZDOTDIR",
+    # Libraries and modules that allowed programs load
+    "AWKLIBPATH",
+    "AWKPATH",
+    "CLASSPATH",
+    "GIO_EXTRA_MODULES",
+    "GIO_MODULE_DIR",
+    "GTK_MODULES",
+    "GTK_PATH",
+    "GUILE_LOAD_COMPILED_PATH",
+    "GUILE_LOAD_PATH",
+    "JAVA_TOOL_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "KRB5_CONFIG",
+    "KRB5_KTNAME",
+    "MAGICK_CODER_MODULE_PATH",
+    "MAGICK_CONFIGURE_PATH",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PERLLIB",
+    "PERL_MB_OPT",
+    "PERL_MM_OPT",
+    "PHPRC",
+    "PHP_INI_SCAN_DIR",
+    "QT_PLUGIN_PATH",
+    "SASL_CONF_PATH",
+    "SASL_PATH",
+    "SSLKEYLOGFILE",
+    "TAR_OPTIONS",
+    "TCLLIBPATH",
+    "_JAVA_OPTIONS",
     # Identity and session: a child lshell reads these to select its policy
     "HOME",
     "LNAME",
@@ -168,8 +201,22 @@ FORBIDDEN_ENVIRON = (
     "USERNAME",
 )
 
-# lshell is a Python program, so PYTHON* variables can inject code into it.
-FORBIDDEN_ENVIRON_PREFIXES = ("BASH_FUNC_", "PYTHON")
+# The dynamic linker, bash, git, and the interpreters that programs are written in or
+# embed.
+FORBIDDEN_ENVIRON_PREFIXES = (
+    "BASH_FUNC_",
+    "DYLD_",
+    "GIT_",
+    "LDR_",
+    "LD_",
+    "LUA_",
+    "OPENSSL_",
+    "PERL5",
+    "PERLIO",
+    "PYTHON",
+    "RUBY",
+    "_RLD",
+)
 
 
 def is_forbidden_environment_variable(name):

@@ -16,6 +16,7 @@ with atheris.instrument_imports():
     from lshell.engine import parser as engine_parser
     from lshell.config import diagnostics as policy
     from lshell import sec
+    from lshell import lexer
     from lshell import utils
 
 
@@ -60,7 +61,7 @@ def _base_conf():
         "sudo_commands": ["ls"],
         "overssh": ["ls", "pwd", "echo"],
         "warning_counter": 64,
-        "path": ["/|", ""],
+        "path": [["/"], []],
         "home_path": _FUZZ_TMP,
         "promptprint": "",
         "logpath": _NullLog(),
@@ -82,10 +83,11 @@ def _fuzz_one_line(line):
         parsed = engine_parser.parse(line)
         engine_normalizer.normalize(parsed)
 
-        utils.split_command_sequence(line)
+        lexer.split_sequence(line)
         utils.split_commands(line)
-        utils.expand_vars_quoted(line, support_advanced_braced=True)
-        utils.expand_vars_quoted(line, support_advanced_braced=False)
+        if not parsed.parse_error:
+            utils.expand_variables(parsed.line)
+            utils.expand_variables(parsed.line, escape_values=True)
         sec._path_tokens_from_line(line)
         sec.check_forbidden_chars(line, conf, strict=0)
         sec.check_path(line, conf, completion=1, strict=0)

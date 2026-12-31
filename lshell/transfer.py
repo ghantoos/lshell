@@ -15,6 +15,7 @@ import shlex
 import subprocess
 from typing import NamedTuple
 
+from lshell import lexer
 from lshell import utils
 
 # Flags sent by scp clients: -f/-t (direction), -d, -p, -q, -r and -v.
@@ -60,7 +61,6 @@ _RSYNC_CONFINED_OPTIONS = {
     "no-implied-dirs",
     "no-relative",
 }
-_RAW_WORD = re.compile(r"""(?:[^\s\\'"]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+""")
 
 
 class TransferError(ValueError):
@@ -185,15 +185,13 @@ def _secure_rsync(command, words, start, roots):
             # A filter can read a file through a link, and -vvv would show its content.
             quiet = ["--no-v"]
 
-    raw_words = list(_RAW_WORD.finditer(command))
-    if len(raw_words) != len(words):
-        raise TransferError("malformed rsync command")
+    raw_words = lexer.split_words(command)
     secured = words[: start + 2] + confinement
     for word, raw in zip(words[start + 2 : dot], raw_words[start + 2 : dot]):
         # The shell replaces "~" at the start of a value, as in --backup-dir ~/old.
-        secured.append(os.path.expanduser(word) if raw.group()[0] == "~" else word)
-    paths = command[raw_words[dot].start() :]
-    return " ".join([shlex.quote(word) for word in secured + quiet] + ["--", paths])
+        secured.append(os.path.expanduser(word) if raw.startswith("~") else word)
+    options = [shlex.quote(word) for word in secured + quiet]
+    return " ".join(options + ["--"] + raw_words[dot:])
 
 
 def hides_rsync_arguments(words):
@@ -232,14 +230,15 @@ def check_transfer_commands(line, allowlist=(), sudo_commands=(), roots=()):
             raise TransferError("malformed command line")
         end = begin + len(command)
         try:
-            words = shlex.split(command, posix=True)
-        except ValueError as exception:
+            raw_words = lexer.split_words(command)
+            words = [lexer.unquote(raw) for raw in raw_words]
+        except lexer.LexError as exception:
             if mentions_transfer:
                 raise TransferError("malformed transfer command") from exception
             continue
 
         start = 0
-        while start < len(words) and utils._is_assignment_word(words[start]):
+        while start < len(words) and lexer.assignment_name(raw_words[start]):
             start += 1
         assignments = start
         accepted_programs = allowlist

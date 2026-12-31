@@ -15,15 +15,16 @@ from lshell import messages
 from lshell import utils
 from lshell import audit
 from lshell import expansion_inspector
+from lshell import lexer
 
 EXTENSION_RESTRICTION_EXEMPT_COMMANDS = {"cd", "clear", "fg", "bg", "ls"}
 MAX_WILDCARD_MATCHES = 4096
 MAX_BRACE_EXPANSIONS = 256
+# Devices that give access to nothing the command does not already have.
+HARMLESS_TARGETS = ("/dev/null", "/dev/stdout", "/dev/stderr")
 MAX_EXPANSION_RECURSION = expansion_inspector.MAX_EXPANSION_RECURSION
 
 # Backward-compatible exports used by tests and internal callers.
-_ShellExpansion = expansion_inspector._ShellExpansion
-_scan_shell_expansions = expansion_inspector._scan_shell_expansions
 inspect_shell_expansions = expansion_inspector.inspect_shell_expansions
 rejected_syntax_reason = expansion_inspector.rejected_syntax_reason
 
@@ -137,24 +138,17 @@ def should_enforce_file_extensions(command):
     return command not in EXTENSION_RESTRICTION_EXEMPT_COMMANDS
 
 
-def _split_command_for_auth(command_line):
-    """Return (command, args, full_command) for auth checks, skipping VAR=VALUE prefixes."""
-    try:
-        tokens = shlex.split(command_line, posix=True)
-    except ValueError:
-        return "", [], ""
+def refused_sudo_command(argv, sudo_commands):
+    """Return the word that sudo must not run, or None when argv is accepted.
 
-    index = 0
-    while index < len(tokens) and _is_assignment_word(tokens[index]):
-        index += 1
-
-    if index >= len(tokens):
-        return "", [], ""
-
-    command = tokens[index]
-    args = tokens[index + 1 :]
-    full_command = utils.join_words([command] + args)
-    return command, args, full_command
+    The forms are "sudo command" and "sudo -u user command". The word is empty when the
+    command is missing.
+    """
+    if argv[0] != "sudo" or len(argv) == 1:
+        return None
+    position = 3 if argv[1] == "-u" else 1
+    command = argv[position] if position < len(argv) else ""
+    return None if utils.is_command_name_listed(command, sudo_commands) else command
 
 
 def _count_violation(conf, primary_message, user_message=None):
@@ -250,20 +244,6 @@ def warn_unsupported_shell_syntax(command, conf, strict=None, ssh=None):
     log.warning(f'INFO: unsupported shell syntax -> "{detail}"')
     sys.stderr.write(primary_message + "\n")
     return 1, conf
-
-
-def tokenize_command(command):
-    """Tokenize the command line into separate commands based on the operators"""
-
-    try:
-        lexer = shlex.shlex(command, posix=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
-    except ValueError:
-        # Handle the exception and return an appropriate message or handle as needed
-        return []
-    return tokens
 
 
 def _safe_realpath(path):
@@ -486,26 +466,10 @@ def expand_shell_wildcards(item):
     return expanded_items
 
 
-def _split_path_acl_entries(path_acl):
-    """Convert legacy path ACL string format to canonical path entries."""
-    if not path_acl:
-        return []
-
-    entries = []
-    for token in str(path_acl).split("|"):
-        candidate = token.strip()
-        if not candidate:
-            continue
-        resolved = _safe_realpath(candidate)
-        if resolved:
-            entries.append(resolved)
-    return entries
-
-
 def _is_path_within_base(path, base):
     """Return True when path is equal to or nested under base."""
     try:
-        return os.path.commonpath([path, base]) == base
+        return os.path.commonpath([path, base]) == os.path.normpath(base)
     except ValueError:
         # Different mount/drive semantics: treat as not matching.
         return False
@@ -546,10 +510,10 @@ def _is_path_allowed(candidate, allowed_roots, denied_roots):
 
 def path_allowed(path, conf):
     """Return True when the path policy allows a resolved path."""
-    allow, deny = conf.get("path") or ("", "")
-    return _is_path_allowed(
-        path, _split_path_acl_entries(allow), _split_path_acl_entries(deny)
-    )
+    # These entries have no links since the configuration was read. Following them again
+    # would let a user replace one of them.
+    allowed_roots, denied_roots = conf.get("path") or ([], [])
+    return _is_path_allowed(path, allowed_roots, denied_roots)
 
 
 def _format_path_for_message(path):
@@ -690,25 +654,46 @@ def _path_tokens_from_line(line, lone_path=True):
     path_tokens = []
     for segment in segments:
         try:
-            tokens = shlex.split(segment, posix=True)
-        except ValueError:
-            tokens = tokenize_command(segment)
-        if not tokens:
+            stage = lexer.parse_stage(segment)
+            argv = [lexer.unquote(raw) for raw in stage.words]
+            targets = [
+                lexer.unquote(redirection.target)
+                for redirection in stage.redirections
+                if not lexer.duplicates_descriptor(redirection)
+            ]
+        except lexer.LexError:
             continue
 
-        index = 0
-        while index < len(tokens) and _is_assignment_word(tokens[index]):
-            index += 1
-        if index >= len(tokens):
-            continue
-
-        argv = tokens[index:]
+        path_tokens.extend(path for path in targets if path not in HARMLESS_TARGETS)
         if len(argv) > 1:
             path_tokens.extend(_argv_path_tokens(argv))
-        elif lone_path and _looks_like_path_token(argv[0]):
+        elif argv and lone_path and _looks_like_path_token(argv[0]):
             path_tokens.append(argv[0])
 
     return path_tokens
+
+
+def first_path_violation(line, conf, lone_path=True):
+    """Return the first path of the line that the path policy refuses, or None.
+
+    See _path_tokens_from_line() for lone_path.
+    """
+    for item in _path_tokens_from_line(line, lone_path):
+        candidates = expand_shell_wildcards(item)
+        if not candidates:
+            return item
+        for candidate in candidates:
+            if not path_allowed(candidate, conf):
+                return _format_path_for_message(candidate)
+    return None
+
+
+def current_directory_violation(conf):
+    """Return the current directory when the path policy refuses it, or None."""
+    current_dir = os.path.realpath(os.getcwd())
+    if path_allowed(current_dir, conf):
+        return None
+    return _format_path_for_message(current_dir)
 
 
 def check_path(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -719,195 +704,91 @@ def check_path(  # pylint: disable=too-many-arguments,too-many-positional-argume
     warn_count. In case of completion, it only returns 0 or 1.
     See _path_tokens_from_line() for lone_path.
     """
-    allowed_roots = _split_path_acl_entries(conf["path"][0])
-    denied_roots = _split_path_acl_entries(conf["path"][1])
-
-    path_tokens = _path_tokens_from_line(line, lone_path)
-
-    for item in path_tokens:
-        candidates = expand_shell_wildcards(item)
-        if not candidates:
-            if not completion:
-                ret, conf = warn_count("path", item, conf, strict=strict, ssh=ssh)
-            return 1, conf
-
-        for candidate in candidates:
-            if not _is_path_allowed(candidate, allowed_roots, denied_roots):
-                if not completion:
-                    message_path = _format_path_for_message(candidate)
-                    ret, conf = warn_count(
-                        "path", message_path, conf, strict=strict, ssh=ssh
-                    )
-                return 1, conf
+    violation = first_path_violation(line, conf, lone_path)
+    if violation:
+        if not completion:
+            _ret, conf = warn_count("path", violation, conf, strict=strict, ssh=ssh)
+        return 1, conf
 
     if not completion:
-        current_dir = os.path.realpath(os.getcwd())
-        if not _is_path_allowed(current_dir, allowed_roots, denied_roots):
-            ret, conf = warn_count(
-                "path",
-                _format_path_for_message(current_dir),
-                conf,
-                strict=strict,
-                ssh=ssh,
-            )
+        violation = current_directory_violation(conf)
+        if violation:
+            _ret, conf = warn_count("path", violation, conf, strict=strict, ssh=ssh)
             os.chdir(conf["home_path"])
             conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
             return 1, conf
     return 0, conf
 
 
+def forbidden_character(line, conf):
+    """Return the first entry of the forbidden option that the line contains, or None.
+
+    "&&" and "||" are allowed when only a single "&" or "|" is forbidden.
+    """
+    for item in conf.get("forbidden", []):
+        if item in ["&", "|"]:
+            escaped_item = re.escape(item)
+            if re.search(rf"(?<!{escaped_item}){escaped_item}(?!{escaped_item})", line):
+                return item
+        elif item in line:
+            return item
+    return None
+
+
 def check_forbidden_chars(line, conf, strict=None, ssh=None):
     """Check if the line contains any forbidden
     characters. If so, it calls warn_count.
     """
-    for item in conf["forbidden"]:
-        # keep compatibility with historical behavior from check_secure:
-        # allow "&&" and "||" even when single "&" or "|" are forbidden.
-        if item in ["&", "|"]:
-            escaped_item = re.escape(item)
-            if re.search(rf"(?<!{escaped_item}){escaped_item}(?!{escaped_item})", line):
-                ret, conf = warn_count("character", item, conf, strict=strict, ssh=ssh)
-                return ret, conf
-        elif item in line:
-            ret, conf = warn_count("character", item, conf, strict=strict, ssh=ssh)
-            return ret, conf
-    return 0, conf
+    item = forbidden_character(line, conf)
+    if item is None:
+        return 0, conf
+    return warn_count("character", item, conf, strict=strict, ssh=ssh)
 
 
-def check_secure(line, conf, strict=None, ssh=None, _depth=0):
-    """This method is used to check the content on the typed command.
-    Its purpose is to forbid the user to user to override the lshell
-    command restrictions.
-    The forbidden characters are placed in the 'forbidden' variable.
-    Feel free to update the list. Emptying it would be quite useless..: )
+def warn_refused(reason, line, conf, strict=None, ssh=None):
+    """Tell the user why the policy engine refused a line, and count the violation."""
+    from lshell.engine import reasons  # pylint: disable=import-outside-toplevel,cyclic-import
+
+    payload = reasons.warning_payload(reason)
+    command = payload.get("command", line)
+    if payload["kind"] == "warn_count":
+        return warn_count(
+            payload["messagetype"],
+            command,
+            conf,
+            strict=strict,
+            ssh=ssh,
+            sudo_word=payload.get("sudo_word"),
+        )
+    if command.startswith("unsupported shell syntax:") and not ssh:
+        return warn_unsupported_shell_syntax(command, conf, strict=strict)
+    return warn_unknown_syntax(command, conf, strict=strict, ssh=ssh)
+
+
+def check_secure(line, conf, strict=None, ssh=None):
+    """Check a line that does not come from the prompt, such as a command over SSH.
+
+    The policy engine decides, as for typed lines. The paths among the arguments are left
+    to check_path(), as the ones of sftp-server come from the SSH configuration.
 
     A warning counter has been added, to kick out of lshell a user if he
     is warned more than X time (X being the 'warning_counter' variable).
     """
+    from lshell.engine import authorizer  # pylint: disable=import-outside-toplevel,cyclic-import
 
-    # store original string
-    oline = line
-
-    # strip all spaces/tabs
-    line = line.strip()
-
-    # init return code
-    returncode = 0
-
-    if _depth > MAX_EXPANSION_RECURSION:
-        return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
-
-    for item in _quoted_literals_without_assignment(line):
-        if os.path.exists(item):
-            ret_check_path, conf = check_path(item, conf, strict=strict, ssh=ssh)
-            returncode += ret_check_path
-
-    # parse command line for control characters, and warn user
-    if re.findall(r"[\x00-\x1F\x7F]", oline):
-        ret, conf = warn_count("control char", oline, conf, strict=strict, ssh=ssh)
-        return ret, conf
-
-    ret_forbidden, conf = check_forbidden_chars(line, conf, strict=strict, ssh=ssh)
-    if ret_forbidden:
-        return ret_forbidden, conf
-
-    expansion_inspection = inspect_shell_expansions(line)
-    if expansion_inspection.malformed:
-        reason = rejected_syntax_reason(line)
-        if reason and not ssh:
-            return warn_unsupported_shell_syntax(reason, conf, strict=strict)
-        return warn_unknown_syntax(oline, conf, strict=strict, ssh=ssh)
-
-    for variable in expansion_inspection.parameter_path_probes:
-        ret_check_path, conf = check_path(variable, conf, strict=strict, ssh=ssh)
-        returncode += ret_check_path
-
-    for expansion in expansion_inspection.executable_expansions:
-        inner = expansion.body.strip()
-        if not inner:
-            continue
-        if expansion.kind in {"command_substitution", "process_substitution"}:
-            ret_check_path, conf = check_path(
-                inner, conf, strict=strict, ssh=ssh, lone_path=False
-            )
-            returncode += ret_check_path
-
-        ret_check_secure, conf = check_secure(
-            inner,
-            conf,
-            strict=strict,
-            ssh=ssh,
-            _depth=_depth + 1,
-        )
-        returncode += ret_check_secure
-
-    # if unknown commands where found, return 1 and don't execute the line
-    if returncode > 0:
-        return 1, conf
-    # in case the $(foo) or `foo` command passed the above tests
-    elif line.startswith("$(") or line.startswith("`"):
+    decision = authorizer.authorize_line(
+        line,
+        {**conf, "strict": strict},
+        ssh=bool(ssh),
+        check_current_dir=False,
+        check_arguments=False,
+    )
+    if ssh:
+        # The rest of the session only knows the commands allowed over SSH.
+        conf["allowed"] = conf["overssh"]
+    if decision.allowed:
         return 0, conf
-
-    lines = utils.split_commands(line)
-
-    for separate_line in lines:
-        # remove trailing parenthesis
-        separate_line = re.sub(r"\)$", "", separate_line)
-        separate_line = " ".join(separate_line.split())
-        command, command_args_list, full_command = _split_command_for_auth(
-            separate_line
-        )
-
-        # in case of a sudo command, check in sudo_commands list if allowed
-        if command == "sudo" and command_args_list:
-            # allow the -u (user) flag
-            if command_args_list[0] == "-u" and command_args_list:
-                if len(command_args_list) < 3:
-                    return warn_count("sudo command", oline, conf, ssh=ssh)
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
-            if not utils.is_command_name_listed(sudocmd, conf["sudo_commands"]):
-                return warn_count(
-                    "sudo command", oline, conf, ssh=ssh, sudo_word=sudocmd
-                )
-
-        # if over SSH, replaced allowed list with the one of overssh
-        if ssh:
-            conf["allowed"] = conf["overssh"]
-
-        # # for all other commands check in allowed list
-        # if command not in conf["allowed"] and command:
-        #     ret, conf = warn_count("command", command, conf, strict=strict, ssh=ssh)
-        #     return ret, conf
-
-        # Check if the full command (with arguments) or just the command is allowed
-        if command and not utils._is_allowed_command(command, full_command, conf):
-            if strict:
-                ret, conf = warn_count("command", command, conf, strict=strict, ssh=ssh)
-            else:
-                ret, conf = warn_unknown_syntax(full_command, conf, strict=strict, ssh=ssh)
-            return ret, conf
-
-        # Check if the command contains any forbidden extensions
-        if conf.get("allowed_file_extensions") and should_enforce_file_extensions(
-            command
-        ):
-            allowed_extensions = conf["allowed_file_extensions"]
-            check_extensions, disallowed_extensions = check_allowed_file_extensions(
-                full_command, allowed_extensions
-            )
-            if check_extensions is False:
-                ret, conf = warn_count(
-                    f"file extension {disallowed_extensions}",
-                    full_command,
-                    conf,
-                    strict=strict,
-                    ssh=ssh,
-                )
-                return ret, conf
-
-    return 0, conf
+    return warn_refused(decision.reason, line, conf, strict=strict, ssh=ssh)
 
 
 def check_allowed_file_extensions(command_line, allowed_extensions, literal=False):

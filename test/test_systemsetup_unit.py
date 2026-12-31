@@ -42,7 +42,7 @@ class TestSystemSetup(unittest.TestCase):
                                         )
 
         self.assertEqual(code, 0)
-        logdir.assert_called_once_with("/var/log/lshell", 0, 444, 0o2770)
+        logdir.assert_called_once_with("/var/log/lshell", 0, 444, 0o3770)
         shell_entry.assert_called_once_with("/usr/local/bin/lshell")
         set_shell.assert_called_once_with("testuser", "/usr/local/bin/lshell")
         add_group.assert_called_once_with("testuser", "lshell")

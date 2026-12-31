@@ -3,9 +3,6 @@
 from typing import NamedTuple, Tuple
 
 
-OPERATORS = ("&&", "||", "|", ";", "&")
-
-
 class ParsedAST(NamedTuple):
     """Result of parse(line) for the canonical engine."""
 
@@ -20,8 +17,6 @@ class CanonicalCommand(NamedTuple):
 
     index: int
     raw: str
-    normalized: str
-    tokens: Tuple[str, ...]
     executable: str
     argument: str
     args: Tuple[str, ...]

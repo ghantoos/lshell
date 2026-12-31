@@ -1,5 +1,5 @@
 Name:           lshell
-Version:        0.12.0~rc4
+Version:        1.0.0~rc1
 Release:        1%{?dist}
 Summary:        Limited shell implementation in Python
 
@@ -14,7 +14,6 @@ BuildRequires:  python3-devel
 BuildRequires:  python3-setuptools
 BuildRequires:  pyproject-rpm-macros
 Requires:       python3
-Requires:       python3-pyparsing >= 3.0.0
 Requires:       bash-completion
 Requires(post): coreutils
 Requires(post): grep
@@ -61,7 +60,7 @@ rmdir %{buildroot}%{_prefix}/etc
 %{_mandir}/man1/lshell.1*
 
 %changelog
-* Wed Dec 30 2026 lshell maintainers <ghantoos@ghantoos.org> - 0.12.0~rc4-1
+* Wed Dec 30 2026 lshell maintainers <ghantoos@ghantoos.org> - 1.0.0~rc1-1
 - Use the version of lshell for the package
 - Install the configuration files in /etc
 - Declare what the scripts need, and stop copying /etc/lshell.conf

@@ -8,9 +8,6 @@ import re
 import subprocess
 import os
 import sys
-import random
-import string
-import shlex
 import shutil
 import tempfile
 import threading
@@ -26,6 +23,7 @@ from lshell import bash_compat
 from lshell import containment
 from lshell import expansion_inspector
 from lshell import jobcontrol
+from lshell import lexer
 from lshell import sec
 from lshell import word_expansion
 from lshell.config import schema
@@ -42,16 +40,6 @@ def version():
     """Prints the version"""
     sys.stderr.write(f"lshell-{variables.__version__} - Limited Shell\n")
     sys.exit(0)
-
-
-def random_string(length):
-    """generate a random string"""
-    randstring = ""
-    for char in range(length):
-        char = random.choice(string.ascii_letters + string.digits)
-        randstring += char
-
-    return randstring
 
 
 def _mask_quoted(line):
@@ -91,11 +79,6 @@ def _replace_unquoted(pattern, replace, line):
     return "".join(result) + line[end:]
 
 
-def _collapse_spaces(line):
-    """Replace every run of unquoted spaces by one space."""
-    return _replace_unquoted(" +", lambda _match: " ", line)
-
-
 # What comes before a command name. The "&" of "2>&1" and "&>" is not a separator.
 _COMMAND_START = r"^|;|&&|\|\||\||(?<![<>&])&(?![>&])"
 
@@ -112,237 +95,12 @@ def get_aliases(line, aliases):
 
 def split_commands(line):
     """Split command line at top-level operators, preserving quoting/substitutions."""
-    tokenized = split_command_sequence(line)
+    tokenized = lexer.split_sequence(line)
     if tokenized is None:
         return [line]
-
-    operators = {"&&", "||", "|", ";", "&"}
-    return [item for item in tokenized if item not in operators and item.strip()]
+    return [item for item in tokenized if item not in lexer.OPERATORS]
 
 
-def split_command_sequence(line):
-    """Return a tokenized top-level command sequence [cmd, op, cmd, ...]."""
-    if not line or not line.strip():
-        return []
-
-    tokens = []
-    current = []
-    in_single = False
-    in_double = False
-    in_backtick = False
-    escaped = False
-    cmd_subst_depth = 0
-    var_brace_depth = 0
-    proc_subst_depth = 0
-    i = 0
-
-    def flush_current():
-        command = "".join(current).strip()
-        if command:
-            tokens.append(command)
-        current.clear()
-
-    while i < len(line):
-        char = line[i]
-        next_char = line[i + 1] if i + 1 < len(line) else ""
-
-        if escaped:
-            current.append(char)
-            escaped = False
-            i += 1
-            continue
-
-        if char == "\\" and not in_single:
-            current.append(char)
-            escaped = True
-            i += 1
-            continue
-
-        if not in_double and not in_backtick and char == "'":
-            in_single = not in_single
-            current.append(char)
-            i += 1
-            continue
-
-        if not in_single and not in_backtick and char == '"':
-            in_double = not in_double
-            current.append(char)
-            i += 1
-            continue
-
-        if not in_single and char == "`":
-            in_backtick = not in_backtick
-            current.append(char)
-            i += 1
-            continue
-
-        if not in_single and not in_backtick and char == "$" and next_char == "(":
-            cmd_subst_depth += 1
-            current.append(char)
-            current.append(next_char)
-            i += 2
-            continue
-
-        if not in_single and not in_backtick and char == "$" and next_char == "{":
-            var_brace_depth += 1
-            current.append(char)
-            current.append(next_char)
-            i += 2
-            continue
-
-        if (
-            not in_single
-            and not in_double
-            and not in_backtick
-            and char in {"<", ">"}
-            and next_char == "("
-        ):
-            proc_subst_depth += 1
-            current.append(char)
-            current.append(next_char)
-            i += 2
-            continue
-
-        if cmd_subst_depth > 0 and not in_single and not in_backtick and char == ")":
-            cmd_subst_depth -= 1
-            current.append(char)
-            i += 1
-            continue
-
-        if proc_subst_depth > 0 and not in_single and not in_backtick and char == ")":
-            proc_subst_depth -= 1
-            current.append(char)
-            i += 1
-            continue
-
-        if var_brace_depth > 0 and not in_single and not in_backtick and char == "}":
-            var_brace_depth -= 1
-            current.append(char)
-            i += 1
-            continue
-
-        is_top_level = (
-            not in_single
-            and not in_double
-            and not in_backtick
-            and cmd_subst_depth == 0
-            and var_brace_depth == 0
-            and proc_subst_depth == 0
-        )
-
-        if is_top_level:
-            op = None
-            if char == "&" and next_char == "&":
-                op = "&&"
-            elif char == "|" and next_char == "|":
-                op = "||"
-            elif char == ";":
-                op = ";"
-            elif char == "|":
-                op = "|"
-            elif char == "&":
-                prev_non_space = "".join(current).rstrip()
-                prev_char = prev_non_space[-1] if prev_non_space else ""
-                if prev_char not in [">", "<"]:
-                    op = "&"
-
-            if op:
-                flush_current()
-                tokens.append(op)
-                i += len(op)
-                continue
-
-        current.append(char)
-        i += 1
-
-    if (
-        in_single
-        or in_double
-        or in_backtick
-        or cmd_subst_depth
-        or var_brace_depth
-        or proc_subst_depth
-    ):
-        return None
-
-    flush_current()
-
-    if not tokens:
-        return []
-    operators = {"&&", "||", "|", ";", "&"}
-    for idx in range(1, len(tokens)):
-        if tokens[idx - 1] in operators and tokens[idx] in operators:
-            return None
-    if tokens[0] in {"&&", "||", "|", ";", "&"}:
-        return None
-    if tokens[-1] in {"&&", "||", "|"}:
-        return None
-
-    return tokens
-
-
-def split_command_args(line):
-    """Split the command line into cmd and args"""
-    # Use shlex to split the command into parts
-    tokens = shlex.split(line)
-
-    if tokens:
-        # The first token is the command
-        cmd = tokens[0]
-        # The rest are the arguments
-        args = " ".join(tokens[1:])
-    else:
-        # If there are no tokens, return None for both
-        cmd, args = "", ""
-
-    return cmd, args
-
-
-def replace_exit_code(line, retcode):
-    """Replace $? with the last exit code and $$ with the lshell process id."""
-    values = {"$?": str(retcode), "$$": str(os.getpid())}
-    result = []
-    position = 0
-    for index, _char, _in_double in expansion_inspector.active_characters(line):
-        value = values.get(line[index : index + 2])
-        if value is not None and index >= position:
-            result += [line[position:index], value]
-            position = index + 2
-    return "".join(result) + line[position:]
-
-
-def strip_comment(line):
-    """Remove an unquoted # comment, which must start a word."""
-    previous = -1
-    for index, char, in_double in expansion_inspector.active_characters(line):
-        if char == "#" and not in_double:
-            if index == 0 or (previous == index - 1 and line[previous] in " \t;|&()<>"):
-                return line[:index]
-        previous = index
-    return line
-
-
-def continuation(line):
-    """Return "quote" or "backslash" when a line goes on, or None when it is complete."""
-    line = strip_comment(line)
-    quote = None
-    escaped = False
-    for char in line:
-        if escaped:
-            escaped = False
-        elif char == "\\" and quote != "'":
-            escaped = True
-        elif quote is not None:
-            if char == quote:
-                quote = None
-        elif char in "'\"":
-            quote = char
-    if escaped:
-        return "backslash"
-    return "quote" if quote else None
-
-
-_ENV_VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TRUSTED_BASH_CANDIDATES = (
     "/usr/bin/bash",
     "/bin/bash",
@@ -369,70 +127,6 @@ def resolve_trusted_bash_path(candidates=None):
     return None
 
 
-def _expand_braced_parameter(expr, support_advanced=True):
-    """Expand ${...} expressions for the supported shell parameter forms."""
-    if not expr:
-        return None
-
-    if not support_advanced:
-        # Runtime parser mode: keep ${...} literal so policy checks can gate it.
-        return None
-
-    if expr.startswith("#"):
-        name = expr[1:]
-        if _ENV_VAR_NAME_RE.fullmatch(name):
-            return str(len(os.environ.get(name, "")))
-        return None
-
-    match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(:?[-+])(.*)", expr, re.DOTALL)
-    if match:
-        name, operator, operand = match.groups()
-        value = os.environ.get(name)
-        is_set = value is not None
-        is_non_null = bool(value)
-
-        if operator == ":-":
-            return value if is_non_null else operand
-        if operator == "-":
-            return value if is_set else operand
-        if operator == ":+":  # `${VAR:+word}` => word iff VAR is set and non-empty.
-            return operand if is_non_null else ""
-        if operator == "+":
-            return operand if is_set else ""
-
-    if _ENV_VAR_NAME_RE.fullmatch(expr):
-        return os.environ.get(expr, "")
-
-    return None
-
-
-def _consume_env_var(text, start, support_advanced_braced=True):
-    """Parse a variable reference at text[start] where text[start] == '$'."""
-    length = len(text)
-    if start + 1 >= length:
-        return None, 1
-
-    next_char = text[start + 1]
-    if next_char == "{":
-        closing = text.find("}", start + 2)
-        if closing == -1:
-            return None, 1
-        expression = text[start + 2 : closing]
-        expanded = _expand_braced_parameter(
-            expression, support_advanced=support_advanced_braced
-        )
-        if expanded is not None:
-            return expanded, (closing - start + 1)
-        return None, 1
-
-    match = _ENV_VAR_NAME_RE.match(text, start + 1)
-    if match:
-        name = match.group(0)
-        return os.environ.get(name, ""), (match.end() - start)
-
-    return None, 1
-
-
 def _escape_value(value, in_double_quotes):
     """Escape what a shell would not interpret in the value of a variable.
 
@@ -442,100 +136,89 @@ def _escape_value(value, in_double_quotes):
     return re.sub(special, r"\\\g<0>", value)
 
 
-def expand_vars_quoted(line, support_advanced_braced=True, escape_values=False):
-    """Expand environment variables while preserving single-quoted literals.
+def expand_variables(line, escape_values=False, special=None, quoted=False):
+    """Replace $NAME by its value, also inside substitutions.
 
-    Use escape_values when the result is parsed again, so that values stay data.
+    ${...} stays as it is: the policy may refuse it, and the runtime executors expand it.
+    Use escape_values when the result is parsed again, so that values stay data. special
+    has the values of parameters like $?. quoted is for text inside double quotes.
     """
-    if not line:
-        return line
-
-    expanded = []
-    in_single = False
-    in_double = False
-    escaped = False
-    i = 0
-
-    while i < len(line):
-        char = line[i]
-
-        if escaped:
-            expanded.append(char)
-            escaped = False
-            i += 1
+    result = []
+    position = 0
+    after_value = False
+    for piece in lexer.pieces(line, quoted):
+        if piece.start < position:
             continue
-
-        if char == "\\" and not in_single:
-            expanded.append(char)
-            escaped = True
-            i += 1
-            continue
-
-        if char == "'" and not in_double:
-            in_single = not in_single
-            expanded.append(char)
-            i += 1
-            continue
-
-        if char == '"' and not in_single:
-            in_double = not in_double
-            expanded.append(char)
-            i += 1
-            continue
-
-        if char == "$" and not in_single:
-            replacement, consumed = _consume_env_var(
-                line, i, support_advanced_braced=support_advanced_braced
-            )
-            if replacement is not None:
-                if escape_values:
-                    replacement = _escape_value(replacement, in_double)
-                expanded.append(replacement)
-                i += consumed
-                continue
-
-        expanded.append(char)
-        i += 1
-
-    return "".join(expanded)
+        position = piece.end
+        text = line[piece.start : piece.end]
+        value = None
+        if piece.kind in lexer.EXPANSIONS:
+            text = _expand_nested_variables(piece, text, escape_values, special)
+        elif piece.kind == lexer.PLAIN and text == "$":
+            name = word_expansion.variable_name(line, piece.end)
+            if name:
+                value = os.environ.get(name, "")
+                position += len(name)
+            else:
+                value = (special or {}).get(line[piece.end : piece.end + 1])
+                position += value is not None
+        elif after_value and lexer.is_active(piece) and text == "#" and escape_values:
+            # In $NAME#text, no comment starts, even when the value is empty.
+            text = "\\#"
+        after_value = value is not None
+        if value is not None:
+            text = _escape_value(value, piece.in_double) if escape_values else value
+        result.append(text)
+    return "".join(result)
 
 
-def _is_assignment_word(word):
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", word))
+def _expand_nested_variables(piece, text, escape_values, special):
+    """Replace the variables in the body of one expansion."""
+    body = piece.body
+    prefix = ""
+    quoted = piece.kind == lexer.ARITHMETIC
+    if piece.kind == lexer.PARAMETER:
+        parameter = expansion_inspector.split_parameter(body)
+        if not parameter or not parameter[2]:
+            return text
+        prefix, body = parameter[0] + parameter[1], parameter[2]
+        quoted = piece.in_double
+    try:
+        body = expand_variables(body, escape_values, special, quoted)
+    except lexer.LexError:
+        return text  # The body of `...` is not valid: the policy refuses it.
+    return lexer.replace_body(piece, text, prefix + body)
 
 
 def _parse_command(command):
-    """Parse a command into executable/argument while honoring shell quoting."""
+    """Return the command name, arguments, words and variables of one command.
+
+    Redirections are left out. Everything is None when the command cannot be parsed.
+    """
     try:
-        split = shlex.split(command, posix=True)
-    except ValueError:
+        stage = lexer.parse_stage(command)
+        assignments = [lexer.unquote(raw) for raw in stage.assignments]
+        words = [lexer.unquote(raw) for raw in stage.words]
+    except lexer.LexError:
+        return None, None, None, None
+    if words and not words[0]:
         return None, None, None, None
 
-    if not split:
-        return "", "", [], []
-
-    assignments = []
-    position = 0
-    while position < len(split) and _is_assignment_word(split[position]):
-        name, value = split[position].split("=", 1)
-        assignments.append((name, value))
-        position += 1
-
-    if position >= len(split):
-        return "", "", split, assignments
-
-    executable = split[position]
-    args = split[position + 1 :]
-    argument = " ".join(args)
-    return executable, argument, split, assignments
+    executable = words[0] if words else ""
+    argument = " ".join(words[1:])
+    pairs = [tuple(assignment.split("=", 1)) for assignment in assignments]
+    return executable, argument, assignments + words, pairs
 
 
-def join_words(words):
-    """Return words as one command, where every unquoted space separates two words."""
-    return " ".join(
-        shlex.quote(word) if not word or re.search(r"[\s'\"\\]", word) else word
-        for word in words
-    )
+def command_text(command):
+    """Return a command as typed, with one space between words and without variables."""
+    words = lexer.split_words(command)
+    for raw in lexer.parse_stage(command).assignments:
+        # "X=1>file" has a redirection too.
+        if words[0] != raw:
+            break
+        del words[0]
+    return " ".join(words)
 
 
 def is_command_name_listed(name, entries):
@@ -547,8 +230,8 @@ def is_command_name_listed(name, entries):
     if not re.search(r"\s", name):
         return name in entries
     for entry in entries:
-        with contextlib.suppress(ValueError):
-            if shlex.split(entry) == [name]:
+        with contextlib.suppress(lexer.LexError):
+            if [lexer.unquote(raw) for raw in lexer.split_words(entry)] == [name]:
                 return True
     return False
 
@@ -556,14 +239,22 @@ def is_command_name_listed(name, entries):
 def _is_allowed_command(executable, command, conf):
     """Check command authorization from lshell config.
 
-    allowed has names of commands, and whole commands with their arguments. The spaces
-    between the words of the latter do not matter.
+    allowed has names of commands, and whole commands with their arguments, which must be
+    typed the same way. The spaces between their words do not matter.
     """
     allowed = conf["allowed"]
     if is_command_name_listed(executable, allowed) or command in allowed:
         return True
-    command = _collapse_spaces(command)
-    return any(" " in entry and _collapse_spaces(entry) == command for entry in allowed)
+    try:
+        command = " ".join(lexer.split_words(command))
+    except lexer.LexError:
+        return False
+    for entry in allowed:
+        with contextlib.suppress(lexer.LexError):
+            words = lexer.split_words(entry)
+            if len(words) > 1 and " ".join(words) == command:
+                return True
+    return False
 
 
 def _command_exists(executable):
@@ -598,11 +289,11 @@ def handle_builtin_command(full_command, executable, argument, shell_context):
         retcode = builtincmd.cmd_clear()
     elif executable == "cd":
         retcode, shell_context.conf = builtincmd.cmd_cd(argument, shell_context.conf)
-    elif executable == "ls":
-        retcode = exec_cmd(full_command, conf=shell_context.conf, log=shell_context.log)
     elif executable == "export":
-        retcode, var = builtincmd.cmd_export(
-            word_expansion.expand_assignment_words(full_command)
+        retcode, var = builtincmd.export_words(
+            word_expansion.expand_assignment_words(
+                lexer.parse_stage(full_command).words[1:]
+            )
         )
         if var:
             shell_context.log.critical(f"lshell: forbidden environment variable: {var}")
@@ -662,39 +353,10 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
 
 def _contains_unquoted_redirection(command):
     """Return True when unquoted shell redirection markers are present."""
-    in_single = False
-    in_double = False
-    in_backtick = False
-    escaped = False
-
-    for char in command:
-        if escaped:
-            escaped = False
-            continue
-
-        if char == "\\" and not in_single:
-            escaped = True
-            continue
-
-        if char == "'" and not in_double and not in_backtick:
-            in_single = not in_single
-            continue
-
-        if char == '"' and not in_single and not in_backtick:
-            in_double = not in_double
-            continue
-
-        if char == "`" and not in_single:
-            in_backtick = not in_backtick
-            continue
-
-        if in_single or in_double or in_backtick:
-            continue
-
-        if char in {"<", ">"}:
-            return True
-
-    return False
+    return any(
+        lexer.is_active(piece) and command[piece.start] in "<>"
+        for piece in lexer.pieces(command)
+    )
 
 
 def _runtime_executor_from_conf(conf):
@@ -735,18 +397,22 @@ def unsupported_parameter_reason(command):
 
     Must be given the text typed by the user: variable values may contain "$".
     """
-    for index, char, _in_double in expansion_inspector.active_characters(command):
-        if char != "$":
-            continue
-        if command.startswith("$((", index):
+    position = 0
+    for piece in lexer.pieces(command):
+        if piece.kind == lexer.ARITHMETIC:
             return "arithmetic expansion ($((...)))"
-        if re.match(r"\$[0-9@*#!-]", command[index:]):
-            return (
-                f"special parameter {command[index : index + 2]} "
-                "(use single quotes for a literal $)"
-            )
-        if re.match(r"\$\{\w+:?[=?]", command[index:]):
-            return "parameter expansion ${NAME:=...} and ${NAME:?...}"
+        if piece.kind == lexer.PARAMETER:
+            _name, operator, _operand = expansion_inspector.split_parameter(
+                piece.body
+            ) or ("", "", "")
+            if operator and operator[-1] in "=?":
+                return "parameter expansion ${NAME:=...} and ${NAME:?...}"
+        if piece.start < position or piece.kind != lexer.PLAIN or command[piece.start] != "$":
+            continue
+        parameter = command[piece.start : piece.start + 2]
+        if re.fullmatch(r"\$[0-9@*#!-]", parameter):
+            return f"special parameter {parameter} (use single quotes for a literal $)"
+        position = piece.start + (2 if parameter == "$$" else 1)
     return None
 
 
@@ -767,7 +433,7 @@ def _runs_sudo(command):
 
 def _split_pipeline_for_execution(command):
     """Split one execution line into shellless pipeline stages."""
-    sequence = split_command_sequence(command)
+    sequence = lexer.split_sequence(command)
     if sequence is None:
         return None
     if not sequence:

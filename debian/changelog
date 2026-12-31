@@ -1,7 +1,7 @@
-lshell (0.12.0-1) UNRELEASED; urgency=medium
+lshell (1.0.0-1) UNRELEASED; urgency=medium
 
   * New upstream release. It changes defaults and refuses some configurations
-    that were accepted before: read the "Breaking" entries of CHANGELOG.md.
+    that were accepted before: read "Breaking changes" in CHANGELOG.md.
   * debian/control:
     - Declare python3-setuptools and dh-python as build dependencies.
     - Update to Standards-Version 4.7.2.

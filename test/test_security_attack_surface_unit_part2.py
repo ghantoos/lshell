@@ -9,11 +9,11 @@ import io
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 from lshell.config.runtime import CheckConfig
-from lshell import builtincmd
+from lshell import lexer
 from lshell import sec
 from lshell.shellcmd import ShellCmd
 from lshell import utils
@@ -672,13 +672,17 @@ class TestAttackSurfacePart2(unittest.TestCase):
     def test_scan_shell_expansions_mixed_order_respects_escaping(self):
         """Scanner should parse real expansions in-order and skip escaped/literal forms."""
         line = r"echo '$(skip)' \$(skip) `echo ok` ${A:-x} $(printf done)"
-        expansions = sec._scan_shell_expansions(line)
+        expansions = [
+            (piece.kind, piece.body)
+            for piece in lexer.pieces(line)
+            if piece.kind in lexer.EXPANSIONS
+        ]
         self.assertEqual(
             expansions,
             [
-                sec._ShellExpansion("backtick", "echo ok"),
-                sec._ShellExpansion("parameter_expansion", "A:-x"),
-                sec._ShellExpansion("command_substitution", "printf done"),
+                (lexer.BACKTICK, "echo ok"),
+                (lexer.PARAMETER, "A:-x"),
+                (lexer.COMMAND, "printf done"),
             ],
         )
 
@@ -708,31 +712,6 @@ class TestAttackSurfacePart2(unittest.TestCase):
             mock_exec.call_args.args[0],
             "echo ${LSHELL_MISSING:-fallback} ${#HOME}",
         )
-
-    def test_cmd_lpath_handles_paths_with_regex_metacharacters(self):
-        """Path policy output should use canonical ACL checks, not regex matching."""
-        previous_cwd = os.getcwd()
-        try:
-            with tempfile.TemporaryDirectory(prefix="lshell+lpath-", dir="/tmp") as tmpdir:
-                conf = CheckConfig(
-                    self.args
-                    + [
-                        f"--path=['{tmpdir}']",
-                        "--strict=0",
-                    ]
-                ).returnconf()
-
-                os.chdir(tmpdir)
-                output = io.StringIO()
-                with redirect_stdout(output):
-                    builtincmd.cmd_lpath(conf)
-
-                self.assertIn(
-                    f"Current directory      : {os.path.realpath(tmpdir)} (allowed)",
-                    output.getvalue(),
-                )
-        finally:
-            os.chdir(previous_cwd)
 
     def test_check_path_should_expand_brace_operands_like_shell(self):
         """Expected shell parity: brace-expanded path operands should all be validated."""

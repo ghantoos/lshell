@@ -32,7 +32,7 @@ lshell setup-system \
   --group lshell \
   --log-dir /var/log/lshell \
   --owner root \
-  --mode 2770 \
+  --mode 3770 \
   --shell-path "${LSHELL_BIN}" \
   --set-shell-user testuser \
   --add-group-user testuser

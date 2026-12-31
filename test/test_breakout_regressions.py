@@ -29,7 +29,7 @@ class TestBreakoutRegressions(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["/|", ""],
+            "path": [["/"], []],
         }
 
     def _spawn_shell(self, extra_args=None, env=None):

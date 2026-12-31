@@ -33,7 +33,7 @@ class TestForbiddenDirectories(CompletionTestCase):
 
     def test_links_to_forbidden_directories(self):
         """The real path is checked as it is, also when it has a space."""
-        conf = {"path": [self.home, ""], "home_path": self.home}
+        conf = {"path": [[self.home], []], "home_path": self.home}
         for number, name in enumerate(("plain", "with space", "with'quote", "$HOME")):
             target = os.path.join(self.tempdir, name)
             os.makedirs(os.path.join(target, "hidden"))
@@ -77,7 +77,7 @@ class TestNamesWithSpecialCharacters(CompletionTestCase):
 
     def setUp(self):
         super().setUp()
-        self.conf = {"path": [self.home, ""], "home_path": self.home}
+        self.conf = {"path": [[self.home], []], "home_path": self.home}
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.home)
 
@@ -135,7 +135,7 @@ class TestNamesWithSpecialCharacters(CompletionTestCase):
         os.mkdir(os.path.join(self.tempdir, "other"))
         cd_dir = completion.complete_change_dir
         self.assertEqual(self.press_tab("cd my", cd_dir), ["cd my\\ dir/"])
-        self.conf["path"][0] = f"{self.tempdir}/open here/sub/|{self.home}"
+        self.conf["path"][0] = [f"{self.tempdir}/open here/sub/", self.home]
         self.assertEqual(
             self.press_tab(f"cd {self.tempdir}/o", cd_dir),
             [f"cd {self.tempdir}/open\\ here/"],

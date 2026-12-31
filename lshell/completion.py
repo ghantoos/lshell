@@ -169,7 +169,7 @@ def complete_change_dir(conf, text, line, begidx, endidx):
     # if path is not secure, add completion based on allowed path
     typed = os.path.join(directory, prefix)
     names = []
-    for allowed in conf["path"][0].split("|"):
+    for allowed in conf["path"][0]:
         if not allowed.startswith(typed):
             continue
         # Suggest the next part of the allowed path, if there is one.

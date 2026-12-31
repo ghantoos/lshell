@@ -7,6 +7,7 @@ from getpass import getuser
 
 from test.support import TOPDIR, LshellTestCase
 
+from lshell import hardeninit
 from lshell.config import schema
 
 # Accepted for old configuration files, without any effect.
@@ -24,6 +25,19 @@ class TestManual(unittest.TestCase):
         options = manual[start : manual.index(".SH ", start)]
         documented = set(re.findall(r"^\.I ([a-z_]+)(?: \(.*)?$", options, re.MULTILINE))
         self.assertEqual(documented, schema.SUPPORTED_KEYS - WITHOUT_EFFECT)
+
+    def test_harden_init_example(self):
+        """The example is what the command prints, without the comments."""
+        with open(f"{TOPDIR}/man/lshell.1", encoding="utf-8") as handle:
+            manual = handle.read()
+        start = manual.index("[global]\n", manual.index("# /etc/lshell.d/sftp-only.conf"))
+        example = manual[start : manual.index(".ft", start)]
+        profile = hardeninit.get_profile("sftp-only")
+        rendered = hardeninit.render_profile(
+            "sftp-only", profile, groups=["sftpusers"], users=["alice"]
+        )
+        lines = [line for line in rendered.splitlines() if line and line[0] != "#"]
+        self.assertEqual([line for line in example.splitlines() if line], lines)
 
 
 class TestExampleConfiguration(LshellTestCase):

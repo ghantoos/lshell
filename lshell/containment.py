@@ -31,6 +31,7 @@ RUNTIME_LIMIT_INT_KEYS = (
 
 # Other users can create these names first, so some spare ones are needed.
 _MAX_STATE_DIRECTORIES = 100
+_PROCESS_NAME = "lshell"
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,49 @@ def _read_proc_start_time(pid):
     if len(fields) < 22:
         return None
     return fields[21]
+
+
+def name_process():
+    """Give this process the name that pgrep and running_sessions() look for (Linux)."""
+    with contextlib.suppress(OSError):
+        with open("/proc/self/comm", "w", encoding="ascii") as comm:
+            comm.write(_PROCESS_NAME)
+
+
+def _session_of_process(pid):
+    """Return (parent, LOGNAME) for a process of this user that runs lshell, or None."""
+    try:
+        if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+            return None
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
+            name, _separator, fields = handle.read().rpartition(")")
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            environment = handle.read().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    if name.partition("(")[2] != _PROCESS_NAME:
+        return None
+    names = [item[8:] for item in environment if item.startswith(b"LOGNAME=")]
+    return int(fields.split()[1]), os.fsdecode(names[0]) if names else None
+
+
+def running_sessions(username):
+    """Count the other sessions of a user by their processes, or return 0 without /proc.
+
+    Users can delete the records of their sessions, for example with SFTP.
+    """
+    try:
+        processes = [int(name) for name in os.listdir("/proc") if name.isdigit()]
+    except OSError:
+        return 0
+    found = {pid: _session_of_process(pid) for pid in processes if pid != os.getpid()}
+    sessions = {pid: session for pid, session in found.items() if session}
+    # The child of a session has the same name until it starts its program. Accounts
+    # can share a user id.
+    return sum(
+        parent not in sessions and logname in (None, username)
+        for parent, logname in sessions.values()
+    )
 
 
 def _is_pid_alive(pid):
@@ -267,11 +311,13 @@ class SessionAccountant:
             return
 
         with self._user_lock():
-            active_sessions = self._active_sessions_locked()
-            if len(active_sessions) >= max_sessions:
+            active_sessions = max(
+                len(self._active_sessions_locked()), running_sessions(self.username)
+            )
+            if active_sessions >= max_sessions:
                 reason = reason_with_details(
                     "runtime_limit.max_sessions_per_user_exceeded",
-                    active=len(active_sessions),
+                    active=active_sessions,
                     limit=max_sessions,
                     user=self.username,
                 )
@@ -283,7 +329,7 @@ class SessionAccountant:
                     ),
                     log_message=(
                         "lshell: runtime containment denied session start: "
-                        f"user={self.username}, active={len(active_sessions)}, "
+                        f"user={self.username}, active={active_sessions}, "
                         f"limit={max_sessions}"
                     ),
                 )

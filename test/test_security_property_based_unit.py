@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from lshell.config import diagnostics as policy
 from lshell import sec
+from lshell import lexer
 from lshell import utils
 
 try:
@@ -120,8 +121,8 @@ def _path_conf(allowed_paths, denied_paths=None):
         allowed_paths = [allowed_paths]
     allowed = allowed_paths or []
     denied = denied_paths or []
-    allow_acl = "".join(f"{os.path.realpath(path)}|" for path in allowed)
-    deny_acl = "".join(f"{os.path.realpath(path)}|" for path in denied)
+    allow_acl = [os.path.realpath(path) for path in allowed]
+    deny_acl = [os.path.realpath(path) for path in denied]
     return {"path": [allow_acl, deny_acl]}
 
 
@@ -133,7 +134,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
     def test_split_command_sequence_round_trips_known_operator_sequences(self, sequence):
         """Parser should preserve explicit command/operator structure."""
         line, expected = sequence
-        self.assertEqual(utils.split_command_sequence(line), expected)
+        self.assertEqual(lexer.split_sequence(line), expected)
 
     @settings(max_examples=100, deadline=None)
     @given(sequence=_quoted_operator_sequence())
@@ -155,7 +156,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
     ):
         """Two consecutive top-level operators should fail closed."""
         line = f'echo "{left}" {operator_a} {operator_b} echo "{right}"'
-        self.assertIsNone(utils.split_command_sequence(line))
+        self.assertIsNone(lexer.split_sequence(line))
 
     @settings(max_examples=100, deadline=None)
     @given(payload=st.text(_PAYLOAD_ALPHABET, min_size=1, max_size=24))
@@ -165,7 +166,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
         """Top-level split must ignore operators that are inside single quotes."""
         line = f"echo '{payload}' && echo done"
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             [f"echo '{payload}'", "&&", "echo done"],
         )
 
@@ -177,7 +178,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
         """Top-level split must ignore operators that are inside double quotes."""
         line = f'echo "{payload}" || echo done'
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             [f'echo "{payload}"', "||", "echo done"],
         )
 
@@ -199,7 +200,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
         """Top-level split must ignore operators inside command substitution."""
         line = f"echo $(printf '%s' '{payload}') | wc -c"
         self.assertEqual(
-            utils.split_command_sequence(line),
+            lexer.split_sequence(line),
             [f"echo $(printf '%s' '{payload}')", "|", "wc -c"],
         )
 
@@ -220,7 +221,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
         """Single-quoted `$VAR` must remain literal while unquoted `$VAR` expands."""
         line = f"echo '${variable}' ${variable}"
         with patch.dict(os.environ, {variable: value}, clear=False):
-            expanded = utils.expand_vars_quoted(line)
+            expanded = utils.expand_variables(line)
         self.assertEqual(expanded, f"echo '${variable}' {value}")
 
     @settings(max_examples=100, deadline=None)
@@ -242,7 +243,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
         """Escaped dollars must remain literal and not trigger expansion."""
         line = rf"echo \${variable} ${variable}"
         with patch.dict(os.environ, {variable: value}, clear=False):
-            expanded = utils.expand_vars_quoted(line)
+            expanded = utils.expand_variables(line)
         self.assertEqual(expanded, rf"echo \${variable} {value}")
 
     @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -350,7 +351,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
             "strict": strict,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision(f"{command} arg", runtime_policy)
@@ -375,7 +376,7 @@ class TestSecurityPropertyBased(unittest.TestCase):
             "strict": 1,
             "sudo_commands": [],
             "allowed_file_extensions": [],
-            "path": ["", ""],
+            "path": [[], []],
         }
 
         decision = policy.policy_command_decision(

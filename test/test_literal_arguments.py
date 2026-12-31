@@ -124,7 +124,7 @@ class TestLiteralArguments(LshellTestCase):
 
     def test_grep_pattern_is_not_a_path(self):
         """The final check skips what grep takes as its pattern."""
-        conf = {"path": [self.home, ""]}
+        conf = {"path": [[self.home], []]}
         for line, refused in (
             (f"grep {self.outside} a.txt", False),
             (f"grep -e x {self.outside}", True),

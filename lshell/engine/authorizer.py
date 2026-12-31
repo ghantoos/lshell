@@ -38,56 +38,12 @@ def _allowed_commands(policy, ssh=False):
     return set(policy.get("allowed", []))
 
 
-def _is_path_allowed(policy, candidate):
-    path_acl = policy.get("path", ["", ""])
-    allow = path_acl[0] if len(path_acl) > 0 else ""
-    deny = path_acl[1] if len(path_acl) > 1 else ""
-    allowed_roots = sec._split_path_acl_entries(allow)
-    denied_roots = sec._split_path_acl_entries(deny)
-    return sec._is_path_allowed(candidate, allowed_roots, denied_roots)
-
-
-def _first_path_violation(line, policy, check_current_dir=False, lone_path=True):
-    path_tokens = sec._path_tokens_from_line(line, lone_path)
-
-    for item in path_tokens:
-        candidates = sec.expand_shell_wildcards(item)
-        if not candidates:
-            return item
-
-        for candidate in candidates:
-            if not _is_path_allowed(policy, candidate):
-                return sec._format_path_for_message(candidate)
-
-    if check_current_dir:
-        current_dir = os.path.realpath(os.getcwd())
-        if not _is_path_allowed(policy, current_dir):
-            return sec._format_path_for_message(current_dir)
-
-    return None
-
-
-def _forbidden_char_violation(line, policy):
-    for item in policy.get("forbidden", []):
-        if item in ["&", "|"]:
-            escaped_item = re.escape(item)
-            if re.search(rf"(?<!{escaped_item}){escaped_item}(?!{escaped_item})", line):
-                return item
-        elif item in line:
-            return item
-    return None
-
-
-def forbidden_chars_decision(line, policy, ast=None):
-    """Return a denial decision if forbidden-char policy is violated."""
-    token = _forbidden_char_violation(line, policy)
+def forbidden_character_denial(line, policy, ast=None):
+    """Return a denial when the line contains a forbidden character, or None."""
+    token = sec.forbidden_character(line, policy)
     if token is None:
         return None
-    return AuthorizationDecision(
-        False,
-        reasons.make_reason(reasons.FORBIDDEN_CHARACTER, token=token, line=line),
-        ast,
-    )
+    return _deny(reasons.FORBIDDEN_CHARACTER, ast, token=token, line=line)
 
 
 def _authorize_nested(inner_line, policy, mode, ssh, depth):
@@ -101,15 +57,19 @@ def _authorize_nested(inner_line, policy, mode, ssh, depth):
     )
 
 
-def _quoted_literals_without_assignment(line):
-    """Mirror sec.check_secure quoted-literal parsing to avoid policy drift."""
-    return sec._quoted_literals_without_assignment(line)
-
-
 def authorize(
-    canonical_ast, policy, mode="runtime", ssh=False, check_current_dir=None, depth=0
+    canonical_ast,
+    policy,
+    mode="runtime",
+    ssh=False,
+    check_current_dir=None,
+    depth=0,
+    check_arguments=True,
 ):
-    """Authorize a canonical AST using one unified rule path."""
+    """Authorize a canonical AST using one unified rule path.
+
+    check_arguments tells whether the paths among the arguments are checked here.
+    """
     if check_current_dir is None:
         check_current_dir = mode == "runtime"
 
@@ -132,9 +92,9 @@ def authorize(
     oline = canonical_ast.line
     line = oline.strip()
 
-    for item in _quoted_literals_without_assignment(line):
+    for item in sec._quoted_literals_without_assignment(line):
         if os.path.exists(item):
-            violation = _first_path_violation(item, policy, check_current_dir=False)
+            violation = sec.first_path_violation(item, policy)
             if violation:
                 return _deny(
                     reasons.FORBIDDEN_PATH,
@@ -150,14 +110,9 @@ def authorize(
             line=oline,
         )
 
-    forbidden_item = _forbidden_char_violation(line, policy)
-    if forbidden_item is not None:
-        return _deny(
-            reasons.FORBIDDEN_CHARACTER,
-            canonical_ast,
-            token=forbidden_item,
-            line=oline,
-        )
+    denial = forbidden_character_denial(line, policy, canonical_ast)
+    if denial:
+        return denial
 
     expansion_inspection = sec.inspect_shell_expansions(line)
     if expansion_inspection.malformed:
@@ -170,9 +125,7 @@ def authorize(
         )
 
     for variable_text in expansion_inspection.parameter_path_probes:
-        violation = _first_path_violation(
-            variable_text, policy, check_current_dir=False
-        )
+        violation = sec.first_path_violation(variable_text, policy)
         if violation:
             return _deny(
                 reasons.FORBIDDEN_PATH,
@@ -182,12 +135,9 @@ def authorize(
             )
 
     for expansion in expansion_inspection.executable_expansions:
-        inner = expansion.body.strip()
-        if not inner:
-            continue
-
+        inner = expansion.body
         if expansion.kind in {"command_substitution", "process_substitution"}:
-            violation = _first_path_violation(inner, policy, lone_path=False)
+            violation = sec.first_path_violation(inner, policy, lone_path=False)
             if violation:
                 return _deny(
                     reasons.FORBIDDEN_PATH,
@@ -204,33 +154,25 @@ def authorize(
 
     for command_node in canonical_ast.commands:
         command = command_node.executable
-        command_args_list = list(command_node.args)
         full_command = command_node.full_command
 
-        if command == "sudo" and command_args_list:
-            if command_args_list[0] == "-u":
-                if len(command_args_list) < 3:
-                    return _deny(
-                        reasons.FORBIDDEN_SUDO_COMMAND,
-                        canonical_ast,
-                        command="",
-                        line=oline,
-                        missing_target=True,
-                    )
-                sudocmd = command_args_list[2]
-            else:
-                sudocmd = command_args_list[0]
+        sudocmd = sec.refused_sudo_command(
+            (command,) + command_node.args, policy.get("sudo_commands", [])
+        )
+        if sudocmd is not None:
+            return _deny(
+                reasons.FORBIDDEN_SUDO_COMMAND,
+                canonical_ast,
+                command=sudocmd,
+                line=oline,
+                missing_target=not sudocmd,
+            )
 
-            if not utils.is_command_name_listed(
-                sudocmd, policy.get("sudo_commands", [])
-            ):
-                return _deny(
-                    reasons.FORBIDDEN_SUDO_COMMAND,
-                    canonical_ast,
-                    command=sudocmd,
-                    line=oline,
-                    missing_target=False,
-                )
+        if not command and full_command:
+            # Only a redirection: no allowed command would read or write the file.
+            return _deny(
+                reasons.UNKNOWN_SYNTAX, canonical_ast, command=full_command, line=oline
+            )
 
         if command and not utils._is_allowed_command(
             command, full_command, {"allowed": allowed_commands}
@@ -270,12 +212,11 @@ def authorize(
                     line=oline,
                 )
 
-    violation = _first_path_violation(
-        oline,
-        policy,
-        check_current_dir=bool(check_current_dir),
-        lone_path=False,
-    )
+    violation = None
+    if check_arguments:
+        violation = sec.first_path_violation(oline, policy, lone_path=False)
+    if not violation and check_current_dir:
+        violation = sec.current_directory_violation(policy)
     if violation:
         return _deny(
             reasons.FORBIDDEN_PATH,
@@ -294,6 +235,7 @@ def authorize_line(
     ssh=False,
     check_current_dir=None,
     depth=0,
+    check_arguments=True,
 ):
     """Convenience helper: parse -> normalize -> authorize."""
     parsed = engine_parser.parse(line)
@@ -305,6 +247,7 @@ def authorize_line(
         ssh=ssh,
         check_current_dir=check_current_dir,
         depth=depth,
+        check_arguments=check_arguments,
     )
 
 
@@ -391,5 +334,5 @@ __all__ = [
     "authorize",
     "authorize_line",
     "execution_denial",
-    "forbidden_chars_decision",
+    "forbidden_character_denial",
 ]

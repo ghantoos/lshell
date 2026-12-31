@@ -1,7 +1,7 @@
 """Canonical parser entrypoint for the v2 engine."""
 
 from lshell.engine.ast import ParsedAST
-from lshell import utils
+from lshell import lexer
 
 
 def parse(line):
@@ -9,8 +9,8 @@ def parse(line):
     if line is None:
         line = ""
 
-    line = utils.strip_comment(line)
-    sequence = utils.split_command_sequence(line)
+    line = lexer.strip_comment(line)
+    sequence = lexer.split_sequence(line)
     if sequence is None:
         return ParsedAST(line=line, sequence=tuple(), parse_error=True, error="unknown syntax")
 

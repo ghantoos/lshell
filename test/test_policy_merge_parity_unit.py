@@ -14,6 +14,12 @@ from lshell.config import diagnostics as policy
 class TestPolicyMergeParity(unittest.TestCase):
     """Validate parity between runtime config merge and policy diagnostics."""
 
+    def setUp(self):
+        # Both sides describe the current user, under another name.
+        patcher = patch("lshell.config.diagnostics.getuser", return_value="alice")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _write_config(self, directory, content, filename="lshell.conf"):
         path = os.path.join(directory, filename)
         with open(path, "w", encoding="utf-8") as handle:
@@ -184,7 +190,7 @@ class TestPolicyMergeParity(unittest.TestCase):
             self.assertIn("group_alpha", result["policy"]["allowed"])
             self.assertIn("user_only", result["policy"]["allowed"])
             self.assertNotIn("base", result["policy"]["allowed"])
-            self.assertIn(f"{os.path.realpath(allow_blocked)}/|", result["policy"]["path"][1])
+            self.assertIn(f"{os.path.realpath(allow_blocked)}/", result["policy"]["path"][1])
 
     def test_parity_allowed_all_minus_list(self):
         """PAR02 | allowed='all' with minus operation resolves identically."""

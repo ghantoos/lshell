@@ -1,7 +1,7 @@
 .\"
 .\"   Man page for the Limited Shell (lshell) project.
 .\"
-.TH lshell 1 "March, 2026" "v1.0.0rc3"
+.TH lshell 1 "" "lshell" "Limited Shell"
 
 .SH NAME
 lshell \- Limited Shell
@@ -14,6 +14,9 @@ lshell \- Limited Shell
 [\fIOPTIONS\fR]
 .br
 .B lshell harden-init
+[\fIOPTIONS\fR]
+.br
+.B lshell setup-system
 [\fIOPTIONS\fR]
 
 .SH DESCRIPTION
@@ -92,6 +95,36 @@ render and run sanity checks without writing files
 .B \--explain
 print profile hardening rationale
 .RE
+.TP
+.B setup-system
+Prepare the system after an installation with pip: create the group and the log
+directory, and add lshell to /etc/shells. Run it as root. Use with:
+.RS
+.TP
+.B \--group \fI<NAME>\fR
+group of the users who write logs (default: lshell)
+.TP
+.B \--log-dir \fI<DIR>\fR
+log directory (default: /var/log/lshell)
+.TP
+.B \--owner \fI<NAME>\fR
+owner of the log directory (default: root)
+.TP
+.B \--mode \fI<OCTAL>\fR
+mode of the log directory (default: 3770)
+.TP
+.B \--shell-path \fI<FILE>\fR
+path to add to /etc/shells (default: the installed lshell)
+.TP
+.B \--skip-shell-registration
+do not change /etc/shells
+.TP
+.B \--set-shell-user \fI<NAME>\fR
+make lshell the login shell of this user (repeatable)
+.TP
+.B \--add-group-user \fI<NAME>\fR
+add this user to the group (repeatable)
+.RE
 
 .SH CONFIGURATION
 You can configure lshell through its configuration file:
@@ -164,7 +197,8 @@ using the -exec flag.
 
 .TP
 .I logpath
-config path (default is /var/log/lshell/)
+directory of the log files (default is /var/log/lshell/). lshell runs with the rights
+of the user, who owns the log file: use \fBsyslog\fR for logs that users cannot change.
 .TP
 .I loglevel
 0, 1, 2, 3 or 4  (0: no logs -> 4: logs everything)
@@ -174,7 +208,7 @@ config path (default is /var/log/lshell/)
 .RS
 \- set log file name, e.g. %u-%y%m%d (i.e foo-20091009.log):
 .BR \ \ \ \ %u
--> username
+-> username. Without it, all users write to the same file, and can change it.
 .RE
 .RS
 .BR \ \ \ \ %d
@@ -312,7 +346,7 @@ overssh              : ['git-upload-pack','git-receive-pack']
 .RE
 
 git-receive-pack runs the hooks of the repository: make sure that users cannot
-write to them.
+write to them, nor to \fI~/.gitconfig\fR.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
@@ -395,7 +429,9 @@ ignored (uses scp(1) from within session)
 .TP
 .I path
 list of path to restrict the user geographically. It is possible to use \
-wildcards (e.g. '/var/log/ap*').
+wildcards (e.g. '/var/log/ap*'). A wildcard leaves out the symbolic links that do not
+belong to root: name such a directory without a wildcard to allow it. Links are
+followed once, when the session starts.
 
 lshell checks the paths given to a command, not the files that the command opens
 by itself. Do not allow commands that read file names from a script, a list or
@@ -403,11 +439,10 @@ another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
 these directories. Recursive commands can also follow symbolic links (e.g.
 \'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
-.I home_path (deprecated)
+.I home_path
 set the home folder of your user. If not specified, the home directory is set \
-to the $HOME environment variable. This variable will be removed in the next \
-version of lshell, please use your system's tools to set a user's home \
-directory. A wildcard can be used:
+to the $HOME environment variable. When you can, set the home directory in the \
+system instead, for example with \fBusermod -d\fR. A wildcard can be used:
 .RS
 .BR \ \ \ \ %u
 -> username (e.g. '/home/%u')
@@ -668,6 +703,13 @@ enforcement in high-assurance environments.
 .B Validate before rollout
 Use \fBlshell policy-show\fR to review final merged policy and command decisions
 before assigning a profile to users.
+.TP
+.B Login environment
+\fBlshell\fR trusts the environment that the login gives it. If
+\fI/etc/pam.d/sshd\fR has \fBuser_readenv=1\fR, which is the default on Ubuntu
+24.04, users choose variables in \fI~/.pam_environment\fR before \fBlshell\fR
+starts. Remove this option, and do not use \fBPermitUserEnvironment\fR in
+sshd_config(5).
 
 .SH ACCESSIBILITY
 .TP
@@ -722,7 +764,9 @@ lines are ignored. The path policy applies to the file.
 These ones have to be in \fIallowed\fR:
 .TP
 .I export NAME=value
-set an environment variable
+set an environment variable. Those that make programs load other code or files are
+refused, such as LD_PRELOAD, OPENSSL_CONF and PERL5LIB. The administrator can set them
+with \fIenv_vars\fR.
 .TP
 .I umask
 print the file mode mask. Only the configuration can change it.
@@ -761,11 +805,16 @@ Generate a hardened scoped include file for a specific group and user directly f
 .nf
 .ft 3
 
-# /etc/lshell.d/sftp-only.conf
+# /etc/lshell.d/sftp-only.conf, without its comments
+[global]
+logpath         : '/var/log/lshell/'
+loglevel        : 2
+security_audit_json : 1
+
 [grp:sftpusers]
-allowed         : ['pwd','ls','cd']
+allowed         : ['pwd', 'ls', 'cd']
 allowed_shell_escape : []
-forbidden       : [';','&','|','`','>','<','$(','${']
+forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']
 warning_counter : 2
 strict          : 1
 scp             : 0
@@ -773,10 +822,26 @@ scp_upload      : 0
 scp_download    : 0
 sftp            : 1
 overssh         : []
+sudo_commands   : []
+allowed_file_extensions : []
+path            : []
+umask           : 0077
 
 [user:alice]
-allowed         : ['pwd','ls','cd']
-warning_counter : 1
+allowed         : ['pwd', 'ls', 'cd']
+allowed_shell_escape : []
+forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']
+warning_counter : 2
+strict          : 1
+scp             : 0
+scp_upload      : 0
+scp_download    : 0
+sftp            : 1
+overssh         : []
+sudo_commands   : []
+allowed_file_extensions : []
+path            : []
+umask           : 0077
 .ft
 .fi
 .RE
@@ -884,15 +949,17 @@ scpforce        : '/home/bar/uploads/'
 .TP
 In order to log a user's warnings into the logging directory (default \
 \fI/var/log/lshell/\fR), you must first create the folder (if it does not \
-exist yet) and chown it to lshell group:
+exist yet) and give it to the lshell group. The packages and \fBlshell setup-system\fR
+do it. With mode 3770, users can create log files, but not replace or delete those of
+other users:
 .RS
 .ft 3
 .nf
 .sp
 # addgroup \-\-system lshell
 # mkdir /var/log/lshell
-# chown :lshell /var/log/lshell
-# chmod 770 /var/log/lshell
+# chown root:lshell /var/log/lshell
+# chmod 3770 /var/log/lshell
 .ft
 .LP
 .RE

@@ -30,10 +30,25 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "SSH_CLIENT",
         "BASH_ENV",
         "BASHOPTS",
+        "GIT_CONFIG_COUNT",
+        "GIT_SSH_COMMAND",
         "GLOBIGNORE",
         "IFS",
         "PATH",
         "PS4",
+        "JAVA_TOOL_OPTIONS",
+        "LD_PRELOAD",
+        "LUA_INIT",
+        "NODE_OPTIONS",
+        "OPENSSL_CONF",
+        "OPENSSL_MODULES",
+        "PERL5LIB",
+        "PERL5OPT",
+        "PERLLIB",
+        "RUBYLIB",
+        "RUBYOPT",
+        "TAR_OPTIONS",
+        "TERMINFO",
     )
 
     def test_export_refuses_forbidden_variables(self):
@@ -47,13 +62,53 @@ class TestForbiddenEnvironment(unittest.TestCase):
 
     def test_ordinary_variables_are_still_allowed(self):
         """The guard does not block unrelated names."""
-        for name in ("FOO", "LPS1", "MY_HOME", "SSH_AUTH_SOCK"):
+        for name in ("FOO", "LPS1", "MY_HOME", "SSH_AUTH_SOCK", "NODE_ENV", "TERM", "LANG"):
             with self.subTest(name=name):
                 self.assertFalse(variables.is_forbidden_environment_variable(name))
 
 
 class TestEnvironmentOfSessions(LshellTestCase):
     """The environment does not carry options."""
+
+    def test_library_and_module_variables(self):
+        """They are refused in every place where a session can set a variable."""
+        self.write("variables", "export OPENSSL_CONF=x\nexport KEPT=y\n")
+        lines = (
+            "OPENSSL_CONF=x",
+            "OPENSSL_CONF=x env",
+            "true | PERL5LIB=x env",
+            "export PERL5OPT=x",
+            "source variables",
+            "echo $(RUBYOPT=x env)",
+            "GIT_AUTHOR_NAME=x env",
+            "export GIT_AUTHOR_NAME=x",
+            "TAR_OPTIONS=x env",
+            "export TAR_OPTIONS=x",
+        )
+        names = (
+            r"(?m)^(OPENSSL_CONF|PERL5LIB|PERL5OPT|RUBYOPT|GIT_AUTHOR_NAME|TAR_OPTIONS)="
+        )
+        for executor in ("shellless", "bash_compat"):
+            config = self.config(
+                allowed="['echo', 'env', 'export', 'true']", runtime_executor=executor
+            )
+            for line in lines:
+                with self.subTest(executor=executor, line=line):
+                    output = self.run_lshell(f"{line}\nenv", config=config).stdout
+                    self.assertNotRegex(output, names)
+                    self.assertIn("HOME=", output)
+
+    def test_env_vars_of_the_administrator(self):
+        """The configuration can set the variables that users cannot."""
+        for executor in ("shellless", "bash_compat"):
+            with self.subTest(executor=executor):
+                config = self.config(
+                    allowed="['env']",
+                    env_vars="{'GIT_AUTHOR_NAME': 'Alice'}",
+                    runtime_executor=executor,
+                )
+                output = self.run_lshell("env", config=config).stdout
+                self.assertIn("GIT_AUTHOR_NAME=Alice\n", output)
 
     def test_lshell_args_is_ignored(self):
         """It used to add options to those of the administrator."""
@@ -77,7 +132,7 @@ class TestBarewordPathPolicy(unittest.TestCase):
         os.symlink(os.path.join(root, "secret"), os.path.join(home, "link"))
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(home)
-        self.conf = {"path": [f"{home}|", f"{home}/private|"]}
+        self.conf = {"path": [[home], [f"{home}/private"]]}
 
     def _denied(self, line):
         return sec.check_path(line, self.conf, completion=1)[0] == 1

@@ -42,6 +42,9 @@ INTERNAL_BUILTINS = frozenset(builtins_list) - {"clear", "ls"}
 # Shell builtins without an executable, available when listed in 'allowed'.
 OPTIONAL_BUILTINS = ("umask", "unalias", "unset")
 
+# Commands that lshell runs itself. Every user can run 'ls', but it is a program.
+RUN_BY_LSHELL = (frozenset(builtins_list) - {"ls"}) | frozenset(OPTIONAL_BUILTINS)
+
 # Builtins whose output can be piped to a command.
 OUTPUT_BUILTINS = ("help", "history", "jobs", "lshow")
 
@@ -206,32 +209,6 @@ def leave_forbidden_directory(conf):
     conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
 
 
-def cmd_lpath(conf):
-    """Show path policy in a concise, readable format."""
-    current_dir = os.path.realpath(os.getcwd())
-    current_status = "allowed" if sec_policy.path_allowed(current_dir, conf) else "denied"
-
-    sys.stdout.write("Path Policy\n")
-    sys.stdout.write("-----------\n")
-    sys.stdout.write(f"Current directory      : {current_dir} ({current_status})\n")
-    sys.stdout.write("\nAllowed paths\n")
-    sys.stdout.write("-------------\n")
-    lpath_allowed = sorted(path for path in conf["path"][0].split("|") if path)
-    if lpath_allowed:
-        for path in lpath_allowed:
-            sys.stdout.write(f"{path}\n")
-    else:
-        sys.stdout.write("none\n")
-
-    lpath_denied = sorted(path for path in conf["path"][1].split("|") if path)
-    if lpath_denied:
-        sys.stdout.write("\nDenied paths\n")
-        sys.stdout.write("------------\n")
-        for path in lpath_denied:
-            sys.stdout.write(f"{path}\n")
-    return 0
-
-
 def cmd_clear():
     """Clear the terminal and its scrollback."""
     if sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb":
@@ -269,17 +246,20 @@ def cmd_history(conf, log):
 
 
 def cmd_export(args):
-    """Export environment variables.
-
-    Return the status, and the name of the variable that users cannot set, if any.
-    """
+    """Run an "export" line of an environment file. See export_words()."""
     try:
         tokens = shlex.split(args, posix=True)
     except ValueError:
         return 0, None
+    return export_words(tokens[tokens.index("export") + 1 :] if "export" in tokens else [])
 
+
+def export_words(words):
+    """Set the variables in NAME=value words.
+
+    Return the status, and the name of the variable that users cannot set, if any.
+    """
     # Every variable of the session is exported already, so names alone change nothing.
-    words = tokens[tokens.index("export") + 1 :] if "export" in tokens else []
     assignments = [word.split("=", 1) for word in words if "=" in word]
     # Check all of them before setting any.
     for var, _value in assignments:

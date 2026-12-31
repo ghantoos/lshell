@@ -380,7 +380,7 @@ class TestSSHScpSftpAttackSurface(unittest.TestCase):
                     self.args
                     + ["--scp=1", "--scp_upload=1", f"--scpforce='{forced_dir}'", "--strict=0"]
                 ).returnconf()
-                conf["path"] = ["", ""]
+                conf["path"] = [[], []]
                 conf["ssh"] = f"scp -t {conf['home_path']}"
                 with patch("lshell.shellcmd.utils.cmd_parse_execute", return_value=0) as mock_exec:
                     with self.assertRaises(SystemExit) as cm:

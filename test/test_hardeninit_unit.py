@@ -29,6 +29,16 @@ class TestHardenInit(unittest.TestCase):
         self.assertIn("strict          : 1", rendered)
         self.assertIn("forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']", rendered)
 
+    def test_deploy_minimal_has_no_git(self):
+        """git reads files that are not in its arguments."""
+        profile = hardeninit.get_profile("deploy-minimal")
+        self.assertNotIn("git", profile["default"]["allowed"])
+
+    def test_comment_of_path_mentions_sftp(self):
+        """The path rules are not the ones of SFTP."""
+        rendered = hardeninit.render_profile("sftp-only", hardeninit.get_profile("sftp-only"))
+        self.assertIn("ChrootDirectory", rendered)
+
     def test_validate_profile_rejects_unsafe_shell_escape(self):
         """Validation fails when allowed_shell_escape contains risky commands."""
         profile = hardeninit.get_profile("deploy-minimal")
@@ -129,6 +139,17 @@ class TestHardenInit(unittest.TestCase):
                 data = handle.read()
             self.assertIn("[global]", data)
             self.assertIn("strict          : 1", data)
+
+    def test_global_options_of_an_included_file(self):
+        """The file and the command tell that they belong in the main file."""
+        with tempfile.TemporaryDirectory(prefix="lshell-hardeninit-") as tempdir:
+            output_file = os.path.join(tempdir, "profile.conf")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                hardeninit.main(["--profile", "sftp-only", "--output", output_file])
+            with open(output_file, "r", encoding="utf-8") as handle:
+                self.assertIn("only reads [global] from its main", handle.read())
+        self.assertIn("Set them in the main configuration file", stdout.getvalue())
 
     def test_main_defaults_output_to_etc_lshell_d_profile_conf(self):
         """Without output/stdout/dry-run, write to /etc/lshell.d/<profile>.conf."""

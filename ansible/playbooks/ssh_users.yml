@@ -1,0 +1,41 @@
+---
+# Prepare the server for test/e2e, whose tests create their own accounts. It runs after
+# ssh_e2e.yml, which installs lshell, and installs the configuration that is shipped.
+- name: Create the key of the clients
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the key
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/e2e
+      args:
+        creates: /root/.ssh/e2e
+
+- name: Configure the server as the manual says
+  hosts: lshell_target
+  gather_facts: false
+  tasks:
+    - name: Create the system group and the log directory
+      ansible.builtin.command: lshell setup-system
+      changed_when: false
+
+    - name: Install the key of root, which the accounts copy
+      ansible.builtin.copy:
+        src: /root/.ssh/e2e.pub
+        dest: /root/.ssh/authorized_keys
+        mode: "0600"
+
+    - name: Install the shipped configuration
+      ansible.builtin.copy:
+        src: ../../etc/lshell.conf
+        dest: /etc/lshell.conf
+        mode: "0644"
+
+    # Every user can read the private file: only lshell refuses it.
+    - name: Create the files that all accounts can read
+      ansible.builtin.shell: |
+        rm -rf /etc/lshell.d /srv/private
+        mkdir -p /etc/lshell.d /srv/private
+        echo KEY=PRIVATE > /srv/private/file.txt
+        echo PRIVATE > /root/private.txt
+      changed_when: false

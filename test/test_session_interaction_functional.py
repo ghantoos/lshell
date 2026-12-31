@@ -99,13 +99,16 @@ class TestSessionInteractionFunctional(unittest.TestCase):
                 child.close(force=True)
 
     def test_quit_exits_session(self):
-        """`quit` should terminate the session like `exit`."""
-        child = self._spawn_shell()
-        try:
-            child.sendline("quit")
-            child.expect(pexpect.EOF)
-        finally:
-            child.close(force=True)
+        """`quit` and `logout` should terminate the session like `exit`."""
+        for line, status in (("quit", 0), ("logout", 0), ("quit 3", 3), ("logout 3", 3)):
+            with self.subTest(line=line):
+                child = self._spawn_shell()
+                try:
+                    child.sendline(line)
+                    child.expect(pexpect.EOF)
+                finally:
+                    child.close(force=True)
+                self.assertEqual(child.exitstatus, status)
 
     def test_ctrl_d_exits_session_without_stopped_jobs(self):
         """Ctrl-D on an idle prompt should exit the shell."""

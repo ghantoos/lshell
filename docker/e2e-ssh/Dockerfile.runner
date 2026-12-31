@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client sshpass git rsync \
-    && pip install --no-cache-dir ansible pytest pexpect \
+    && pip install --no-cache-dir ansible pytest pytest-xdist pexpect pyte \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

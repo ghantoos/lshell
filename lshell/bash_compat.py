@@ -171,7 +171,9 @@ class _Renderer:
         self._check_words(argv, targets)
         if self.noexec_library and name not in self.conf.get("allowed_shell_escape", []):
             assignments.append(f"LD_PRELOAD={shlex.quote(self.noexec_library)}")
-        return " ".join(assignments + [_quote_command(name)] + operands + redirections)
+        # allowed can have ~/NAME: only the start of the program needs the real path.
+        program = _quote_command(os.path.expanduser(name))
+        return " ".join(assignments + [program] + operands + redirections)
 
     def _command(self, raw, text):
         """Return the name of the program that bash will start."""

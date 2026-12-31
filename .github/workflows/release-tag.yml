@@ -1,0 +1,38 @@
+name: Release a Tested Version
+
+# `just release` only pushes the commit of the new version to main. Once its tests have
+# passed, this pushes the tag, then starts pypi-publish.yml and release.yml.
+on:
+  workflow_run:
+    workflows: ["Lshell Tests"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: release-tag
+
+jobs:
+  tag:
+    name: Push the tag of a new version
+    # Not for pull requests, whose branch can also be called main.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      with:
+        ref: ${{ github.event.workflow_run.head_sha }}
+        fetch-depth: 0
+    - name: Push the tag and start the publication
+      # The release command of 0.11 pushes the tag itself, and has no tag.sh.
+      run: if [ -x scripts/release/tag.sh ]; then scripts/release/tag.sh; fi
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GIT_COMMITTER_NAME: github-actions[bot]
+        GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com

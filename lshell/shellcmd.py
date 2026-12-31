@@ -115,7 +115,7 @@ class ShellCmd(cmd.Cmd, object):
         if session_id:
             conf["session_id"] = session_id
         self.conf = conf
-        self.conf["promptprint"] = utils.updateprompt(os.getcwd(), self.conf)
+        self._update_prompt()
         self.log = self.conf["logpath"]
 
     def run_line(self, line):
@@ -131,10 +131,23 @@ class ShellCmd(cmd.Cmd, object):
 
         self.log.info(f'CMD: "{line}"')
 
-        self.retcode = utils.cmd_parse_execute(line, shell_context=self)
+        try:
+            self.retcode = utils.cmd_parse_execute(line, shell_context=self)
+        except FileNotFoundError:
+            if not utils.directory_was_removed():
+                raise
+            self._report_removed_directory()
 
         if self.conf["timer"] > 0:
             self.mytimer(self.conf["timer"])
+
+    def _report_removed_directory(self):
+        """Refuse a command: nobody can tell which files it would use."""
+        self.stderr.write(
+            "lshell: the current directory was removed: "
+            "type 'cd' to go back to your home directory\n"
+        )
+        self.retcode = 1
 
     def run_overssh(self):
         """This method checks if the user is trying to SCP a file onto the
@@ -356,7 +369,7 @@ class ShellCmd(cmd.Cmd, object):
                 reason = lexer.continuation(line)
                 if reason:
                     # As at the prompt, the command goes on with the next line.
-                    partial_line = line[:-1] if reason == "backslash" else line
+                    partial_line = lexer.join_lines(line, reason)
                     continue
                 partial_line = ""
                 self._run_script_line(line)
@@ -377,6 +390,9 @@ class ShellCmd(cmd.Cmd, object):
     def _report_open_quote(self):
         self.stderr.write("lshell: unexpected end of input: missing quote\n")
         self.retcode = 2
+
+    def _update_prompt(self):
+        self.conf["promptprint"] = utils.updateprompt(utils.shown_directory(), self.conf)
 
     def _shown_prompt(self):
         """Return the prompt to print before reading a line."""
@@ -411,6 +427,7 @@ class ShellCmd(cmd.Cmd, object):
         self.preloop()
         if self.use_rawinput and self.completekey:
             self._read_history()
+            self._keep_history_on_hangup()
             readline.set_history_length(self.conf["history_size"])
             readline.set_completer_delims(
                 readline.get_completer_delims().replace("-", "")
@@ -448,9 +465,7 @@ class ShellCmd(cmd.Cmd, object):
                                 self.stdout.write("\n")
                                 if partial_line:
                                     partial_line = ""
-                                    self.conf["promptprint"] = utils.updateprompt(
-                                        os.getcwd(), self.conf
-                                    )
+                                    self._update_prompt()
                                 continue
                         else:
                             self.stdout.write(self._shown_prompt())
@@ -472,33 +487,30 @@ class ShellCmd(cmd.Cmd, object):
                                 self._report_open_quote()
                                 line = ""
                         else:
-                            line = partial_line + line
+                            # Input that was saved on Windows has another end of line.
+                            line = partial_line + line.rstrip("\r")
                             reason = lexer.continuation(line)
                             if reason:
                                 # Expect the rest of the command on the next line,
                                 # and show it with a bash like PS2 prompt.
-                                partial_line = (
-                                    line[:-1] if reason == "backslash" else line
-                                )
+                                partial_line = lexer.join_lines(line, reason)
                                 self.conf["promptprint"] = self.prompt2
                                 continue
                         partial_line = ""
-                        self.conf["promptprint"] = utils.updateprompt(
-                            os.getcwd(), self.conf
-                        )
+                        self._update_prompt()
                     line = self._queue_winscp_marker(line)
                     line = self.precmd(line)
                     stop = self.onecmd(line)
                     stop = self.postcmd(stop, line)
+                    # The command may have changed the directory, or LPS1.
+                    self._update_prompt()
                 except KeyboardInterrupt:
                     # Keep prompt handling local to cmdloop even when Ctrl+C
                     # races outside input() (e.g. background-job checks).
                     self.stdout.write("\n")
                     self.stdout.flush()
                     partial_line = ""
-                    self.conf["promptprint"] = utils.updateprompt(
-                        os.getcwd(), self.conf
-                    )
+                    self._update_prompt()
                     continue
             self.postloop()
         finally:
@@ -535,6 +547,24 @@ class ShellCmd(cmd.Cmd, object):
                 readline.read_history_file(path)
             except IOError:
                 pass
+
+    def _keep_history_on_hangup(self):
+        """Write the history when the window is closed or the connection is lost."""
+        previous = signal.getsignal(signal.SIGHUP)
+        if previous == signal.SIG_IGN:
+            return
+        session = os.getpid()
+
+        def hang_up(signum, frame):
+            if os.getpid() == session:
+                self._write_history()
+            if callable(previous):
+                previous(signum, frame)
+                return
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+        signal.signal(signal.SIGHUP, hang_up)
 
     def _write_history(self):
         path = self._history_path()
@@ -597,7 +627,12 @@ class ShellCmd(cmd.Cmd, object):
                 # call the lshell allowed commands completion
                 compfunc = completion.completenames
 
-            self.completion_matches = compfunc(self.conf, text, line, begidx, endidx)
+            matches = compfunc(self.conf, text, line, begidx, endidx)
+            commands = (completion.completenames, completion.complete_sudo)
+            if compfunc in commands and len(set(matches)) == 1:
+                # The name is complete: its arguments can follow, as after a file.
+                matches = [f"{matches[0]} "]
+            self.completion_matches = matches
         try:
             return self.completion_matches[state]
         except IndexError:
@@ -638,7 +673,7 @@ class ShellCmd(cmd.Cmd, object):
                 self.run_line(line)
             return None
         self.lastcmd = line
-        if cmd == "quit" and arg:
+        if cmd in ("quit", "logout") and arg:
             cmd, line = "exit", f"exit {arg}"
         # The engine runs the rest of "help && ls" and expands "exit $?". The
         # argument of lshow is a command line, unless its output is piped.
@@ -652,6 +687,11 @@ class ShellCmd(cmd.Cmd, object):
             # The return value is an exit status: only do_exit() ends the session.
             self.retcode = getattr(self, f"do_{cmd}")(arg) or 0
         else:
+            if utils.directory_was_removed():
+                if cmd != "cd" or arg not in ("", "~"):
+                    self._report_removed_directory()
+                    return None
+                os.chdir(self.conf["home_path"])
             self.run_line(line)
         return None
 
@@ -707,6 +747,10 @@ class ShellCmd(cmd.Cmd, object):
         """Handle quit exactly like exit."""
         return self.do_exit(arg)
 
+    def do_logout(self, arg=None):
+        """Handle logout exactly like exit."""
+        return self.do_exit(arg)
+
     def do_lshow(self, arg=None):
         """Show current session policy values and optional command decision."""
         command_line = (arg or "").strip() or None
@@ -747,14 +791,16 @@ class ShellCmd(cmd.Cmd, object):
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
             active_jobs = [
-                job for job in builtincmd.BACKGROUND_JOBS if builtincmd._job_is_running(job)
+                job
+                for job in builtincmd.BACKGROUND_JOBS
+                if builtincmd._job_is_running(job) and not builtincmd.outlives_session(job)
             ]
 
-            if active_jobs and self.kill_jobs_at_exit:
+            if self.kill_jobs_at_exit:
                 for job in active_jobs:
                     builtincmd._signal_job(job, signal.SIGKILL)
                     builtincmd.BACKGROUND_JOBS.remove(job)
-            else:
+            elif active_jobs:
                 # Warn the user
                 stopped = any(map(jobcontrol.is_stopped, active_jobs))
                 disabled = self.conf.get("disabled_builtins", [])

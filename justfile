@@ -120,7 +120,7 @@ pkg-deb-install-debian: require-docker
 pkg-previous-release:
     rm -rf build/previous
     mkdir -p build/previous
-    git archive 0.11.3 | tar -x -C build/previous
+    git archive 0.11.4 | tar -x -C build/previous
 
 # Upgrade from the previous release to the built Debian package, then remove it
 [private]
@@ -241,6 +241,10 @@ test-fedora-pypi-pre:
 # Real SSH end-to-end tests with Docker + Ansible only
 test-ssh-e2e: require-docker
     ./scripts/test-ssh-e2e.sh "{{e2e_compose}}"
+
+# Same, with the long tests, on several systems, e.g. `just test-ssh-e2e-long debian:12`
+test-ssh-e2e-long +systems='ubuntu:24.04 ubuntu:22.04 debian:12 debian:13': require-docker
+    for system in {{systems}}; do E2E_LONG=1 E2E_BASE=$system ./scripts/test-ssh-e2e.sh "{{e2e_compose}}" || exit 1; done
 
 # Update config coverage manifest (supported keys + test fingerprint)
 test-manifest-update:

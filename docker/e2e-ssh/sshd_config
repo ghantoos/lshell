@@ -2,6 +2,8 @@ Port 22
 ListenAddress 0.0.0.0
 Protocol 2
 PermitRootLogin yes
+# Many tests log in at the same time
+MaxStartups 100
 PubkeyAuthentication yes
 PasswordAuthentication yes
 PermitEmptyPasswords no
@@ -14,6 +16,6 @@ Subsystem sftp /usr/lib/openssh/sftp-server
 PidFile /var/run/sshd.pid
 
 # As the manual asks for accounts that only use SFTP
-Match User jchroot
+Match User chrooted
     ChrootDirectory /srv/jail
     ForceCommand internal-sftp

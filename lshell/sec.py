@@ -86,7 +86,7 @@ _EXTGLOB_OPENERS = ("@(", "!(", "+(", "*(", "?(")
 
 
 def _is_assignment_word(word):
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", word))
+    return bool(re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word))
 
 
 def _quoted_literals_without_assignment(line):
@@ -853,7 +853,7 @@ def check_allowed_file_extensions(command_line, allowed_extensions, literal=Fals
                 char in value for char in ["/", "\\", "*", "?", "[", "]"]
             ) or value.startswith(("~", "."))
             # A name that exists is a file, unless grep takes it as its pattern.
-            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename)) and (
+            is_simple_bareword = bool(re.fullmatch(r"[A-Za-z0-9_-]+", basename)) and (
                 index == pattern_index or not os.path.lexists(value)
             )
 

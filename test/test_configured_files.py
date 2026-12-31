@@ -1,6 +1,7 @@
 """The files that lshell opens itself do not follow links out of the allowed paths."""
 
 import os
+import signal
 import types
 import unittest
 from unittest.mock import patch
@@ -100,6 +101,23 @@ class TestConfiguredFiles(LshellTestCase):
                     self.assertIn("echo first\n", handle.read())
                 self.assertRegex(self.history_session(**options), r"1: +echo first")
         self.assertTrue(os.path.islink(os.path.join(self.home, ".linked")))
+
+    def test_history_is_kept_when_the_terminal_is_closed(self):
+        """At the prompt, and while a command runs."""
+        for number, line in enumerate(("echo first", "cat")):
+            with self.subTest(line=line):
+                name = f".history{number}"
+                child = self.spawn_lshell(config=self.config(history_file=f"'{name}'"))
+                child.sendline("echo before")
+                child.expect_exact(PROMPT)
+                child.sendline(line)
+                child.expect_exact(f"{line}\r\n")
+                child.kill(signal.SIGHUP)
+                child.expect(pexpect.EOF)
+                child.close()
+                self.assertEqual(child.signalstatus, signal.SIGHUP)
+                with open(os.path.join(self.home, name), encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), f"echo before\n{line}\n")
 
     def test_allowed_target(self):
         """path can list the directory that the link leads to."""

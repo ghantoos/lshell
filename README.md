@@ -286,7 +286,14 @@ Run only SSH end-to-end checks:
 just test-ssh-e2e
 ```
 
-They use real `ssh`, `scp`, `sftp`, `rsync` and `git` clients. `test/ssh_journeys.py` follows the main uses from login to logout: a terminal session, file transfers, git, a support account and the `harden-init` profiles.
+They use real `ssh`, `scp`, `sftp`, `rsync` and `git` clients, and type in real terminals. The scenarios are in `test/e2e/`: hundreds of ordinary command lines that must give the same result as in bash, the keyboard (completion, history, Ctrl+C, jobs), programs such as `vim`, `less`, `top` and `sudo`, remote commands, transfers, git, the options of `lshell.conf`, and whole accounts.
+
+Run them on several systems, with the long tests (they also run every week):
+
+```bash
+just test-ssh-e2e-long
+just test-ssh-e2e-long debian:12
+```
 
 ### Justfile usage
 

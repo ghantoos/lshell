@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-PREVIOUS_VERSION="0.11.3-1"
+PREVIOUS_VERSION="0.11.4-1"
 NEW_DEB="$(ls -1t /app/build/deb/lshell_*_all.deb | head -n1)"
 WORKDIR="/tmp/lshell-upgrade"
 

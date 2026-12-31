@@ -4,18 +4,17 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
 ### v1.0.0 (UNRELEASED)
-`lshell` no longer needs bash to run commands: it starts the programs itself, so what it checks is what runs. This version includes 0.11.3.
+`lshell` no longer needs bash to run commands: it starts the programs itself, so what it checks is what runs. This version includes 0.11.4.
 
 - **Commands:** they run without bash by default. `runtime_executor : bash_compat` brings bash back, but is less strict.
 - **`lshow`:** users can see their policy, and check whether a command is allowed. It replaces `policy-show`, `policy-path`, `policy-sudo`, `lpath` and `lsudo` in sessions.
 - **Built-in commands:** `disabled_builtins` turns off the ones you do not want, and `help COMMAND` describes them.
-- **Configuration:** each mistake gives one clear line, unknown options are reported, and open sessions keep their policy meanwhile. `policy-show` also warns when the noexec library is missing.
-- **Terminal:** password prompts, Ctrl+C, completion, quotes and pipes after `sudo` work as expected. Thank you @yaserdashti for reporting the last one (#287).
+- **Configuration:** each mistake gives one clear line, and unknown options are reported. `policy-show` also warns when the noexec library is missing.
 - **Scripts:** `.lsh` scripts accept arguments, and commands on several lines.
-- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented. With `max_sessions_per_user`, a user can no longer keep another from logging in.
+- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z. With `max_sessions_per_user`, a user can no longer keep another from logging in.
 - **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
 - **Git over SSH:** `git-upload-pack` and `git-receive-pack` only accept the path of a repository, which is what git clients send. `path` also applies when it starts with `~`.
-- **`harden-init`:** the `deploy-minimal` profile accepts names without an extension, such as directories. Existing configurations are not modified: add `'<none>'` to `allowed_file_extensions`. `--user` and `--group` warn about options of `[default]` that still apply.
+- **`harden-init`:** `--user` and `--group` warn about options of `[default]` that still apply.
 
 **Breaking changes**
 
@@ -24,7 +23,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Scripts:** they need a first line such as `#!/bin/sh`.
 - **Exit status:** sessions return the status of their last command instead of 0.
 - **`policy_commands`:** removed. Delete it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
-- **Sections:** `[user:username]` was ignored and now applies. When several groups apply, the primary group wins.
+- **Groups:** when several groups apply, the primary group wins.
 - **User name and home:** they come from the system account, not from `LOGNAME` and `HOME`. To use another home, set `home_path`.
 - **`include_dir`:** only the files that match its pattern are loaded. Users must be able to read them, or their session does not start.
 - **Lists:** a comment before `+ [...]` or `- [...]` is refused, because the list after it applied anyway.
@@ -36,9 +35,21 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 
 **Before upgrading**
 
-- Check your accounts with `lshell policy-show --user NAME`. If you skipped 0.11.2 or 0.11.3, read their sections too.
+- Check your accounts with `lshell policy-show --user NAME`. If you skipped 0.11.2, 0.11.3 or 0.11.4, read their sections too.
 - With `pip`, save a copy of your `lshell.conf`: upgrading replaces the one that `pip` installed.
 - With the RPM, the configuration is now in `/etc`. Copy your changes from `/usr/etc/lshell.conf.rpmsave`.
+
+### v0.11.4 31/12/2026
+- **Terminal:** `ssh` and other programs can ask for a password, and Ctrl+C and Ctrl+Z work in programs such as `less`, `vim` and `python3`. Commands end when the connection is lost, and pipes after `sudo` work.
+- **Command line:** `echo "it's"` no longer waits for another line, and `!ls` no longer ends the session. `$?` and `$PWD` have the right value, and Tab quotes names that have spaces. Text in quotes can have several lines, for example in `git commit -m`, and variables can contain spaces and quotes.
+- **Sessions:** the history is kept when the connection is lost, `logout` and `clear` work, `exit` does not stop what `nohup` started, and removing the current directory no longer ends the session. Thank you @yaserdashti for reporting the last one (#287).
+- **Configuration:** a mistake in the file no longer ends open sessions, which keep their policy meanwhile. `warning_counter : -1` only warns, as documented.
+- **`[user:NAME]` sections:** sessions ignored them, although `harden-init --user` writes them. They now apply.
+- **`harden-init`:** the `deploy-minimal` profile accepts names without an extension, such as directories. Existing configurations are not modified: add `'<none>'` to `allowed_file_extensions`.
+
+**Before upgrading**
+
+- If your configuration has `[user:NAME]` sections, check these accounts with `lshell policy-show --user NAME`.
 
 ### v0.11.3 30/12/2026
 A security release, recommended for everyone.

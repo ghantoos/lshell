@@ -46,6 +46,23 @@ class TestAbsoluteCommands(LshellTestCase):
         )
         self.assertIn("[tool:0]", result.stdout)
 
+    def test_in_the_home(self):
+        """allowed can have ~/run.sh, which is typed in the same way."""
+        self.write("run.sh", '#!/bin/sh\necho "ran:$1"\n', 0o755)
+        for executor in EXECUTORS:
+            with self.subTest(executor=executor):
+                config = self.config(
+                    allowed="['echo', '~/run.sh', '~/missing.sh']",
+                    path_noexec="''",
+                    runtime_executor=executor,
+                )
+                output = self.run_lshell(
+                    "~/run.sh a\necho b | ~/run.sh c\n~/missing.sh", config=config
+                ).stdout
+                self.assertIn("$ ran:a\n", output)
+                self.assertIn("$ ran:c\n", output)
+                self.assertIn('command not found: "~/missing.sh"', output)
+
     def test_other_paths_are_still_refused(self):
         """Neither other commands nor other arguments become allowed."""
         other = os.path.join(self.tempdir, "other")

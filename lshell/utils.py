@@ -127,12 +127,43 @@ def resolve_trusted_bash_path(candidates=None):
     return None
 
 
+class _AssignmentTracker:
+    """Tell whether a position is in a NAME=value word that sets a variable.
+
+    These are the first words of a command, and the arguments of export.
+    """
+
+    def __init__(self, line):
+        self.line = line
+        self.start = None
+        self.command = None
+
+    def sets_variable(self, piece):
+        """Read the next piece of the line."""
+        if lexer.is_active(piece) and self.line[piece.start] in lexer.WHITESPACE:
+            if self.start is not None and self.command is None:
+                word = self.line[self.start : piece.start]
+                self.command = None if lexer.assignment_name(word) else word
+            self.start = None
+        elif self.start is None:
+            self.start = piece.start
+        return (
+            self.start is not None
+            and self.command in (None, "export")
+            and lexer.assignment_name(self.line[self.start : piece.start]) is not None
+        )
+
+
 def _escape_value(value, in_double_quotes):
     """Escape what a shell would not interpret in the value of a variable.
 
     Unquoted whitespace still separates words, and wildcards still match files.
     """
-    special = r'["\\$`]' if in_double_quotes else r"""[|&;<>()$`"'\\#]"""
+    special = r'["\\$`]'
+    if not in_double_quotes:
+        special = r"""[|&;<>()$`"'\\#]"""
+        # They separate words too, and only a space can be written without quotes.
+        value = re.sub(r"[\t\n]", " ", value)
     return re.sub(special, r"\\\g<0>", value)
 
 
@@ -146,12 +177,14 @@ def expand_variables(line, escape_values=False, special=None, quoted=False):
     result = []
     position = 0
     after_value = False
+    words = _AssignmentTracker(line)
     for piece in lexer.pieces(line, quoted):
         if piece.start < position:
             continue
         position = piece.end
         text = line[piece.start : piece.end]
         value = None
+        sets_variable = words.sets_variable(piece)
         if piece.kind in lexer.EXPANSIONS:
             text = _expand_nested_variables(piece, text, escape_values, special)
         elif piece.kind == lexer.PLAIN and text == "$":
@@ -166,7 +199,10 @@ def expand_variables(line, escape_values=False, special=None, quoted=False):
             # In $NAME#text, no comment starts, even when the value is empty.
             text = "\\#"
         after_value = value is not None
-        if value is not None:
+        if value is not None and escape_values and sets_variable and not piece.in_double:
+            # As in a shell, B=$A copies the whole value.
+            text = f'"{_escape_value(value, True)}"'
+        elif value is not None:
             text = _escape_value(value, piece.in_double) if escape_values else value
         result.append(text)
     return "".join(result)
@@ -263,7 +299,8 @@ def _command_exists(executable):
         return False
 
     if "/" in executable:
-        return os.path.isfile(executable) and os.access(executable, os.X_OK)
+        path = os.path.expanduser(executable)
+        return os.path.isfile(path) and os.access(path, os.X_OK)
 
     return shutil.which(executable) is not None
 
@@ -604,7 +641,9 @@ def _program_stages(cmd, conf, exec_env, trusted_protocol):
         stage_env.update(stage.assignments)
         if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
             stage_env.pop("LD_PRELOAD", None)
-        stage_specs.append({"argv": stage.argv, "env": stage_env})
+        # allowed can have ~/NAME: only the start of the program needs the real path.
+        argv = [os.path.expanduser(stage.argv[0])] + stage.argv[1:]
+        stage_specs.append({"argv": argv, "env": stage_env})
     return stage_specs, None
 
 
@@ -764,7 +803,8 @@ def exec_cmd(
 
     # sudo and su need the terminal to ask for a password, in any stage. Bash never
     # runs them.
-    if not background and any(stage["argv"][0] in ("sudo", "su") for stage in stage_specs):
+    asks_password = any(stage["argv"][0] in ("sudo", "su") for stage in stage_specs)
+    if not background and asks_password:
         detached_session = False
 
     class CtrlZException(Exception):
@@ -906,6 +946,7 @@ def exec_cmd(
         deadline = monotonic() + command_timeout if command_timeout > 0 else None
         proc = pipeline_processes[-1]
         proc.lshell_cmd = cmd
+        proc.lshell_asks_password = asks_password
         proc.lshell_pipeline = tuple(pipeline_processes)
         proc.lshell_timeout_timer = None
         proc.lshell_detached = detached_session and os.name == "posix"
@@ -990,7 +1031,7 @@ def parse_ps1(ps1):
     """Parse and format $PS1-style prompt with lshell-compatible values"""
     user = getuser()
     host = os.uname()[1]
-    cwd = os.getcwd()
+    cwd = shown_directory()
     home = os.path.expanduser("~")
     prompt_symbol = "#" if os.geteuid() == 0 else "$"
 
@@ -1029,6 +1070,26 @@ def getpromptbase(conf):
         promptbase = promptbase.replace("%h", os.uname()[1].split(".")[0])
 
     return promptbase
+
+
+def directory_was_removed():
+    """Return True when the current directory no longer exists."""
+    try:
+        os.getcwd()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def shown_directory():
+    """Return the current directory, or its last name when it was removed.
+
+    Only to show it: a path cannot be checked in a directory that no longer exists.
+    """
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        return os.environ.get("PWD", "?")
 
 
 def updateprompt(path, conf):

@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: docker/e2e-ssh/Dockerfile.target
+      args:
+        # The system of the server
+        BASE: "${E2E_BASE:-ubuntu:24.04}"
     container_name: lshell-ssh-target
     hostname: lshell-ssh-target
     volumes:
@@ -19,12 +22,12 @@ services:
       dockerfile: docker/e2e-ssh/Dockerfile.runner
     container_name: lshell-ansible-runner
     working_dir: /workspace
+    environment:
+      # Set to 1 to also run test/e2e/endurance.py
+      E2E_LONG: "${E2E_LONG:-0}"
     volumes:
       - .:/workspace
     depends_on:
       lshell-ssh-target:
         condition: service_healthy
-    command: >
-      bash -lc "ansible-playbook -i ansible/inventory.ini ansible/playbooks/ssh_e2e.yml
-      && ansible-playbook -i ansible/inventory.ini ansible/playbooks/ssh_journeys.yml
-      && python3 -B -m pytest -v test/ssh_journeys.py"
+    command: bash docker/e2e-ssh/run.sh

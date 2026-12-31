@@ -54,6 +54,40 @@ class TestDirectoryPolicy(LshellTestCase):
         self.assertIn('forbidden path: "/etc/"', output)
         self.assertIn(f"P:~$ {self.home}\n", output)
 
+    def test_cd_to_the_previous_directory_shows_it(self):
+        """As in other shells, so the user knows where the session is."""
+        os.mkdir(os.path.join(self.home, "docs"))
+        output = self.session("cd docs", "cd -", "cd - && echo done")
+        self.assertIn(f"$ {self.home}\n", output)
+        self.assertIn(f"$ {self.home}/docs\ndone\n", output)
+
+    def test_directory_that_was_removed(self):
+        """The session goes on, and no command runs until the user leaves."""
+        message = (
+            "lshell: the current directory was removed: "
+            "type 'cd' to go back to your home directory\n"
+        )
+        self.write("kept.txt", "content\n")
+        options = {"allowed": "['cat', 'echo', 'mkdir', 'rm', 'rmdir']"}
+        for removal in ("rmdir ../gone", "rmdir ../gone && echo no", "rmdir ../gone; rm *"):
+            with self.subTest(removal=removal):
+                output = self.session(
+                    "mkdir gone", "cd gone", removal, "rm kept.txt", "rm *", "cat ../kept.txt",
+                    "cd ..", "cd && echo no", "help lshow", "cd", "cat kept.txt", **options,
+                )  # fmt: skip
+                self.assertNotIn("Traceback", output)
+                self.assertNotIn("no\n", output)
+                self.assertIn(f"P:~/gone$ {message}", output)
+                self.assertGreaterEqual(output.count(message), 5)
+                self.assertIn("P:~/gone$ P:~$ content\n", output)
+        output = self.session("mkdir gone", "cd gone", "rmdir ../gone", "exit", **options)
+        self.assertNotIn("lshell: ", output)
+
+    def test_prompt_changes_at_once(self):
+        """LPS1 applies to the next prompt."""
+        output = self.session("export LPS1='new> '", allowed="['export']")
+        self.assertIn("P:~$ new> ", output)
+
     def test_session_returns_home_when_its_directory_is_no_longer_allowed(self):
         """A session is not stuck after the policy removes its directory."""
         config = self.config(path="['/usr']")

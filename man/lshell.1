@@ -738,8 +738,9 @@ change directory
 .I clear
 clears the terminal
 .TP
-.I exit [status], quit [status]
-exit lshell with the given status, or with the status of the last command
+.I exit [status], quit [status], logout [status]
+exit lshell with the given status, or with the status of the last command. It stops
+the jobs, after a warning, except the running ones that nohup started.
 .TP
 .I fg [n]
 bring job to foreground: the last one, or the one with the given number (1 or %1)

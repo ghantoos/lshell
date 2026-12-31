@@ -27,6 +27,23 @@ Yellow is for testing, green is for everyone.
 - To publish a release candidate, change `__version__` in `lshell/variables.py`, for example to `0.12.0rc2`, and `Version` in `rpm/lshell.spec`, to `0.12.0~rc2`, in a pull request to `pre-release`. It is published on PyPI when the pull request is merged. Do not tag it: the tag would publish the same version again, and PyPI refuses that.
 - `pip install limited-shell` ignores release candidates, unless `--pre` is added.
 
+## Fixes for 0.11
+
+0.11 is maintained while 1.0 is developed, but it only gets fixes for:
+
+- a crash, or a session that ends or hangs,
+- lost data, such as the history,
+- something that worked in an earlier version of 0.11,
+- a security problem.
+
+Everything else goes to the next version only.
+
+- Start from `main`, with a pull request into `main`, as for any urgent fix.
+- The code of the two versions is different: write the fix again in each one, with its own unit test and its own line in the changelog, instead of copying the commit. Fix `pre-release` at the same time, so that 1.0 does not bring the problem back.
+- When you merge `main` back, keep the code of `pre-release` where the two conflict.
+
+Once 1.0.0 is released, `main` holds 1.0. The fixes for 0.11 then need a branch of their own, `0.11`, created from its last tag. The `just release` commands only run on `main`, so they have to accept this branch first.
+
 ## Which command?
 
 Run it on `main`. The number is counted from the last release, so there is nothing to type.
@@ -68,7 +85,7 @@ Do not write one entry per change. Leave out internal work, and group small fixe
 
 ## What happens when you run it?
 
-The three commands follow the same steps. You answer two questions, and the rest is automatic. They need [gh](https://cli.github.com), signed in with `gh auth login`.
+The three commands follow the same steps. You answer two questions, and the rest happens on GitHub: the command does not wait for it.
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 380}}}%%
@@ -80,9 +97,9 @@ flowchart TD
   Q1 -->|y| Q2(["You confirm.<br/>Commit, push, and publish if the tests pass?"])
   Q2 -->|N| X
   Q2 -->|y| E["Replaces UNRELEASED with today's date,<br/>sets the version, commits and pushes main"]
-  E --> T["Waits for the tests on GitHub"]
-  T -->|they fail| Y["Stops, nothing is published<br/>fix it and run the same command again"]
-  T -->|they pass| G["Pushes the tag 0.11.2"]
+  E --> T["GitHub Actions<br/>runs the tests"]
+  T -->|they fail| Y["Nothing is published"]
+  T -->|they pass| G["GitHub Actions<br/>pushes the tag 0.11.2"]
   G --> P["GitHub Actions<br/>publishes on PyPI"]
   G --> H["GitHub Actions<br/>creates the GitHub release<br/>with the changelog"]
   classDef main fill:#0b5d4d,stroke:#0b5d4d,color:#ffffff
@@ -95,7 +112,12 @@ flowchart TD
 
 Yellow is your decision, red stops, green is public.
 
-The second question is your last one: after a "y", passing tests are enough to publish. A version number can't be used twice on PyPI, so a mistake found later needs a new version.
+The second question is your last one: after a "y", passing tests are enough to publish. If they fail, GitHub sends you an email:
+
+- If a test failed at random, run the failed jobs again on GitHub. The version is published when they pass.
+- Otherwise, push the fix to `main`. The version is published once the tests of the fix pass.
+
+A version number can't be used twice on PyPI, so a mistake found later needs a new version.
 
 ## After each release
 

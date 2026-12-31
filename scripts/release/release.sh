@@ -6,18 +6,17 @@
 #
 # Run it on main. The next version is counted from the last tag, and the changelog must
 # have its section: "### v0.11.2 (UNRELEASED)". After you have reviewed it, this dates the
-# section, sets the version, commits on main and pushes. Once the tests have passed on
-# GitHub, it pushes the tag. The tag starts two workflows: pypi-publish.yml, and
-# release.yml, which creates the GitHub release.
+# section, sets the version, commits on main and pushes. The rest happens on GitHub: once
+# the tests have passed, release-tag.yml pushes the tag and starts the publication.
 #
-# If the tests fail or you stop it while it waits, nothing is published. Run the same
-# command again to continue.
+# If the tests fail, nothing is published. See "What happens when you run it?" in
+# RELEASING.md.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 source scripts/release/lib.sh
 
-TESTS_WORKFLOW="lshell-tests.yml"
+ACTIONS="https://github.com/ghantoos/lshell/actions"
 
 confirm() {
     local answer=""
@@ -25,24 +24,6 @@ confirm() {
     [[ "$answer" == "y" || "$answer" == "Y" ]]
 }
 
-wait_for_tests() {
-    local commit="$1" run="" conclusion
-    echo "Waiting for the tests on GitHub..."
-    for _ in {1..30}; do
-        run="$(gh run list --workflow "$TESTS_WORKFLOW" --commit "$commit" --event push \
-            --limit 1 --json databaseId --jq '.[].databaseId')"
-        [[ -z "$run" ]] || break
-        sleep "${RELEASE_POLL_SECONDS:-5}"
-    done
-    [[ -n "$run" ]] || die "The tests did not start on GitHub. Run this command again to continue."
-    gh run watch "$run" --interval 30 >/dev/null || true
-    conclusion="$(gh run view "$run" --json conclusion --jq .conclusion)"
-    [[ "$conclusion" == "success" ]] || die "The tests did not pass (${conclusion:-not finished}): $(gh run view "$run" --json url --jq .url)
-Nothing was published. If a test failed at random, run the failed jobs again on GitHub, then this command."
-}
-
-command -v gh >/dev/null || die "gh is not installed."
-gh auth status >/dev/null 2>&1 || die "gh is not signed in: run 'gh auth login'."
 [[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "Release from main."
 [[ -z "$(git status --porcelain | grep -v " $CHANGELOG\$")" ]] ||
     die "Commit or stash your work first (only $CHANGELOG may be uncommitted)."
@@ -83,15 +64,7 @@ else
         die "$version is already dated in $CHANGELOG: commit or undo your changes first."
     [[ "$(file_version)" == "$version" ]] || die "$VERSION_FILE does not say $version."
     echo "$version is already committed ($date)."
-    confirm "Publish it once the tests pass?" || die "Cancelled."
 fi
 
-commit="$(git rev-parse HEAD)"
-wait_for_tests "$commit"
-git tag -a "$version" -m "lshell $version" "$commit"
-git push --quiet origin "refs/tags/$version" || {
-    git tag -d "$version" >/dev/null
-    die "The tag was not pushed. Run this command again to continue."
-}
-echo "Tag $version is pushed. GitHub Actions now publishes it on PyPI and creates the release:"
-echo "$(gh repo view --json url --jq .url)/actions"
+echo "GitHub publishes $version once the tests pass, there is nothing to wait for here:"
+echo "$ACTIONS"

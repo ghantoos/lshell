@@ -1,0 +1,28 @@
+name: Long SSH End-to-End Tests
+
+# The same tests as for every pull request, on more systems, and the long ones.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ssh-e2e-long:
+    name: SSH (${{ matrix.system }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13"]
+
+    steps:
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+    - name: Run the tests
+      env:
+        E2E_LONG: "1"
+        E2E_BASE: ${{ matrix.system }}
+      run: ./scripts/test-ssh-e2e.sh

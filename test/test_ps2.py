@@ -137,11 +137,8 @@ class TestFunctions(unittest.TestCase):
         child.sendline('OK"')
         child.expect(PROMPT)
 
-        output = child.before.decode("utf-8").split("\n")[1].strip()
-        expected_output = "OKOK"
-        assert (
-            output == expected_output
-        ), f"Expected '{expected_output}', got '{output}'"
+        output = child.before.decode("utf-8")
+        assert "\r\nOK\r\nOK\r\n" in output, f"Got '{output}'"
 
         # Send an exit command to end the shell session
         self.do_exit(child)

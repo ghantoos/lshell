@@ -564,15 +564,6 @@ def cmd_bg_fg(job_type, job_id):
     if 0 < job_id <= len(BACKGROUND_JOBS):
         job = BACKGROUND_JOBS[job_id - 1]
         if _job_is_running(job):
-            if job_type == "fg":
-                return _resume_in_foreground(job)
-            # bg not supported at the moment
-            # elif job_type == "bg":
-            #     print(f"lshell: bg not supported")
-            #     return 1
-        else:
-            print(f"lshell: {job_type}: {job_id}: no such job")
-            return 1
-    else:
-        print(f"lshell: {job_type}: {job_id}: no such job")
-        return 1
+            return _resume_in_foreground(job)
+    print(f"lshell: {job_type}: {job_id}: no such job")
+    return 1

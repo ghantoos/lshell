@@ -1,7 +1,6 @@
 """This file contains all the variables used in lshell"""
 
 import sys
-import os
 
 __version__ = "1.0.0rc6"
 
@@ -12,13 +11,9 @@ required_config = ["allowed", "forbidden", "warning_counter"]
 # on *Linux sys.exec_prefix = '/usr' and default path must be in '/etc'
 # on *BSD sys.exec_prefix = '/usr/{pkg,local}/' and default path
 # is '/usr/{pkg,local}/etc'
-lshell_path = os.path.abspath(__file__).split("/lib/")[0]
 if sys.exec_prefix != "/usr":
     # for *BSD
     CONF_PREFIX = sys.exec_prefix
-elif lshell_path == "/home/ghantoos/.local":
-    # for *Linux user install
-    CONF_PREFIX = lshell_path
 else:
     # for *Linux system-wide install
     CONF_PREFIX = ""

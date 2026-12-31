@@ -12,3 +12,8 @@ PrintMotd no
 AcceptEnv LANG LC_*
 Subsystem sftp /usr/lib/openssh/sftp-server
 PidFile /var/run/sshd.pid
+
+# As the manual asks for accounts that only use SFTP
+Match User jchroot
+    ChrootDirectory /srv/jail
+    ForceCommand internal-sftp

@@ -1,0 +1,105 @@
+---
+# Prepare the accounts of test/ssh_journeys.py. It runs after ssh_e2e.yml, which installs
+# lshell, and gives the server the configuration that is shipped with it.
+- name: Create the key of the clients
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the key
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/journeys
+      args:
+        creates: /root/.ssh/journeys
+
+- name: Configure the accounts as the manual says
+  hosts: lshell_target
+  gather_facts: false
+  vars:
+    accounts: [jshell, jfiles, jgit, jsupport, jsftp, jchroot, jbackup, jdeploy, jreadonly]
+  tasks:
+    - name: Create the system group and the log directory
+      ansible.builtin.command: lshell setup-system
+      changed_when: false
+
+    - name: Create the accounts
+      ansible.builtin.user:
+        name: "{{ item }}"
+        password: "*"
+        groups: lshell
+        append: true
+        shell: /usr/local/bin/lshell
+      loop: "{{ accounts }}"
+
+    - name: Create the directories of the keys
+      ansible.builtin.file:
+        path: "/home/{{ item }}/.ssh"
+        state: directory
+        mode: "0755"
+      loop: "{{ accounts }}"
+
+    - name: Install the key
+      ansible.builtin.copy:
+        src: /root/.ssh/journeys.pub
+        dest: "/home/{{ item }}/.ssh/authorized_keys"
+        mode: "0644"
+      loop: "{{ accounts }}"
+
+    - name: Install the shipped configuration
+      ansible.builtin.copy:
+        src: ../../etc/lshell.conf
+        dest: /etc/lshell.conf
+        mode: "0644"
+
+    - name: Create the directory of the other configuration files
+      ansible.builtin.file:
+        path: /etc/lshell.d
+        state: directory
+        mode: "0755"
+
+    - name: Install the configuration of the accounts
+      ansible.builtin.copy:
+        src: ../templates/journeys.conf
+        dest: /etc/lshell.d/journeys.conf
+        mode: "0644"
+
+    - name: Create the configuration of the harden-init profiles
+      ansible.builtin.shell: |
+        rm -f /etc/lshell.d/{{ item.user }}.conf
+        lshell harden-init --profile {{ item.profile }} --user {{ item.user }} \
+          --output /etc/lshell.d/{{ item.user }}.conf
+        chmod 644 /etc/lshell.d/{{ item.user }}.conf
+      changed_when: false
+      loop:
+        - { user: jsftp, profile: sftp-only }
+        - { user: jchroot, profile: sftp-only }
+        - { user: jbackup, profile: rsync-backup }
+        - { user: jdeploy, profile: deploy-minimal }
+        - { user: jreadonly, profile: readonly-support }
+
+    # The permissions of the private files let the users read them: only lshell refuses.
+    - name: Create the files of the server
+      ansible.builtin.shell: |
+        set -e
+        rm -rf /srv/data /srv/git /srv/private /srv/jail /var/log/app
+        mkdir -p /srv/data /srv/git /srv/private /srv/jail/upload /var/log/app
+        echo KEY=PRIVATE > /srv/private/file.txt
+        git init -q --bare /srv/git/project.git
+        git init -q --bare /srv/private/other.git
+        chown jfiles /srv/data
+        chown -R jgit /srv/git/project.git /srv/private/other.git
+        chown jchroot /srv/jail/upload
+        # As the manual asks: this user cannot write to ~/.gitconfig
+        chown root: /home/jgit
+        chmod 755 /home/jgit
+
+        printf 'GET /index 200\nGET /missing 404\n' > /var/log/app/access.log
+        echo 'old line' | gzip > /var/log/app/access.log.1.gz
+        echo 'error only for root' > /var/log/app/error.log
+        chmod 600 /var/log/app/error.log
+        echo ROOT-PRIVATE > /root/private.txt
+        echo 'jsupport ALL=(root) NOPASSWD: ALL' > /etc/sudoers.d/jsupport
+        chmod 440 /etc/sudoers.d/jsupport
+
+        echo 'level: info' > /home/jreadonly/app.yaml
+        echo PRIVATE > /home/jreadonly/app.db
+      changed_when: false

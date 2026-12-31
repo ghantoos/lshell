@@ -3,8 +3,8 @@ FROM python:3.12-slim
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssh-client sshpass \
-    && pip install --no-cache-dir ansible \
+    && apt-get install -y --no-install-recommends openssh-client sshpass git rsync \
+    && pip install --no-cache-dir ansible pytest pexpect \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

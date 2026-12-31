@@ -25,4 +25,6 @@ services:
       lshell-ssh-target:
         condition: service_healthy
     command: >
-      bash -lc "ansible-playbook -i ansible/inventory.ini ansible/playbooks/ssh_e2e.yml"
+      bash -lc "ansible-playbook -i ansible/inventory.ini ansible/playbooks/ssh_e2e.yml
+      && ansible-playbook -i ansible/inventory.ini ansible/playbooks/ssh_journeys.yml
+      && python3 -B -m pytest -v test/ssh_journeys.py"

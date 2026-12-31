@@ -34,6 +34,7 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "GIT_SSH_COMMAND",
         "GLOBIGNORE",
         "IFS",
+        "INPUTRC",
         "PATH",
         "PS4",
         "JAVA_TOOL_OPTIONS",
@@ -98,6 +99,16 @@ class TestEnvironmentOfSessions(LshellTestCase):
                     output = self.run_lshell(f"{line}\nenv", config=config).stdout
                     self.assertNotRegex(output, names)
                     self.assertIn("HOME=", output)
+
+    def test_readline_settings_of_the_user(self):
+        """Only the settings of the system are read: they can name other files."""
+        included = self.write("included", "NAME=value\n")
+        self.write(".inputrc", f"$include {included}\n")
+        for variables_of_login in ({}, {"INPUTRC": included}):
+            with self.subTest(environment=variables_of_login):
+                output = self.run_lshell("echo hi", env=variables_of_login).stdout
+                self.assertIn("hi", output)
+                self.assertNotIn("NAME=value", output)
 
     def test_message_appears_once(self):
         """The refusal is one line on the terminal, whatever the log level is."""

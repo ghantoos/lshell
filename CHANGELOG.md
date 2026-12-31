@@ -30,6 +30,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Lists:** a comment before `+ [...]` or `- [...]` is refused, because the list after it applied anyway.
 - **`allowed_file_extensions`:** it also applies to words such as `if=FILE`.
 - **Names with a space:** in `allowed`, write `'"/opt/my tool"'`.
+- **Line editing:** the settings come from `/etc/inputrc`. The `~/.inputrc` of users is no longer read.
 - **Output:** `help` and `policy-show --json` have a new format.
 - **Python:** 3.10 or newer is required.
 

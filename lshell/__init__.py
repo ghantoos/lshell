@@ -17,3 +17,11 @@
 #
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+"""lshell, a restricted login shell."""
+
+import os
+
+# Readline reads its settings when it is loaded. Those of the user can name any file, and
+# readline shows the lines that it does not understand: only use those of the system.
+os.environ["INPUTRC"] = "/etc/inputrc"

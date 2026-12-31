@@ -299,7 +299,8 @@ def _command_exists(executable):
         return False
 
     if "/" in executable:
-        return os.path.isfile(executable) and os.access(executable, os.X_OK)
+        path = os.path.expanduser(executable)
+        return os.path.isfile(path) and os.access(path, os.X_OK)
 
     return shutil.which(executable) is not None
 
@@ -640,7 +641,9 @@ def _program_stages(cmd, conf, exec_env, trusted_protocol):
         stage_env.update(stage.assignments)
         if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
             stage_env.pop("LD_PRELOAD", None)
-        stage_specs.append({"argv": stage.argv, "env": stage_env})
+        # allowed can have ~/NAME: only the start of the program needs the real path.
+        argv = [os.path.expanduser(stage.argv[0])] + stage.argv[1:]
+        stage_specs.append({"argv": argv, "env": stage_env})
     return stage_specs, None
 
 

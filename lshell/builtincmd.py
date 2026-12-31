@@ -374,13 +374,10 @@ def cmd_cd(directory, conf):
             )
             return 126, conf
 
-        # store current directory in oldpwd variable
-        conf["oldpwd"] = os.getcwd()
-        os.environ["OLDPWD"] = conf["oldpwd"]
-
-        # change directory
+        previous = os.getcwd()
         try:
             os.chdir(target)
+            conf["oldpwd"] = os.environ["OLDPWD"] = previous
             conf["promptprint"] = utils.updateprompt(os.getcwd(), conf)
         except OSError as excp:
             sys.stderr.write(f"lshell: {directory}: {excp.strerror}\n")

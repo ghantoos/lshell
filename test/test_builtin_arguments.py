@@ -88,6 +88,12 @@ class TestCd(LshellTestCase):
                 output = self.run_lshell(f"{commands}\necho $?").stdout
                 self.assertIn(f"P:~/sub$ P:~$ {self.home}/sub\nP:~/sub$ 0\n", output)
 
+    def test_previous_directory_after_a_mistake(self):
+        """A directory that cannot be opened does not become the previous one."""
+        os.mkdir(os.path.join(self.home, "sub"))
+        output = self.run_lshell("cd sub\ncd missing\ncd -").stdout
+        self.assertTrue(output.rstrip().endswith("P:~$"), output)
+
     def test_path_policy(self):
         """The directory is checked."""
         output = self.run_lshell("cd -- /etc\ncd --  /\necho reached").stdout

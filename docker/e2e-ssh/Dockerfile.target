@@ -1,17 +1,40 @@
-FROM ubuntu:24.04
+ARG BASE=ubuntu:24.04
+FROM ${BASE}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# The second list has what users run in a session.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         openssh-server \
         python3 \
         python3-pip \
         sudo \
-        git \
-        rsync \
         ca-certificates \
+    && apt-get install -y --no-install-recommends \
+        bc \
+        bsdextrautils \
+        bzip2 \
+        file \
+        git \
+        htop \
+        jq \
+        less \
+        nano \
+        openssh-client \
+        procps \
+        psmisc \
+        rsync \
+        sqlite3 \
+        tree \
+        unzip \
+        vim \
+        xz-utils \
+        zip \
     && rm -rf /var/lib/apt/lists/*
+
+# pip 22 of Ubuntu 22.04 cannot build a package that is described in pyproject.toml.
+RUN ! pip3 --version | grep -q '^pip 22\.0' || pip3 install --no-cache-dir --upgrade pip
 
 RUN mkdir -p /var/run/sshd /root/.ssh \
     && chmod 700 /root/.ssh \

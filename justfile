@@ -242,6 +242,10 @@ test-fedora-pypi-pre:
 test-ssh-e2e: require-docker
     ./scripts/test-ssh-e2e.sh "{{e2e_compose}}"
 
+# Same, with the long tests, on several systems, e.g. `just test-ssh-e2e-long debian:12`
+test-ssh-e2e-long +systems='ubuntu:24.04 ubuntu:22.04 debian:12 debian:13': require-docker
+    for system in {{systems}}; do E2E_LONG=1 E2E_BASE=$system ./scripts/test-ssh-e2e.sh "{{e2e_compose}}" || exit 1; done
+
 # Update config coverage manifest (supported keys + test fingerprint)
 test-manifest-update:
     python3 scripts/update_config_coverage_manifest.py --write

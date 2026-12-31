@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Atheris fuzz target for parser/policy security primitives."""
 
+import fnmatch
 import sys
 import tempfile
+import types
 
 try:
     import atheris
@@ -39,6 +41,16 @@ class _NullLog:
 
 
 _FUZZ_TMP = tempfile.mkdtemp(prefix="lshell-fuzz-")
+_FILES = ("/", "/etc", "/etc/passwd", "/tmp", "/usr/bin/ls", _FUZZ_TMP)
+
+
+def _match_files(pattern, **_options):
+    """Expand wildcards with a fixed list: with the real files, /** reads the whole disk."""
+    return (name for name in _FILES if fnmatch.fnmatchcase(name, pattern))
+
+
+sec.glob = types.SimpleNamespace(iglob=_match_files)
+
 _FUZZ_PARSER = lshell_parser.LshellParser()
 
 

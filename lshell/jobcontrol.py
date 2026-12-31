@@ -68,11 +68,13 @@ class ForegroundTerminal:
         """Put lshell in the foreground, with a usable terminal.
 
         A program that ended by itself keeps its changes, as stty needs. One that was
-        stopped or killed had no chance to undo them.
+        stopped or killed had no chance to undo them. sudo and su hide what is typed for a
+        password, and a pager that starts meanwhile keeps it hidden when it ends.
         """
         _give_terminal(self.shell_group)
         returncode = getattr(job, "returncode", None)
-        if self.modes and (stopped or returncode is None or returncode < 0):
+        unfinished = stopped or returncode is None or returncode < 0
+        if self.modes and (unfinished or getattr(job, "lshell_asks_password", False)):
             with contextlib.suppress(termios.error):
                 termios.tcsetattr(_TERMINAL_FD, termios.TCSADRAIN, self.modes)
         if not stopped and returncode in (-signal.SIGINT, -signal.SIGQUIT):

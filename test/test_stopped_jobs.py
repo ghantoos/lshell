@@ -92,5 +92,25 @@ class TestStoppedJobLimits(LshellTestCase):
             child.expect_exact(PROMPT)
 
 
+class TestHiddenInput(LshellTestCase):
+    """A program can end while the terminal hides what is typed."""
+
+    def test_after_sudo(self):
+        """sudo hides the password, and a pager can restore this state after sudo."""
+        self.write("bin/sudo", "#!/bin/sh\nstty -echo\n", mode=0o755)
+        config = self.config(
+            allowed="['echo', 'sudo']",
+            sudo_commands="['ls']",
+            allowed_shell_escape="['sudo']",
+            env_path=f"'{self.home}/bin'",
+        )
+        child = self.spawn_lshell(config=config)
+        child.sendline("sudo ls | sudo ls")
+        child.expect_exact(PROMPT)
+        child.sendline("echo sho''wn")
+        child.expect_exact("echo sho''wn")
+        child.expect_exact("shown")
+
+
 if __name__ == "__main__":
     unittest.main()

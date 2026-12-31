@@ -764,7 +764,8 @@ def exec_cmd(
 
     # sudo and su need the terminal to ask for a password, in any stage. Bash never
     # runs them.
-    if not background and any(stage["argv"][0] in ("sudo", "su") for stage in stage_specs):
+    asks_password = any(stage["argv"][0] in ("sudo", "su") for stage in stage_specs)
+    if not background and asks_password:
         detached_session = False
 
     class CtrlZException(Exception):
@@ -906,6 +907,7 @@ def exec_cmd(
         deadline = monotonic() + command_timeout if command_timeout > 0 else None
         proc = pipeline_processes[-1]
         proc.lshell_cmd = cmd
+        proc.lshell_asks_password = asks_password
         proc.lshell_pipeline = tuple(pipeline_processes)
         proc.lshell_timeout_timer = None
         proc.lshell_detached = detached_session and os.name == "posix"

@@ -10,10 +10,12 @@ import os
 import re
 import subprocess
 import unittest
+from unittest.mock import patch
 
 from test.support import LSHELL, TOPDIR, LshellTestCase
 
 from lshell import variables
+from lshell.config import diagnostics
 from lshell.config import schema
 
 TYPED_KEYS = {
@@ -283,6 +285,30 @@ class TestUnknownOptions(LshellTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr.count("lshell: warning: unknown option"), 3)
         self.assertEqual(len(json.loads(result.stdout)["resolution"]["warnings"]), 3)
+
+    def test_policy_show_checks_the_noexec_library(self):
+        """Without it, allowed commands can start other programs."""
+        warning = "sudo_noexec.so not found"
+        for libraries, options, expected in (
+            (["/nonexistent"], {}, [warning]),
+            ([TOPDIR], {}, []),
+            (["/nonexistent"], {"path_noexec": "''"}, []),
+            ([TOPDIR], {"path_noexec": "/none.so"}, ["path_noexec: /none.so does not exist"]),
+        ):
+            for section in ("[global]", "[default]") if options else ("[default]",):
+                with self.subTest(libraries=libraries, options=options, section=section):
+                    line = "".join(f"{key} : {value}" for key, value in options.items())
+                    config = (
+                        self.config(global_options=line)
+                        if section == "[global]"
+                        else self.config(line)
+                    )
+                    with patch("lshell.variables.NOEXEC_LIBRARIES", libraries):
+                        result = diagnostics.resolve_policy(config, "nobody", [])
+                    found = result["warnings"]
+                    self.assertEqual(len(found), len(expected), found)
+                    for text, start in zip(found, expected):
+                        self.assertTrue(text.startswith(start), text)
 
     def test_policy_show_finds_the_mistakes_of_a_session(self):
         """Both build the policy in the same way."""

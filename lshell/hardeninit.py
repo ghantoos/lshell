@@ -8,6 +8,7 @@ import sys
 from datetime import datetime, timezone
 
 from lshell import variables
+from lshell.config import policy
 from lshell.config import schema as configschema
 
 
@@ -543,13 +544,9 @@ def _validate_target_names(label, values):
 
 
 def _warn_missing_noexec():
-    if not any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES):
-        print(
-            "lshell harden-init: warning: sudo_noexec.so not found on this system. "
-            "Without it, allowed commands can start other programs. "
-            "Install sudo, or set path_noexec.",
-            file=sys.stderr,
-        )
+    warning = policy.missing_noexec_warning()
+    if warning:
+        print(f"lshell harden-init: warning: {warning}", file=sys.stderr)
 
 
 def main(argv=None):

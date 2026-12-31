@@ -8,6 +8,7 @@ import os
 
 from lshell import builtincmd
 from lshell import containment
+from lshell import variables
 from lshell.config import resolve
 from lshell.config import schema
 
@@ -44,6 +45,16 @@ DEFAULTS = {
 }
 # The commands that WinSCP needs in its SCP mode.
 WINSCP_COMMANDS = ["scp", "env", "pwd", "groups", "unset", "unalias"]
+
+
+def missing_noexec_warning():
+    """Return the warning for a system without the noexec library, or None."""
+    if any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES):
+        return None
+    return (
+        "sudo_noexec.so not found on this system. Without it, allowed commands can start "
+        "other programs. Install sudo, or set path_noexec."
+    )
 
 
 def build(conf_raw, username, home, parse_value, warn):

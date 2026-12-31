@@ -116,6 +116,19 @@ def _enter_home(policy):
     return None
 
 
+def _noexec_warning(parser, conf_raw):
+    """Return a warning when a session would not find the noexec library, or None."""
+    # As in a session, the value of [global] is the one that applies.
+    raw = parser.get("global", "path_noexec", fallback=conf_raw.get("path_noexec"))
+    if raw is None:
+        return policy_builder.missing_noexec_warning()
+    path = _safe_eval(raw, "path_noexec")
+    # An empty value turns the protection off.
+    if path and not os.path.exists(path):
+        return f"path_noexec: {path} does not exist, so sessions do not start"
+    return None
+
+
 def resolve_policy(configfile, username, groups):
     """Resolve effective policy and detailed merge trace for policy-show mode."""
     parser = configparser.ConfigParser(interpolation=None)
@@ -172,6 +185,7 @@ def resolve_policy(configfile, username, groups):
     ]
     if include_dir and not include_files:
         warnings.append(resolve.no_included_file(include_dir))
+    warnings.append(_noexec_warning(parser, conf_raw))
     home = _user_home(username)
     if not home:
         home = f"/home/{username}"

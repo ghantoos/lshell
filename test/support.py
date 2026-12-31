@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 import pexpect
 
@@ -30,6 +31,11 @@ class LshellTestCase(unittest.TestCase):
         self.tempdir = os.path.realpath(tempdir.name)
         self.home = os.path.join(self.tempdir, "home")
         os.mkdir(self.home)
+        # Reading a configuration also applies its env_vars, and enters the home.
+        self.addCleanup(os.chdir, os.getcwd())
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def write(self, name, content="", mode=0o644):
         """Create a file, relative to the home directory, and return its path."""
@@ -40,13 +46,17 @@ class LshellTestCase(unittest.TestCase):
         os.chmod(path, mode)
         return path
 
+    def home_options(self):
+        """Return the options that replace the home of the account, also for "~"."""
+        return {"home_path": self.home, "env_vars": {"HOME": self.home}}
+
     def config(self, extra="", global_options="", **options):
         """Write a configuration file and return its path.
 
         Keyword arguments replace the default options; None removes one.
         extra is added as it is, for further sections.
         """
-        values = {**DEFAULT_OPTIONS, **options}
+        values = {**DEFAULT_OPTIONS, **self.home_options(), **options}
         lines = ["[global]", f"logpath : {self.tempdir}", "loglevel : 4"]
         lines += textwrap.dedent(global_options).splitlines()
         lines.append("[default]")

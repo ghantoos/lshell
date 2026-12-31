@@ -332,7 +332,9 @@ class CheckConfig:
         else:
             logfilename = getuser()
 
-        log_directory = os.path.join(self.conf["start_directory"], self.conf["logpath"])
+        log_directory = os.path.join(
+            self.conf["start_directory"], self.conf.get("logpath", variables.LOG_DIRECTORY)
+        )
 
         if self.conf["loglevel"] > 0:
             try:
@@ -588,7 +590,14 @@ class CheckConfig:
         if os.path.isdir(self.conf["home_path"]):
             # change dir to home when initially loading the configuration
             if self.refresh is None:
-                os.chdir(self.conf["home_path"])
+                try:
+                    os.chdir(self.conf["home_path"])
+                except OSError as exception:
+                    self.log.critical(
+                        f'lshell: home directory "{self.conf["home_path"]}": '
+                        f"{exception.strerror}"
+                    )
+                    sys.exit(1)
             # if reloading the configuration, do not change directory
             else:
                 pass

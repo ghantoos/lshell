@@ -89,7 +89,7 @@ class TestPolicyShowParity(LshellTestCase):
 
     def test_home_of_the_target_user(self):
         """It is the one of --user, not of the administrator who runs the command."""
-        config = self.config(home_path=None)
+        config = self.config(home_path=None, env_vars=None)
         entry = pwd.getpwnam("root" if os.geteuid() else "nobody")
 
         def check(user, line):

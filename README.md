@@ -18,6 +18,8 @@ Install from PyPI:
 pip install limited-shell
 ```
 
+`lshell --help` shows which configuration file lshell reads. If this file does not exist, copy the one that `pip` installed, usually `/usr/local/etc/lshell.conf`.
+
 Upgrading with `pip` replaces the `lshell.conf` that it installed, usually `/usr/local/etc/lshell.conf`, including your changes. `lshell --help` shows which file lshell reads: if it is this one, make a copy before you upgrade.
 
 Upgrading from 0.11 changes how commands run: read "Breaking changes" and "Before upgrading" in [CHANGELOG.md](CHANGELOG.md) first. `lshell policy-show` checks a configuration without starting a session.

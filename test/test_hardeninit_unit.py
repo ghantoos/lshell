@@ -34,6 +34,11 @@ class TestHardenInit(unittest.TestCase):
         profile = hardeninit.get_profile("deploy-minimal")
         self.assertNotIn("git", profile["default"]["allowed"])
 
+    def test_deploy_minimal_accepts_directories(self):
+        """The names of directories have no extension."""
+        profile = hardeninit.get_profile("deploy-minimal")
+        self.assertIn("<none>", profile["default"]["allowed_file_extensions"])
+
     def test_comment_of_path_mentions_sftp(self):
         """The path rules are not the ones of SFTP."""
         rendered = hardeninit.render_profile("sftp-only", hardeninit.get_profile("sftp-only"))
@@ -159,6 +164,41 @@ class TestHardenInit(unittest.TestCase):
         write_output.assert_called_once()
         output_path = write_output.call_args[0][0]
         self.assertEqual(output_path, "/etc/lshell.d/sftp-only.conf")
+
+    def test_options_of_the_default_section(self):
+        """The sections of users and groups inherit what the profile does not set."""
+        cases = (
+            (
+                "allowed_cmd_path : ['/opt/bin']\nwinscp : 1",
+                ["--user", "a"],
+                "allowed_cmd_path, winscp",
+            ),
+            ("path_noexec : ''", ["--group", "a"], "path_noexec"),
+            ("runtime_executor : bash_compat", ["--user", "a"], "runtime_executor"),
+            ("allowed_cmd_path : ['/opt/bin']", [], None),
+            ("runtime_executor : shellless\nwinscp : 0\nallowed : ['ls']", ["--user", "a"], None),
+        )
+        for included in (False, True):
+            for options, arguments, expected in cases:
+                with self.subTest(
+                    options=options, included=included
+                ), tempfile.TemporaryDirectory() as directory:
+                    main = os.path.join(directory, "lshell.conf")
+                    other = os.path.join(directory, "other") if included else main
+                    with open(main, "w", encoding="utf-8") as handle:
+                        handle.write(f"[global]\ninclude_dir : {directory}/oth*\n")
+                    with open(other, "a", encoding="utf-8") as handle:
+                        handle.write(f"[default]\n{options}\n")
+                    stderr = io.StringIO()
+                    with patch("lshell.variables.configfile", main), contextlib.redirect_stderr(
+                        stderr
+                    ), contextlib.redirect_stdout(io.StringIO()):
+                        code = hardeninit.main(["--profile", "sftp-only", "--stdout", *arguments])
+                    self.assertEqual(code, 0)
+                    if expected:
+                        self.assertIn(f"sets {expected}, which", stderr.getvalue())
+                    else:
+                        self.assertNotIn("[default]", stderr.getvalue())
 
     def test_main_rejects_invalid_group_name(self):
         """Invalid section target names are rejected with clear errors."""

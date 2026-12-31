@@ -10,10 +10,13 @@ import os
 import re
 import subprocess
 import unittest
+from unittest.mock import patch
 
 from test.support import LSHELL, TOPDIR, LshellTestCase
 
 from lshell import variables
+from lshell.config import diagnostics
+from lshell.config import policy
 from lshell.config import schema
 
 TYPED_KEYS = {
@@ -122,6 +125,38 @@ class TestSessions(LshellTestCase):
         output = self.run_lshell("true\nhelp", config=config).stdout
         self.assertIn("unknown syntax: true", output)
         self.assertIn("lshow", output)
+
+    def test_comment_before_a_list_to_add(self):
+        """What looks like a comment does not extend the policy."""
+        for key, value, following in (
+            ("allowed", "['echo'] # + ['true']", "+ ['true']"),
+            ("allowed", "['echo', 'true'] # - ['true']", "- ['true']"),
+            ("path", "['/tmp'] #+['/etc']", "+['/etc']"),
+        ):
+            with self.subTest(value=value):
+                config = self.config(**{key: value})
+                error = f"'{key}' has a comment before {following}"
+                self.assertEqual(self.error(config), f"lshell: config: {error}")
+                shown = subprocess.run(
+                    [LSHELL, "policy-show", "--config", config],
+                    capture_output=True,
+                    text=True,
+                    env=self.environment(),
+                    check=False,
+                )
+                self.assertEqual((shown.returncode, shown.stderr), (1, f"lshell: {error}\n"))
+
+    def test_other_comments_in_a_list(self):
+        """They have no effect."""
+        for value in (
+            "['echo'] # + the rest",
+            "['echo', # text\n  'true'] + ['cat']",
+            "['echo'] # text\n  + ['cat']",
+            "['#', 'echo'] + ['cat']",
+        ):
+            with self.subTest(value=value):
+                config = self.config(allowed=value)
+                self.assertIn("$ reached\n", self.run_lshell("echo reached", config=config).stdout)
 
     def test_empty_value_can_be_extended(self):
         """+[...] in a later section adds to the empty list."""
@@ -252,6 +287,30 @@ class TestUnknownOptions(LshellTestCase):
         self.assertEqual(result.stderr.count("lshell: warning: unknown option"), 3)
         self.assertEqual(len(json.loads(result.stdout)["resolution"]["warnings"]), 3)
 
+    def test_policy_show_checks_the_noexec_library(self):
+        """Without it, allowed commands can start other programs."""
+        warning = "sudo_noexec.so not found"
+        for libraries, options, expected in (
+            (["/nonexistent"], {}, [warning]),
+            ([TOPDIR], {}, []),
+            (["/nonexistent"], {"path_noexec": "''"}, []),
+            ([TOPDIR], {"path_noexec": "/none.so"}, ["path_noexec: /none.so does not exist"]),
+        ):
+            for section in ("[global]", "[default]") if options else ("[default]",):
+                with self.subTest(libraries=libraries, options=options, section=section):
+                    line = "".join(f"{key} : {value}" for key, value in options.items())
+                    config = (
+                        self.config(global_options=line)
+                        if section == "[global]"
+                        else self.config(line)
+                    )
+                    with patch("lshell.variables.NOEXEC_LIBRARIES", libraries):
+                        result = diagnostics.resolve_policy(config, "nobody", [])
+                    found = result["warnings"]
+                    self.assertEqual(len(found), len(expected), found)
+                    for text, start in zip(found, expected):
+                        self.assertTrue(text.startswith(start), text)
+
     def test_policy_show_finds_the_mistakes_of_a_session(self):
         """Both build the policy in the same way."""
         for options in ({"prompt_short": "7"}, {"max_processes": "-1"}):
@@ -269,11 +328,35 @@ class TestUnknownOptions(LshellTestCase):
                 message = result.stderr.strip().removeprefix("lshell: ")
                 self.assertIn(message, self.run_lshell("true", config=config).stdout)
 
-    def test_session_without_a_home(self):
-        """The home is part of the allowed paths, so it must be known."""
-        output = self.run_lshell("echo reached", env={"HOME": ""}).stdout
-        self.assertNotIn("reached", output)
-        self.assertIn("no home directory", output)
+    def test_account_without_a_home(self):
+        """An empty name would be the current directory."""
+        conf = {"allowed": "['ls']"}
+        with self.assertRaisesRegex(ValueError, "no home directory"):
+            policy.build(conf, "user", "", schema.parse_config_value, print)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can enter every directory")
+    def test_home_that_cannot_be_entered(self):
+        """The message names the directory."""
+        closed = self.write("closed/file")[: -len("/file")]
+        os.chmod(closed, 0)
+        self.addCleanup(os.chmod, closed, 0o700)
+        result = self.run_lshell("echo no", config=self.config(home_path=closed))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stdout, f'lshell: home directory "{closed}": Permission denied\n'
+        )
+
+    def test_logpath_has_a_default(self):
+        """A session starts without this option."""
+        config = self.config()
+        with open(config, encoding="utf-8") as handle:
+            lines = [line for line in handle if not line.startswith("logpath")]
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.writelines(lines)
+        result = self.run_lshell("echo hi", config=config)
+        self.assertIn("hi", result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
+        self.assertEqual(result.returncode, 0)
 
     def test_known_options(self):
         """Every option of the command line and of the sample file is known."""

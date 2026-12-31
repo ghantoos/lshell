@@ -8,6 +8,7 @@ import os
 
 from lshell import builtincmd
 from lshell import containment
+from lshell import variables
 from lshell.config import resolve
 from lshell.config import schema
 
@@ -46,6 +47,16 @@ DEFAULTS = {
 WINSCP_COMMANDS = ["scp", "env", "pwd", "groups", "unset", "unalias"]
 
 
+def missing_noexec_warning():
+    """Return the warning for a system without the noexec library, or None."""
+    if any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES):
+        return None
+    return (
+        "sudo_noexec.so not found on this system. Without it, allowed commands can start "
+        "other programs. Install sudo, or set path_noexec."
+    )
+
+
 def build(conf_raw, username, home, parse_value, warn):
     """Return the policy of a user, or raise ValueError for a mistake.
 
@@ -69,7 +80,7 @@ def build(conf_raw, username, home, parse_value, warn):
         home = os.path.normpath(home)
     if not home:
         # An empty name is the current directory, and the user can use the home.
-        raise ValueError("no home directory: the HOME environment variable is not set")
+        raise ValueError("no home directory: the account has none, and home_path is not set")
     policy["home_path"] = home
 
     policy["path"] = [[], []]

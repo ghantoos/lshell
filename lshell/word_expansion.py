@@ -21,6 +21,8 @@ from lshell import transfer
 _VARIABLE_NAME_RE = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*)?")
 _WHITESPACE = lexer.WHITESPACE
 _NO_FANOUT_COMMANDS = {"sudo", "su"}
+# What git clients start over SSH. They only send the path of a repository.
+_GIT_SERVER_COMMANDS = {"git-receive-pack", "git-upload-archive", "git-upload-pack"}
 
 # Internal markers. NUL cannot appear in argv or in environment values, and
 # U+FDD0 is a Unicode noncharacter.
@@ -353,9 +355,11 @@ def expand_stage(stage_text):
 def path_violation(paths, conf):
     """Check literal paths, returning (message type, item) or None."""
     for path in paths:
-        resolved = os.path.realpath(path)
-        if not sec.path_allowed(resolved, conf):
-            return "path", sec._format_path_for_message(resolved)
+        # Programs such as git replace a "~" at the start by themselves, even a quoted one.
+        for name in dict.fromkeys((path, os.path.expanduser(path))):
+            resolved = os.path.realpath(name)
+            if not sec.path_allowed(resolved, conf):
+                return "path", sec._format_path_for_message(resolved)
     return None
 
 
@@ -378,9 +382,16 @@ def path_roots(conf):
 
 
 def hidden_arguments_violation(argv):
-    """Refuse arguments that nobody can check, returning (message type, item) or None."""
+    """Refuse arguments that no transfer client sends, returning (message type, item) or None.
+
+    rsync can read others from its input, and an option of git can start other programs.
+    """
     if transfer.hides_rsync_arguments(argv):
         return "path", "rsync arguments read from its input"
+    if argv and os.path.basename(argv[0]) in _GIT_SERVER_COMMANDS:
+        option = next((word for word in argv[1:] if word.startswith("-")), None)
+        if option:
+            return "git option", option
     return None
 
 

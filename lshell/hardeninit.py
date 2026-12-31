@@ -8,6 +8,8 @@ import sys
 from datetime import datetime, timezone
 
 from lshell import variables
+from lshell.config import policy
+from lshell.config import resolve
 from lshell.config import schema as configschema
 
 
@@ -143,7 +145,7 @@ PROFILE_DEFINITIONS = {
             "sftp": 0,
             "overssh": ["rsync", "scp"],
             "sudo_commands": [],
-            "allowed_file_extensions": [".log", ".txt", ".yml", ".yaml"],
+            "allowed_file_extensions": ["<none>", ".log", ".txt", ".yml", ".yaml"],
             "path": [],
             "umask": "0027",
         },
@@ -182,6 +184,16 @@ PROFILE_DEFINITIONS = {
             "allowed_file_extensions helps prevent access to unexpected file types.",
         ],
     },
+}
+
+# Options that no profile sets, and the values that give users more than the profile does.
+INHERITED_OPTIONS = {
+    "allowed_cmd_path": bool,
+    "env_path": bool,
+    "home_path": bool,
+    "path_noexec": lambda value: value == "",
+    "runtime_executor": lambda value: value != configschema.RUNTIME_EXECUTOR_SHELLLESS,
+    "winscp": bool,
 }
 
 FIELD_COMMENTS = {
@@ -471,6 +483,7 @@ def _run_wizard():
         return 1
 
     target_sections = [f"grp:{item}" for item in groups] + [f"user:{item}" for item in users]
+    _warn_inherited_options(target_sections)
     ok, details = run_sanity_checks(rendered, target_sections)
     _print_sanity_checks(details, ok)
     if not ok:
@@ -543,13 +556,43 @@ def _validate_target_names(label, values):
 
 
 def _warn_missing_noexec():
-    if not any(os.path.exists(path) for path in variables.NOEXEC_LIBRARIES):
-        print(
-            "lshell harden-init: warning: sudo_noexec.so not found on this system. "
-            "Without it, allowed commands can start other programs. "
-            "Install sudo, or set path_noexec.",
-            file=sys.stderr,
+    warning = policy.missing_noexec_warning()
+    if warning:
+        print(f"lshell harden-init: warning: {warning}", file=sys.stderr)
+
+
+def _inherited_options(configfile):
+    """Return the options of [default] that extend what a profile gives."""
+    parser = configparser.ConfigParser(interpolation=None)
+    resolve.read_files(parser, configfile)
+    include_dir = parser.get("global", "include_dir", fallback="")
+    resolve.read_files(parser, resolve.include_files(include_dir))
+    names = []
+    for name, extends in INHERITED_OPTIONS.items():
+        if parser.has_option("default", name):
+            value = configschema.parse_config_value(parser.get("default", name), name)
+            if extends(value):
+                names.append(name)
+    return names
+
+
+def _warn_inherited_options(targets):
+    """Tell which options of [default] still apply to the users of these sections."""
+    configfile = variables.configfile
+    if not targets or not os.path.exists(configfile):
+        return
+    try:
+        names = _inherited_options(configfile)
+    except (OSError, ValueError) as exception:
+        warning = f"cannot check the [default] section: {exception}"
+    else:
+        if not names:
+            return
+        warning = (
+            f"[default] in {configfile} sets {', '.join(names)}, which the profile does "
+            "not replace. Set them in the new section too if they give too much."
         )
+    print(f"lshell harden-init: warning: {warning}", file=sys.stderr)
 
 
 def main(argv=None):
@@ -597,6 +640,7 @@ def main(argv=None):
     target_sections = [f"grp:{item}" for item in args.group] + [
         f"user:{item}" for item in args.user
     ]
+    _warn_inherited_options(target_sections)
     ok, details = run_sanity_checks(rendered, target_sections)
     if args.dry_run:
         print(rendered.rstrip())

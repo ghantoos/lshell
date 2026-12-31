@@ -9,11 +9,13 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Commands:** they run without bash by default. `runtime_executor : bash_compat` brings bash back, but is less strict.
 - **`lshow`:** users can see their policy, and check whether a command is allowed. It replaces `policy-show`, `policy-path`, `policy-sudo`, `lpath` and `lsudo` in sessions.
 - **Built-in commands:** `disabled_builtins` turns off the ones you do not want, and `help COMMAND` describes them.
-- **Configuration:** each mistake gives one clear line, unknown options are reported, and open sessions keep their policy meanwhile.
+- **Configuration:** each mistake gives one clear line, unknown options are reported, and open sessions keep their policy meanwhile. `policy-show` also warns when the noexec library is missing.
 - **Terminal:** password prompts, Ctrl+C, completion, quotes and pipes after `sudo` work as expected. Thank you @yaserdashti for reporting the last one (#287).
 - **Scripts:** `.lsh` scripts accept arguments, and commands on several lines.
-- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented.
+- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented. With `max_sessions_per_user`, a user can no longer keep another from logging in.
 - **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
+- **Git over SSH:** `git-upload-pack` and `git-receive-pack` only accept the path of a repository, which is what git clients send. `path` also applies when it starts with `~`.
+- **`harden-init`:** the `deploy-minimal` profile accepts names without an extension, such as directories. Existing configurations are not modified: add `'<none>'` to `allowed_file_extensions`. `--user` and `--group` warn about options of `[default]` that still apply.
 
 **Breaking changes**
 
@@ -23,8 +25,12 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Exit status:** sessions return the status of their last command instead of 0.
 - **`policy_commands`:** removed. Delete it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
 - **Sections:** `[user:username]` was ignored and now applies. When several groups apply, the primary group wins.
+- **User name and home:** they come from the system account, not from `LOGNAME` and `HOME`. To use another home, set `home_path`.
 - **`include_dir`:** only the files that match its pattern are loaded. Users must be able to read them, or their session does not start.
+- **Lists:** a comment before `+ [...]` or `- [...]` is refused, because the list after it applied anyway.
+- **`allowed_file_extensions`:** it also applies to words such as `if=FILE`.
 - **Names with a space:** in `allowed`, write `'"/opt/my tool"'`.
+- **Line editing:** the settings come from `/etc/inputrc`. The `~/.inputrc` of users is no longer read.
 - **Output:** `help` and `policy-show --json` have a new format.
 - **Python:** 3.10 or newer is required.
 

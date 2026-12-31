@@ -1,9 +1,8 @@
 """This file contains all the variables used in lshell"""
 
 import sys
-import os
 
-__version__ = "1.0.0rc6"
+__version__ = "1.0.0rc7"
 
 # Required config variable list per user
 required_config = ["allowed", "forbidden", "warning_counter"]
@@ -12,17 +11,16 @@ required_config = ["allowed", "forbidden", "warning_counter"]
 # on *Linux sys.exec_prefix = '/usr' and default path must be in '/etc'
 # on *BSD sys.exec_prefix = '/usr/{pkg,local}/' and default path
 # is '/usr/{pkg,local}/etc'
-lshell_path = os.path.abspath(__file__).split("/lib/")[0]
 if sys.exec_prefix != "/usr":
     # for *BSD
     CONF_PREFIX = sys.exec_prefix
-elif lshell_path == "/home/ghantoos/.local":
-    # for *Linux user install
-    CONF_PREFIX = lshell_path
 else:
     # for *Linux system-wide install
     CONF_PREFIX = ""
-configfile = CONF_PREFIX + "/etc/lshell.conf"
+configfile = CONF_PREFIX + "/etc/lshell.conf"  # pylint: disable=invalid-name
+
+# directory of the logs, when logpath is not set
+LOG_DIRECTORY = "/var/log/lshell/"
 
 # history file
 HISTORY_FILE = ".lhistory"
@@ -122,6 +120,7 @@ FORBIDDEN_ENVIRON = (
     "GCONV_PATH",
     "GETCONF_DIR",
     "HOSTALIASES",
+    "INPUTRC",
     "LIBPATH",
     "LOCALDOMAIN",
     "LOCPATH",
@@ -185,6 +184,7 @@ FORBIDDEN_ENVIRON = (
     "SSLKEYLOGFILE",
     "TAR_OPTIONS",
     "TCLLIBPATH",
+    "XDG_CONFIG_HOME",
     "_JAVA_OPTIONS",
     # Identity and session: a child lshell reads these to select its policy
     "HOME",

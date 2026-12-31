@@ -34,6 +34,7 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "GIT_SSH_COMMAND",
         "GLOBIGNORE",
         "IFS",
+        "INPUTRC",
         "PATH",
         "PS4",
         "JAVA_TOOL_OPTIONS",
@@ -49,6 +50,7 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "RUBYOPT",
         "TAR_OPTIONS",
         "TERMINFO",
+        "XDG_CONFIG_HOME",
     )
 
     def test_export_refuses_forbidden_variables(self):
@@ -97,6 +99,27 @@ class TestEnvironmentOfSessions(LshellTestCase):
                     output = self.run_lshell(f"{line}\nenv", config=config).stdout
                     self.assertNotRegex(output, names)
                     self.assertIn("HOME=", output)
+
+    def test_readline_settings_of_the_user(self):
+        """Only the settings of the system are read: they can name other files."""
+        included = self.write("included", "NAME=value\n")
+        self.write(".inputrc", f"$include {included}\n")
+        for variables_of_login in ({}, {"INPUTRC": included}):
+            with self.subTest(environment=variables_of_login):
+                output = self.run_lshell("echo hi", env=variables_of_login).stdout
+                self.assertIn("hi", output)
+                self.assertNotIn("NAME=value", output)
+
+    def test_message_appears_once(self):
+        """The refusal is one line on the terminal, whatever the log level is."""
+        message = "lshell: forbidden environment variable: PERL5LIB"
+        for executor in ("shellless", "bash_compat"):
+            config = self.config(allowed="['env', 'export']", runtime_executor=executor)
+            for level in ("0", "4"):
+                for line in ("PERL5LIB=x", "PERL5LIB=x env", "export PERL5LIB=x"):
+                    with self.subTest(executor=executor, level=level, line=line):
+                        output = self.run_lshell(line, "--loglevel", level, config=config).stdout
+                        self.assertEqual(output.count(message), 1, output)
 
     def test_env_vars_of_the_administrator(self):
         """The configuration can set the variables that users cannot."""

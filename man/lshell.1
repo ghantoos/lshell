@@ -199,6 +199,8 @@ using the -exec flag.
 .I logpath
 directory of the log files (default is /var/log/lshell/). lshell runs with the rights
 of the user, who owns the log file: use \fBsyslog\fR for logs that users cannot change.
+Another user can also create this file before the first login of its owner, whose
+sessions then start without a log.
 .TP
 .I loglevel
 0, 1, 2, 3 or 4  (0: no logs -> 4: logs everything)
@@ -346,7 +348,7 @@ overssh              : ['git-upload-pack','git-receive-pack']
 .RE
 
 git-receive-pack runs the hooks of the repository: make sure that users cannot
-write to them, nor to \fI~/.gitconfig\fR.
+write to them, nor to \fI~/.gitconfig\fR and \fI~/.config/git/config\fR.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
@@ -382,6 +384,9 @@ versions. To check, run 'rsync --help'.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0
+
+Since OpenSSH 9.0, the scp client uses SFTP. When sftp is 0, clients must use
+\fBscp -O\fR.
 .TP
 .I scp_upload
 set to 0 to forbid scp uploads (default is 1)
@@ -440,8 +445,8 @@ these directories. Recursive commands can also follow symbolic links (e.g.
 \'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
 .I home_path
-set the home folder of your user. If not specified, the home directory is set \
-to the $HOME environment variable. When you can, set the home directory in the \
+set the home folder of your user. If not specified, it is the one of the system \
+account, whatever $HOME contains. When you can, set the home directory in the \
 system instead, for example with \fBusermod -d\fR. A wildcard can be used:
 .RS
 .BR \ \ \ \ %u

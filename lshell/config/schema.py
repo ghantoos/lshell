@@ -10,19 +10,8 @@ import difflib
 from lshell import messages
 
 
+# All of them only contain strings.
 LIST_VALUE_KEYS = {
-    "allowed",
-    "allowed_shell_escape",
-    "allowed_file_extensions",
-    "forbidden",
-    "overssh",
-    "sudo_commands",
-    "env_vars_files",
-    "allowed_cmd_path",
-    "path",
-    "disabled_builtins",
-}
-LIST_OF_STRING_KEYS = {
     "allowed",
     "allowed_shell_escape",
     "allowed_file_extensions",
@@ -209,7 +198,7 @@ def parse_config_value(value, key=""):
         else:
             raise ValueError(f"'{key}' must be a string")
 
-    if key in LIST_OF_STRING_KEYS and any(not isinstance(item, str) for item in evaluated):
+    if key in LIST_VALUE_KEYS and any(not isinstance(item, str) for item in evaluated):
         raise ValueError(f"'{key}' list entries must be strings")
 
     if isinstance(evaluated, list) and key in DEDUP_LIST_KEYS:

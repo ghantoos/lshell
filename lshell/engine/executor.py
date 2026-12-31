@@ -20,6 +20,9 @@ from lshell.engine import parser as engine_parser
 from lshell.engine import reasons
 
 
+_OPERATORS = frozenset({"&&", "||", "|", "&", ";"})
+
+
 class EngineDecisions(NamedTuple):
     """Input for execute(decisions, runtime)."""
 
@@ -110,7 +113,6 @@ def _deny_with_reason(shell_context, command_line, decision):
             ),
         )
         shell_context.log.critical(f"lshell: forbidden environment variable: {variable}")
-        sys.stderr.write(f"lshell: forbidden environment variable: {variable}\n")
         return 126
 
     if reason.code == reasons.FORBIDDEN_TRUSTED_PROTOCOL:
@@ -136,11 +138,10 @@ def _deny_with_reason(shell_context, command_line, decision):
 
 
 def _trusted_protocol_precheck(sequence, shell_context):
-    operators = {"&&", "||", "|", ";", "&"}
     trusted = set(variables.TRUSTED_SFTP_PROTOCOL_BINARIES)
 
     for item in sequence:
-        if item in operators:
+        if item in _OPERATORS:
             continue
 
         executable, _argument, _split, assignments = utils._parse_command(item)
@@ -171,6 +172,18 @@ def _trusted_protocol_precheck(sequence, shell_context):
             )
 
     return None
+
+
+def _pipeline_end(sequence, start):
+    """Return the index of the last command of the pipeline that begins at start."""
+    end = start
+    while (
+        end + 2 < len(sequence)
+        and sequence[end + 1] == "|"
+        and sequence[end + 2] not in _OPERATORS
+    ):
+        end += 2
+    return end
 
 
 def execute(decisions, runtime):
@@ -228,53 +241,23 @@ def execute(decisions, runtime):
 
     i = 0
     while i < len(command_sequence):
-        current_item = command_sequence[i]
-
-        if current_item in ["&&", "||", "|", "&", ";"]:
+        if command_sequence[i] in _OPERATORS:
             i += 1
             continue
 
         prev_operator = command_sequence[i - 1] if i > 0 else None
 
-        if prev_operator == "&&" and retcode != 0:
-            j = i
-            while (
-                j + 2 < len(command_sequence)
-                and command_sequence[j + 1] == "|"
-                and command_sequence[j + 2] not in ["&&", "||", "|", "&", ";"]
-            ):
-                j += 2
-            i = j + (
-                2
-                if j + 1 < len(command_sequence) and command_sequence[j + 1] == "&"
-                else 1
-            )
-            continue
-        if prev_operator == "||" and retcode == 0:
-            j = i
-            while (
-                j + 2 < len(command_sequence)
-                and command_sequence[j + 1] == "|"
-                and command_sequence[j + 2] not in ["&&", "||", "|", "&", ";"]
-            ):
-                j += 2
-            i = j + (
-                2
-                if j + 1 < len(command_sequence) and command_sequence[j + 1] == "&"
-                else 1
-            )
-            continue
+        j = _pipeline_end(command_sequence, i)
+        background = command_sequence[j + 1 : j + 2] == ["&"]
+        following = j + (2 if background else 1)
 
-        pipeline_parts = [current_item]
-        j = i
-        while (
-            j + 2 < len(command_sequence)
-            and command_sequence[j + 1] == "|"
-            and command_sequence[j + 2] not in ["&&", "||", "|", "&", ";"]
+        if (prev_operator == "&&" and retcode != 0) or (
+            prev_operator == "||" and retcode == 0
         ):
-            pipeline_parts.append(command_sequence[j + 2])
-            j += 2
+            i = following
+            continue
 
+        pipeline_parts = command_sequence[i : j + 1 : 2]
         typed_parts = pipeline_parts
         utils.sync_working_directory()
         special = {"?": str(retcode), "$": str(os.getpid())}
@@ -283,7 +266,6 @@ def execute(decisions, runtime):
             for part in pipeline_parts
         ]
         full_command = " | ".join(pipeline_parts)
-        background = bool(j + 1 < len(command_sequence) and command_sequence[j + 1] == "&")
 
         if background:
             limits = containment.get_runtime_limits(shell_context.conf)
@@ -345,7 +327,7 @@ def execute(decisions, runtime):
                 reason="assignment-only command accepted",
             )
             retcode = 0
-            i = j + (2 if background else 1)
+            i = following
             continue
 
         runtime_executor = shell_context.conf.get(
@@ -465,7 +447,7 @@ def execute(decisions, runtime):
             retcode = _unknown_syntax_retcode(shell_context, full_command)
             return ExecutionResult(retcode=retcode, audit_reason="unknown syntax")
 
-        i = j + (2 if background else 1)
+        i = following
 
     return ExecutionResult(retcode=retcode, audit_reason="command execution complete")
 

@@ -163,9 +163,9 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]   Stopped        sleep 60\r\n"
-            "[2]-  Stopped        sleep 60\r\n"
-            "[3]+  Stopped        sleep 60"
+            "[1]   Running        sleep 60\r\n"
+            "[2]-  Running        sleep 60\r\n"
+            "[3]+  Running        sleep 60"
         )
 
         assert (
@@ -250,19 +250,16 @@ class TestFunctions(unittest.TestCase):
         # Run a background command
         child.sendline("sleep 60 &")
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
+        # Ctrl+C discards what is typed, so wait for the prompt before and after it.
+        child.expect(PROMPT, timeout=5)
 
         # Interrupt the foreground process (should not affect background)
         child.sendcontrol("c")
-        try:
-            child.expect(PROMPT, timeout=5)
-        except pexpect.TIMEOUT:
-            # Some PTY/readline combinations only redraw on next Enter.
-            child.sendline("")
-            child.expect(PROMPT, timeout=5)
+        child.expect(PROMPT, timeout=5)
 
         # Verify the background command is still running
         child.sendline("jobs")
-        child.expect(r"\[\d+\]\+  Stopped        sleep 60", timeout=5)
+        child.expect(r"\[\d+\]\+  Running        sleep 60", timeout=5)
 
     def test_76_jobs_after_completion(self):
         """F76 | Test that completed jobs are removed from the `jobs` list."""
@@ -308,7 +305,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]-  Stopped        sleep 60\r\n[2]+  Stopped        tail -f"
+            "[1]-  Running        sleep 60\r\n[2]+  Stopped        tail -f"
         )
 
         assert (

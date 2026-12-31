@@ -95,7 +95,7 @@ class TestFunctions(unittest.TestCase):
         child = pexpect.spawn(f"{LSHELL} " f"--config {CONFIG} " '--forbidden "[]"')
         child.expect(PROMPT)
 
-        expected = "2"
+        expected = "1"
         child.sendline("cd nRVmmn8RGypVneYIp8HxyVAvaEaD55; echo $?")
         child.expect(PROMPT)
         result = child.before.decode("utf8").split("\n")[2].strip()
@@ -107,7 +107,7 @@ class TestFunctions(unittest.TestCase):
         child = pexpect.spawn(f"{LSHELL} " f"--config {CONFIG} " '--forbidden "[]"')
         child.expect(PROMPT)
 
-        expected = "2"
+        expected = "1"
         child.sendline("cd nRVmmn8RGypVneYIp8HxyVAvaEaD55")
         child.expect(PROMPT)
         child.sendline("echo $?")

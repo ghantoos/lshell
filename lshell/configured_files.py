@@ -44,7 +44,9 @@ def resolve(path, conf):
     of a directory above it. Such a link must not leave the allowed paths. Links that
     belong to root were made by the administrator, and can lead anywhere.
     """
-    real, made_by_user = follow_links(os.path.join(os.getcwd(), path))
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
+    real, made_by_user = follow_links(path)
     if real is None or (made_by_user and not sec.path_allowed(real, conf)):
         return None
     return real

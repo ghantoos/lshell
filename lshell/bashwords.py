@@ -10,6 +10,7 @@ import fnmatch
 import glob
 import os
 import re
+import shlex
 import subprocess
 
 MAX_WORDS = 4096
@@ -22,6 +23,7 @@ _SEPARATORS = " \t\n;&|()<>"
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 _PLAIN = re.compile(r"[\w./-]+")
+_CONTROL = re.compile(r"[\x00-\x1F\x7F]")
 # What ${...} may contain. The other forms evaluate the value of a variable.
 _PARAMETER = re.compile(
     r"#?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])"
@@ -140,6 +142,57 @@ def substitutions(text):
             continue
         index += 1
     return found
+
+
+def has_unquoted_control(text):
+    """Return True for a control character that is not a tab or a line break in quotes.
+
+    Bash reads other line breaks as the end of a command, or of a comment. They are also
+    refused in $(...), `...` and ${...}, and next to a here-document.
+    """
+    if not _CONTROL.search(text):
+        return False
+    if _CONTROL.search(text.replace("\n", "").replace("\t", "")):
+        return True
+    in_double = False
+    previous = " "
+    index = 0
+    while index < len(text):
+        char = text[index]
+        end = index + 1
+        if char == "\\":
+            end = index + 2
+        elif char == "'" and not in_double:
+            index = text.find("'", end)
+            if index < 0:
+                return True
+            end = index + 1
+            previous = char
+            index = end
+            continue
+        elif char == '"':
+            in_double = not in_double
+        elif char == "`" or (
+            text[end : end + 1] in ("(", "{")
+            and (char == "$" or char in "<>" and not in_double)
+        ):
+            try:
+                end = _skip_substitution(text, index)
+            except UnexpectedSyntax:
+                return True
+        elif not in_double:
+            if text.startswith("<<", index):
+                return True
+            if char == "#" and previous in _SEPARATORS:
+                end = len(text)
+        elif char in "\t\n":
+            index = end
+            continue
+        if _CONTROL.search(text, index, end):
+            return True
+        previous = char
+        index = end
+    return in_double
 
 
 def _read_dollar(text, index, word, in_double):
@@ -270,6 +323,19 @@ def split_words(text, strict=False):
             if word.copy and (word.opaque or not _PLAIN.fullmatch(word.text())):
                 raise UnexpectedSyntax(text)
     return words
+
+
+def literal_words(command):
+    """Return the words of a command without their quotes, for what lshell runs itself."""
+    try:
+        words = split_words(command)
+    except UnpredictableWord:
+        words = []
+    if not words or any(
+        word.opaque or word.process_number or word.redirection for word in words
+    ):
+        return shlex.split(command, posix=True)
+    return [word.text() for word in words]
 
 
 def _sequence(text):

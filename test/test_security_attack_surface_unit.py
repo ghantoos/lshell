@@ -365,7 +365,7 @@ class TestAttackSurface(unittest.TestCase):
 
         mock_forbidden.side_effect = lambda line, conf, strict=None: (0, conf)
         mock_secure.side_effect = lambda line, conf, strict=None: (0, conf)
-        mock_path.side_effect = lambda line, conf, strict=None: (0, conf)
+        mock_path.side_effect = lambda line, conf, **_kwargs: (0, conf)
 
         def exec_side_effect(command, background=False, extra_env=None, **_kwargs):
             if command == "false":
@@ -397,7 +397,7 @@ class TestAttackSurface(unittest.TestCase):
 
         mock_forbidden.side_effect = lambda line, conf, strict=None: (0, conf)
         mock_secure.side_effect = lambda line, conf, strict=None: (0, conf)
-        mock_path.side_effect = lambda line, conf, strict=None: (0, conf)
+        mock_path.side_effect = lambda line, conf, **_kwargs: (0, conf)
 
         original = os.environ.get("LSHELL_ATTACK_SURFACE")
         try:
@@ -436,7 +436,7 @@ class TestAttackSurface(unittest.TestCase):
 
         mock_forbidden.side_effect = lambda line, conf, strict=None: (0, conf)
         mock_secure.side_effect = lambda line, conf, strict=None: (0, conf)
-        mock_path.side_effect = lambda line, conf, strict=None: (0, conf)
+        mock_path.side_effect = lambda line, conf, **_kwargs: (0, conf)
         mock_exec.return_value = 0
 
         ret = utils.cmd_parse_execute("sudo ls", shell_context=shell)

@@ -34,6 +34,11 @@ class TestHardenInit(unittest.TestCase):
         profile = hardeninit.get_profile("deploy-minimal")
         self.assertNotIn("git", profile["default"]["allowed"])
 
+    def test_deploy_minimal_accepts_directories(self):
+        """The names of directories have no extension."""
+        profile = hardeninit.get_profile("deploy-minimal")
+        self.assertIn("<none>", profile["default"]["allowed_file_extensions"])
+
     def test_comment_of_path_mentions_sftp(self):
         """The path rules are not the ones of SFTP."""
         rendered = hardeninit.render_profile("sftp-only", hardeninit.get_profile("sftp-only"))

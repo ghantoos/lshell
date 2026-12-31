@@ -33,7 +33,7 @@ EVALUATING_BUILTINS = {
 
 
 def _is_assignment_word(word):
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", word))
+    return bool(re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word))
 
 
 def should_enforce_file_extensions(command):
@@ -593,8 +593,8 @@ def check_secure(line, conf, strict=None, ssh=None):
     # (for e.g. "'a'", 'a') but the converse would
     # require detecting single quotation stanzas
     # nested within double quotes and vice versa
-    relist = re.findall(r"[^=]\"(.+)\"", line)
-    relist2 = re.findall(r"[^=]\'(.+)\'", line)
+    relist = re.findall(r"[^=]\"(.+)\"", line, re.DOTALL)
+    relist2 = re.findall(r"[^=]\'(.+)\'", line, re.DOTALL)
     relist = relist + relist2
     for item in relist:
         if os.path.exists(item):
@@ -603,7 +603,7 @@ def check_secure(line, conf, strict=None, ssh=None):
             returncode += ret_check_path
 
     # parse command line for control characters, and warn user
-    if re.findall(r"[\x01-\x1F\x7F]", oline):
+    if bashwords.has_unquoted_control(oline):
         ret, conf = warn_count("control char", oline, conf, strict=strict, ssh=ssh)
         return ret, conf
 
@@ -752,7 +752,7 @@ def check_allowed_file_extensions(command_line, allowed_extensions):
             has_path_markers = any(
                 char in value for char in ["/", "\\", "*", "?", "[", "]"]
             ) or value.startswith(("~", "."))
-            is_simple_bareword = bool(re.match(r"^[A-Za-z0-9_-]+$", basename))
+            is_simple_bareword = bool(re.fullmatch(r"[A-Za-z0-9_-]+", basename))
 
             candidates.append(
                 {

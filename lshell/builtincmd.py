@@ -5,11 +5,11 @@ import glob
 import sys
 import os
 import re
-import shlex
 import readline
 import signal
 
 # import lshell specifics
+from lshell import bashwords
 from lshell import configured_files
 from lshell import jobcontrol
 from lshell import variables
@@ -83,6 +83,11 @@ def signal_job(job, signum):
                 os.kill(member.pid, signum)
             delivered = True
     return delivered
+
+
+def outlives_session(job):
+    """Return True for a running job that nohup started: it goes on after the logout."""
+    return _job_command(job).split()[:1] == ["nohup"] and not jobcontrol.is_stopped(job)
 
 
 def suspend_job(job):
@@ -184,7 +189,7 @@ def cmd_export(args):
     Return the status, and the name of the variable that users cannot set, if any.
     """
     try:
-        tokens = shlex.split(args, posix=True)
+        tokens = bashwords.literal_words(args)
     except ValueError:
         return 0, None
 

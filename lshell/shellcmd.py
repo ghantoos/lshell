@@ -442,13 +442,16 @@ class ShellCmd(cmd.Cmd, object):
                                 self.retcode = 2
                                 line = ""
                         else:
-                            line = partial_line + line
+                            # Input that was saved on Windows has another end of line.
+                            line = partial_line + line.rstrip("\r")
                             reason = utils.continuation(line)
                             if reason:
                                 # Expect the rest of the command on the next line,
                                 # and show it with a bash like PS2 prompt.
+                                # A shell removes a final backslash, but a line break
+                                # in quotes belongs to the text.
                                 partial_line = (
-                                    line[:-1] if reason == "backslash" else line
+                                    line[:-1] if reason == "backslash" else line + "\n"
                                 )
                                 self.conf["promptprint"] = self.prompt2
                                 continue
@@ -700,7 +703,9 @@ class ShellCmd(cmd.Cmd, object):
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
             active_jobs = [
-                job for job in builtincmd.BACKGROUND_JOBS if builtincmd.job_is_running(job)
+                job
+                for job in builtincmd.BACKGROUND_JOBS
+                if builtincmd.job_is_running(job) and not builtincmd.outlives_session(job)
             ]
 
             if self.kill_jobs_at_exit:

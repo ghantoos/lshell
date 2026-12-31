@@ -20,6 +20,7 @@ from lshell import builtincmd
 from lshell import sec
 from lshell import messages
 from lshell import audit
+from lshell import bashwords
 from lshell import containment
 from lshell import jobcontrol
 
@@ -311,6 +312,7 @@ def replace_exit_code(line, retcode):
 
 
 _ENV_VAR_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_BRACED_NAME_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SHELL_BUILTINS = {
     ".",
     ":",
@@ -432,11 +434,24 @@ def _consume_env_var(text, start, support_advanced_braced=True):
     return None, 1
 
 
+def _escape_value(value, in_double_quotes):
+    """Escape what bash would not interpret in the value of a variable.
+
+    Without quotes, spaces still separate words, and wildcards still match files.
+    """
+    special = r'["\\$`]'
+    if not in_double_quotes:
+        special = r"""[|&;<>()$`"'\\#]"""
+        # They separate words too, and only a space can be written without quotes.
+        value = re.sub(r"[\t\n]", " ", value)
+    return re.sub(special, r"\\\g<0>", value)
+
+
 def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
     """Expand environment variables while preserving single-quoted literals.
 
-    With literal, "$" and backslashes in the values stay as they are when bash expands
-    the result: a value cannot name another variable.
+    With literal, the values stay data when bash reads the result: they cannot name
+    another variable, open a quote, or start a command.
     """
     if not line:
         return line
@@ -445,10 +460,21 @@ def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
     in_single = False
     in_double = False
     escaped = False
+    # The start of the word, and the name of the command, once it is known
+    start = None
+    command = None
     i = 0
 
     while i < len(line):
         char = line[i]
+
+        if char in " \t\n" and not (escaped or in_single or in_double):
+            if start is not None and command is None:
+                word = line[start:i]
+                command = None if _is_assignment_word(word) else word
+            start = None
+        elif start is None:
+            start = i
 
         if escaped:
             expanded.append(char)
@@ -475,12 +501,25 @@ def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
             continue
 
         if char == "$" and not in_single:
-            replacement, consumed = _consume_env_var(
-                line, i, support_advanced_braced=support_advanced_braced
+            # As in a shell, B=$A and B=${A} copy the whole value.
+            sets_variable = (
+                literal
+                and command in (None, "export")
+                and _is_assignment_word(line[start:i])
             )
+            braced = _BRACED_NAME_RE.match(line, i) if sets_variable else None
+            if braced:
+                replacement = os.environ.get(braced.group(1), "")
+                consumed = len(braced.group(0))
+            else:
+                replacement, consumed = _consume_env_var(
+                    line, i, support_advanced_braced=support_advanced_braced
+                )
             if replacement is not None:
-                if literal:
-                    replacement = re.sub(r"([$\\])", r"\\\1", replacement)
+                if sets_variable and not in_double:
+                    replacement = f'"{_escape_value(replacement, True)}"'
+                elif literal:
+                    replacement = _escape_value(replacement, in_double)
                 expanded.append(replacement)
                 i += consumed
                 continue
@@ -492,7 +531,7 @@ def expand_vars_quoted(line, support_advanced_braced=True, literal=False):
 
 
 def _is_assignment_word(word):
-    return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*$", word))
+    return bool(re.match(r"[A-Za-z_][A-Za-z0-9_]*=", word))
 
 
 def _parse_command(command):
@@ -914,8 +953,10 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
 
         # Assignment-only command: persist in current shell environment.
         if not executable and assignments:
-            for var_name, var_value in assignments:
-                os.environ[var_name] = var_value
+            # The names are the ones that were checked above.
+            words = bashwords.literal_words(pipeline_parts[0])
+            for (var_name, _var_value), word in zip(assignments, words):
+                os.environ[var_name] = word.partition("=")[2]
             audit.log_command_event(
                 shell_context.conf,
                 full_command,

@@ -9,6 +9,7 @@ from test.support import PROMPT, LshellTestCase
 
 import pexpect
 
+from lshell import bashwords
 from lshell import utils
 
 
@@ -54,12 +55,52 @@ class TestLines(LshellTestCase):
                 output = self.output(line, "echo next", allowed="['echo', '[']")
                 self.assertIn(f"P:~$ {expected}\nP:~$ next\n", output)
 
+    def test_control_characters(self):
+        """Tabs and line breaks are text in quotes. Bash could run what follows the others."""
+        for line in ("a 'b\nc\td'", 'a "b\n\n\tc" d', "a \"b'\n'c\"", "a # b", "a 'b\n' # c"):
+            with self.subTest(line=line):
+                self.assertFalse(bashwords.has_unquoted_control(line))
+        for line in (
+            "a\nb", "a\n", "a\tb", "a 'b'\nc", "a \\\nb", 'a "b\\\nc"', "a '\n", 'a "\n',
+            "a 'b\x0b'", "a 'b\r'", 'a "${B:-\n}"', "a $(b '\n')", 'a "$(b \'\n\')"',
+            "a `b '\n'`", "a # 'b\nc'", "a;# 'b\nc'", "a <<'b\nc'", "a <(b '\n')",
+        ):  # fmt: skip
+            with self.subTest(line=line):
+                self.assertTrue(bashwords.has_unquoted_control(line))
+
+    def test_text_on_several_lines(self):
+        """What is in quotes keeps its line breaks and tabs."""
+        allowed = "['cat', 'echo', 'printenv', 'printf']"
+        for lines, expected in (
+            ("printf '%s|' 'a\n\n\tb' c", "a\n\n\tb|c|"),
+            ("A='b\nc'\necho \"$A\"", "b\nc\n"),
+            ("A='b\nc'\necho $A", "b c\n"),
+            ("A='b\nc'\nB=$A\necho \"$B\"", "b\nc\n"),
+            ("A='b\nc' printenv A", "b\nc\n"),
+            ("cat '/etc/passwd\n'", 'lshell: forbidden path: "/etc/passwd\n"\n'),
+            ("cat 'a\nid", "lshell: unexpected end of input"),
+        ):
+            with self.subTest(lines=lines):
+                self.assertIn(f" {expected}", self.output(lines, allowed=allowed))
+
+    def test_values(self):
+        """They are copied as they are, and their quotes are text."""
+        for line in ("B=$A", "B=${A}", "export B=$A", "export X=1 B=$A", 'B="$A"'):
+            with self.subTest(line=line):
+                output = self.output(
+                    "A='it\"s  a `b` $c \\d'", line, 'echo "[$B]"', allowed="['echo', 'export']"
+                )
+                self.assertIn('$ [it"s  a `b` $c \\d]\n', output)
+        output = self.output("A=\"it's  (a) # b\"", "echo $A", "echo B=$A")
+        self.assertIn("$ it's (a) # b\n", output)
+        self.assertIn("$ B=it's (a) # b\n", output)
+
     def test_several_lines(self):
         """A command can still be typed on several lines."""
         for lines, expected in (
             ("echo a\\\nb", "ab"),
             ("echo a \\\nb \\\nc", "a b c"),
-            ("echo \"it's\n fine\"", "it's fine"),
+            ("echo \"it's\n fine\"", "it's\n fine"),
         ):
             with self.subTest(lines=lines):
                 self.assertIn(f"> {expected}\nP:~$ next\n", self.output(lines, "echo next"))

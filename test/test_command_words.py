@@ -131,7 +131,7 @@ class TestWords(CommandWordsTestCase):
             with self.subTest(value=value):
                 line = f"X='{value}'\necho a $X"
                 output = self.session(line, allowed_shell_escape="['echo']")
-                self.assertIn(UNKNOWN, output)
+                self.assertIn(f"$ a {value}\n", output)
                 self.assertIn("$ done", output)
 
     def test_encoding(self):

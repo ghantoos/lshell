@@ -31,7 +31,8 @@ class LshellTestCase(unittest.TestCase):
         self.tempdir = os.path.realpath(tempdir.name)
         self.home = os.path.join(self.tempdir, "home")
         os.mkdir(self.home)
-        # Reading a configuration also applies its env_vars.
+        # Reading a configuration also applies its env_vars, and enters the home.
+        self.addCleanup(os.chdir, os.getcwd())
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)

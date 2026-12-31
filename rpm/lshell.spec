@@ -1,5 +1,5 @@
 Name:           lshell
-Version:        0.11.2
+Version:        0.11.3
 Release:        1%{?dist}
 Summary:        Limited shell implementation in Python
 

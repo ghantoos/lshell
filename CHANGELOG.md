@@ -3,7 +3,7 @@
 Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)  
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
-### v0.11.3 (UNRELEASED)
+### v0.11.3 30/12/2026
 A security release, recommended for everyone.
 
 - **Commands:** the policy is checked on the commands and arguments that bash really runs, including inside `$(...)` and after `sudo`.

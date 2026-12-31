@@ -382,6 +382,9 @@ versions. To check, run 'rsync --help'.
 .TP
 .I scp
 allow or forbid the use of scp connection - set to 1 or 0
+
+Since OpenSSH 9.0, the scp client uses SFTP. When sftp is 0, clients must use
+\fBscp -O\fR.
 .TP
 .I scp_upload
 set to 0 to forbid scp uploads (default is 1)

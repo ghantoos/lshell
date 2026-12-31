@@ -3,7 +3,7 @@
 Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)  
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
-### v0.12.0 (UNRELEASED)
+### v1.0.0 (UNRELEASED)
 `lshell` no longer needs bash to run commands: it starts the programs itself, so what it checks is what runs. This version includes 0.11.3.
 
 - **Commands:** they run without bash by default. `runtime_executor : bash_compat` brings bash back, but is less strict.

@@ -4,8 +4,6 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
 ### v0.11.4 (UNRELEASED)
-Fixes for problems that users meet in everyday sessions.
-
 - **Terminal:** `ssh` and other programs can ask for a password, and Ctrl+C and Ctrl+Z work in programs such as `less`, `vim` and `python3`. Commands end when the connection is lost, and pipes after `sudo` work.
 - **Command line:** `echo "it's"` no longer waits for another line, and `!ls` no longer ends the session. `$?` and `$PWD` have the right value, and Tab quotes names that have spaces. Text in quotes can have several lines, for example in `git commit -m`, and variables can contain spaces and quotes.
 - **Sessions:** the history is kept when the connection is lost, `logout` and `clear` work, `exit` does not stop what `nohup` started, and removing the current directory no longer ends the session. Thank you @yaserdashti for reporting the last one (#287).

@@ -584,6 +584,13 @@ enforcement in high-assurance environments.
 .B Validate before rollout
 Use \fBlshell policy-show\fR to review final merged policy and command decisions
 before assigning a profile to users.
+.TP
+.B Login environment
+\fBlshell\fR trusts the environment that the login gives it. If
+\fI/etc/pam.d/sshd\fR has \fBuser_readenv=1\fR, which is the default on Ubuntu
+24.04, users choose variables in \fI~/.pam_environment\fR before \fBlshell\fR
+starts. Remove this option, and do not use \fBPermitUserEnvironment\fR in
+sshd_config(5).
 
 .SH ACCESSIBILITY
 .TP

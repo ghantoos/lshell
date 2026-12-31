@@ -125,7 +125,6 @@ PROFILE_DEFINITIONS = {
             "allowed": [
                 "cat",
                 "cp",
-                "git",
                 "ln",
                 "ls",
                 "mkdir",
@@ -203,7 +202,10 @@ FIELD_COMMENTS = {
     "allowed_file_extensions": (
         "Optional file-type allow-list; empty means no extension restriction."
     ),
-    "path": "Directories the user can reach besides their home; empty means only the home.",
+    "path": (
+        "Directories the user can reach besides their home; empty means only the home. "
+        "Not applied to SFTP: use ChrootDirectory in sshd_config."
+    ),
     "umask": "Conservative process umask for files created in shell sessions.",
     "logpath": "Centralized log directory used by lshell.",
     "loglevel": "Logging verbosity (0-4). Use >=2 for security operations.",

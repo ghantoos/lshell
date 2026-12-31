@@ -41,6 +41,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Users can no longer set the variables of git (`GIT_*`) and `TAR_OPTIONS`. If they need one, set it with `env_vars`.
 - In `bash_compat`, the commands inside `$(...)` always use the `C.UTF-8` locale.
 - The noexec library stays in use when `lshell` cannot start the program that checks it.
+- The `deploy-minimal` profile of `harden-init` no longer allows `git`. Existing configurations are not modified: remove it from `allowed` if users must not read files outside `path`.
 - When the configuration is reloaded, command line options stay in force, and relative paths keep the meaning they had at login.
 
 #### New

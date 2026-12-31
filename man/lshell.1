@@ -439,11 +439,10 @@ another file (e.g. 'sed', 'awk', 'xargs', 'tar -T') to users who must not leave
 these directories. Recursive commands can also follow symbolic links (e.g.
 \'grep -R', 'scp -r'). File permissions remain the only complete protection.
 .TP
-.I home_path (deprecated)
+.I home_path
 set the home folder of your user. If not specified, the home directory is set \
-to the $HOME environment variable. This variable will be removed in the next \
-version of lshell, please use your system's tools to set a user's home \
-directory. A wildcard can be used:
+to the $HOME environment variable. When you can, set the home directory in the \
+system instead, for example with \fBusermod -d\fR. A wildcard can be used:
 .RS
 .BR \ \ \ \ %u
 -> username (e.g. '/home/%u')

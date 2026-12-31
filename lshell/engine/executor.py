@@ -110,7 +110,6 @@ def _deny_with_reason(shell_context, command_line, decision):
             ),
         )
         shell_context.log.critical(f"lshell: forbidden environment variable: {variable}")
-        sys.stderr.write(f"lshell: forbidden environment variable: {variable}\n")
         return 126
 
     if reason.code == reasons.FORBIDDEN_TRUSTED_PROTOCOL:

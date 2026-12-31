@@ -98,6 +98,17 @@ class TestEnvironmentOfSessions(LshellTestCase):
                     self.assertNotRegex(output, names)
                     self.assertIn("HOME=", output)
 
+    def test_message_appears_once(self):
+        """The refusal is one line on the terminal, whatever the log level is."""
+        message = "lshell: forbidden environment variable: PERL5LIB"
+        for executor in ("shellless", "bash_compat"):
+            config = self.config(allowed="['env', 'export']", runtime_executor=executor)
+            for level in ("0", "4"):
+                for line in ("PERL5LIB=x", "PERL5LIB=x env", "export PERL5LIB=x"):
+                    with self.subTest(executor=executor, level=level, line=line):
+                        output = self.run_lshell(line, "--loglevel", level, config=config).stdout
+                        self.assertEqual(output.count(message), 1, output)
+
     def test_env_vars_of_the_administrator(self):
         """The configuration can set the variables that users cannot."""
         for executor in ("shellless", "bash_compat"):

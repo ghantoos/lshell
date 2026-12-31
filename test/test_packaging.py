@@ -49,7 +49,9 @@ class TestSmokeTests(unittest.TestCase):
             ("rpm", "scripts", "fedora-rpm-install-smoke.sh"),
         ):
             with self.subTest(script=script):
-                self.assertRegex(read(*script), r"\| runuser -u nobody -- lshell --home_path=/tmp\)")
+                self.assertRegex(
+                    read(*script), r"\| runuser -u nobody -- lshell --home_path=/tmp\)"
+                )
 
 
 class TestLauncher(LshellTestCase):

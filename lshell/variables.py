@@ -17,7 +17,7 @@ if sys.exec_prefix != "/usr":
 else:
     # for *Linux system-wide install
     CONF_PREFIX = ""
-configfile = CONF_PREFIX + "/etc/lshell.conf"
+configfile = CONF_PREFIX + "/etc/lshell.conf"  # pylint: disable=invalid-name
 
 # history file
 HISTORY_FILE = ".lhistory"

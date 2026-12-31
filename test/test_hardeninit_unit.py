@@ -168,7 +168,11 @@ class TestHardenInit(unittest.TestCase):
     def test_options_of_the_default_section(self):
         """The sections of users and groups inherit what the profile does not set."""
         cases = (
-            ("allowed_cmd_path : ['/opt/bin']\nwinscp : 1", ["--user", "a"], "allowed_cmd_path, winscp"),
+            (
+                "allowed_cmd_path : ['/opt/bin']\nwinscp : 1",
+                ["--user", "a"],
+                "allowed_cmd_path, winscp",
+            ),
             ("path_noexec : ''", ["--group", "a"], "path_noexec"),
             ("runtime_executor : bash_compat", ["--user", "a"], "runtime_executor"),
             ("allowed_cmd_path : ['/opt/bin']", [], None),

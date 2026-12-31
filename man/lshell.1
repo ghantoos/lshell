@@ -146,7 +146,8 @@ Preference loading priority:
 .SS [global]
 .TP
 .I logpath
-config path (default is /var/log/lshell/)
+directory of the log files (default is /var/log/lshell/). lshell runs with the rights
+of the user, who owns the log file: use \fBsyslog\fR for logs that users cannot change.
 .TP
 .I loglevel
 0, 1, 2, 3 or 4  (0: no logs -> 4: logs everything)
@@ -156,7 +157,7 @@ config path (default is /var/log/lshell/)
 .RS
 \- set log file name, e.g. %u-%y%m%d (i.e foo-20091009.log):
 .BR \ \ \ \ %u
--> username
+-> username. Without it, all users write to the same file, and can change it.
 .RE
 .RS
 .BR \ \ \ \ %d
@@ -208,6 +209,8 @@ If a command is specified without arguments (e.g., 'echo'), the command is allow
 .RS
 .BR \ \ \ \ -
 If a command is specified with exact arguments (e.g., 'echo asd'), only that specific command with those arguments will be allowed.
+If the name of a program contains a space, write it as in a command line,
+such as '/opt/my\e\e tool'.
 .RE
 .RS
 .BR \ \ \ \ -
@@ -232,7 +235,8 @@ commands (e.g. find, vim, xargs).
 
 Commands that need to run other programs fail with "Permission denied" unless
 they are listed here. For git over SSH, list 'git-upload-pack' and
-\'git-receive-pack'.
+\'git-receive-pack'. git-receive-pack runs the hooks of the repository: make sure
+that users cannot write to them, nor to \fI~/.gitconfig\fR.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.
@@ -258,8 +262,8 @@ set environment variables (optional)
 specify a list of files containing environment variables (optional)
 
 Variables that change how \fBlshell\fR behaves or runs code (such as PATH, \
-HOME, SHELL, LD_* and PYTHON*) are refused here, as they are with \
-\fBexport\fR and assignments.
+HOME, SHELL, LD_*, PYTHON*, PERL5LIB and OPENSSL_CONF) are refused here, as they are \
+with \fBexport\fR and assignments. The administrator can set them with \fBenv_vars\fR.
 .TP
 .I forbidden
 a list of forbidden characters or commands
@@ -334,7 +338,9 @@ password of specific user (default is empty)
 .TP
 .I path
 list of path to restrict the user geographically. It is possible to use \
-wildcards (e.g. '/var/log/ap*').
+wildcards (e.g. '/var/log/ap*'). A wildcard leaves out the symbolic links that do not
+belong to root: name such a directory without a wildcard to allow it. Links are
+followed once, when the session starts.
 
 lshell checks the paths given to a command, not the files that the command opens
 by itself. Do not allow commands that read file names from a script, a list or
@@ -578,6 +584,13 @@ enforcement in high-assurance environments.
 .B Validate before rollout
 Use \fBlshell policy-show\fR to review final merged policy and command decisions
 before assigning a profile to users.
+.TP
+.B Login environment
+\fBlshell\fR trusts the environment that the login gives it. If
+\fI/etc/pam.d/sshd\fR has \fBuser_readenv=1\fR, which is the default on Ubuntu
+24.04, users choose variables in \fI~/.pam_environment\fR before \fBlshell\fR
+starts. Remove this option, and do not use \fBPermitUserEnvironment\fR in
+sshd_config(5).
 
 .SH ACCESSIBILITY
 .TP
@@ -783,15 +796,17 @@ scpforce        : '/home/bar/uploads/'
 .TP
 In order to log a user's warnings into the logging directory (default \
 \fI/var/log/lshell/\fR), you must first create the folder (if it does not \
-exist yet) and chown it to lshell group:
+exist yet) and give it to the lshell group. The packages and \fBlshell setup-system\fR
+do it. With mode 3770, users can create log files, but not replace or delete those of
+other users:
 .RS
 .ft 3
 .nf
 .sp
 # addgroup \-\-system lshell
 # mkdir /var/log/lshell
-# chown :lshell /var/log/lshell
-# chmod 770 /var/log/lshell
+# chown root:lshell /var/log/lshell
+# chmod 3770 /var/log/lshell
 .ft
 .LP
 .RE

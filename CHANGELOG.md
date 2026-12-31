@@ -3,6 +3,23 @@
 Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)  
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
+### v0.11.3 (UNRELEASED)
+A security release, recommended for everyone.
+
+- **Commands:** the policy is checked on the commands and arguments that bash really runs, including inside `$(...)` and after `sudo`.
+- **Environment:** users can no longer set variables that make programs load other code or files, such as those of git, Perl and OpenSSL.
+- **`path`:** wildcards leave out the symbolic links that do not belong to root.
+- **Logs and sessions:** each user has a private log file and private session records.
+- **Python:** `lshell` ignores the Python files and settings of the user, and always reads commands as UTF-8.
+- **`harden-init`:** the `deploy-minimal` profile no longer allows `git`. Existing configurations are not modified.
+
+**Before upgrading**
+
+- If your users need one of the refused variables, set it with `env_vars`.
+- If you need a directory behind one of these links, add it to `path` by name.
+- If you created the log directory yourself, run `chmod 3770 /var/log/lshell`.
+- Some rare bash syntax, such as `(ls)` or `declare`, is now refused.
+
 ### v0.11.2 29/12/2026
 - Security: The `sudo_noexec.so` protection was always disabled in 0.11.0 and 0.11.1, so allowed commands such as `vim` could run any program. It works again. Thank you Dickson Wu (@DicksonWu654, SEAL & CertiK) for your help on this issue.
 - Breaking: As before 0.11.0, allowed commands that run other programs (git over SSH, `tar czf`, `xargs`, `env`, scripts) fail with "Permission denied" unless they are listed in `allowed_shell_escape`. For git over SSH, list `git-upload-pack` and `git-receive-pack`.

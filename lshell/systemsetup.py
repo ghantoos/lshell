@@ -117,8 +117,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--mode",
-        default="2770",
-        help="Octal mode for log directory. Default 2770 keeps group-write + setgid.",
+        default="3770",
+        help="Octal mode for log directory. With the default, 3770, the users of the "
+        "group can create log files, but not replace or delete those of other users.",
     )
     parser.add_argument(
         "--shell-path",
@@ -152,7 +153,7 @@ def main(argv=None):
     except ValueError:
         print(
             f"lshell setup-system: Invalid mode value '{args.mode}'. "
-            "Use octal digits, e.g. 2770.",
+            "Use octal digits, e.g. 3770.",
             file=sys.stderr,
         )
         return 1

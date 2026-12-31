@@ -297,7 +297,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(r"\[\d+\] sleep 60 \(pid: \d+\)", timeout=5)
 
         # Start and stop a foreground command
-        child.sendline("tail -f file1")
+        child.sendline("tail -f")
         time.sleep(1)
         child.sendcontrol("z")
         child.expect(r"\[\d+\]\+  Stopped        tail -f", timeout=1)
@@ -308,7 +308,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]-  Stopped        sleep 60\r\n[2]+  Stopped        tail -f file1"
+            "[1]-  Stopped        sleep 60\r\n[2]+  Stopped        tail -f"
         )
 
         assert (

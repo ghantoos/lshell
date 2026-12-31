@@ -99,6 +99,7 @@ def split_command_sequence(line):
     escaped = False
     cmd_subst_depth = 0
     var_brace_depth = 0
+    redirection = None
     i = 0
 
     def flush_current():
@@ -186,10 +187,10 @@ def split_command_sequence(line):
             elif char == "|":
                 op = "|"
             elif char == "&":
-                prev_non_space = "".join(current).rstrip()
-                prev_char = prev_non_space[-1] if prev_non_space else ""
-                if prev_char not in [">", "<"]:
+                if redirection != i - 1:  # not as in 2>&1
                     op = "&"
+            elif char in "<>":
+                redirection = i
 
             if op:
                 flush_current()
@@ -265,7 +266,6 @@ _SHELL_BUILTINS = {
     "complete",
     "compopt",
     "continue",
-    "declare",
     "dirs",
     "disown",
     "echo",
@@ -283,12 +283,9 @@ _SHELL_BUILTINS = {
     "history",
     "jobs",
     "kill",
-    "let",
-    "local",
     "logout",
     "mapfile",
     "popd",
-    "printf",
     "pushd",
     "pwd",
     "read",
@@ -299,18 +296,15 @@ _SHELL_BUILTINS = {
     "shopt",
     "source",
     "suspend",
-    "test",
     "times",
     "trap",
     "true",
     "type",
-    "typeset",
     "ulimit",
     "umask",
     "unalias",
     "unset",
     "wait",
-    "[",
 }
 
 
@@ -472,6 +466,13 @@ def _parse_command(command):
 # any command.
 _LSHELL_ONLY_BUILTINS = ("bg", "fg", "help", "history", "jobs", "source")
 
+# Builtins of bash that evaluate their arguments. The programs with the same name do not.
+_DISABLED_BUILTINS = ("[", "declare", "let", "local", "printf", "test", "typeset")
+
+# lshell reads the text as UTF-8 (see launcher/lshell). With some other encodings, bash
+# reads one of these ASCII characters as a part of the character before it.
+_NEEDS_UTF8 = re.compile(r"[^\x00-\x7f][@\[\\\]^`{|}~]")
+
 
 def _bash_script(stages, conf):
     """Return what bash has to run for the stages of a pipeline.
@@ -486,13 +487,27 @@ def _bash_script(stages, conf):
     ]
     load = f"export LD_PRELOAD={shlex.quote(library)}" if library else ""
 
+    # Without the backslash, "time" is a keyword of bash, which starts any program.
+    stages = [re.sub(r"^([ \t]*)time\b", r"\1\\time", stage) for stage in stages]
+
     names = [name for name in variables.FORBIDDEN_ENVIRON if name != "LD_PRELOAD"]
+    # The administrator can set others, which match a prefix.
+    names += [
+        name
+        for name in sorted(os.environ)
+        if name.startswith(variables.FORBIDDEN_ENVIRON_PREFIXES)
+        and re.fullmatch(r"\w+", name, re.ASCII)
+        and name not in variables.FORBIDDEN_ENVIRON
+    ]
     setup = [
         f"{name}() {{ echo 'lshell: {name}: not available here' >&2; return 126; }}"
         for name in _LSHELL_ONLY_BUILTINS
     ]
     setup.append(f"readonly -f {' '.join(_LSHELL_ONLY_BUILTINS)}")
+    if any(map(_NEEDS_UTF8.search, stages)):
+        names.append("LC_ALL")  # exec_cmd() sets it
     setup.append(f"readonly {' '.join(names)}")
+    setup.append(f"enable -n {' '.join(_DISABLED_BUILTINS)}")
     if all(protected) and library:
         setup.append(load)
     if all(protected) or not any(protected):
@@ -507,9 +522,27 @@ def _bash_script(stages, conf):
     return "; ".join(setup) + "\n" + body
 
 
+def is_command_name_listed(name, entries):
+    """Tell whether entries allow the command with this name, whatever its arguments.
+
+    The entry 'cat a.txt' is a command with an argument, not a program named "cat a.txt".
+    An entry for such a program is quoted as in a command line: 'cat\\ a.txt'.
+    """
+    if not re.search(r"\s", name):
+        return name in entries
+    for entry in entries:
+        try:
+            if shlex.split(entry) == [name]:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _is_allowed_command(executable, command, conf):
     """Check command authorization from lshell config."""
-    return executable in conf["allowed"] or command in conf["allowed"]
+    allowed = conf["allowed"]
+    return is_command_name_listed(executable, allowed) or command in allowed
 
 
 def _command_exists(executable):
@@ -599,6 +632,18 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
             # Keep strict-mode behavior aligned with forbidden actions.
             return 126
         return 1
+
+    def _refuse_words(line, messagetype, item):
+        if messagetype == "unknown syntax":
+            return _handle_unknown_syntax(line)
+        _ret, shell_context.conf = sec.warn_count(messagetype, item, shell_context.conf)
+        audit.log_command_event(
+            shell_context.conf,
+            line,
+            allowed=False,
+            reason=audit.pop_decision_reason(shell_context.conf, f"forbidden {messagetype}"),
+        )
+        return 126
 
     command_sequence = split_command_sequence(command_line)
     if command_sequence is None:
@@ -816,7 +861,28 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
             i = j + (2 if background else 1)
             continue
 
-        if not skip_policy_checks:
+        # lshell runs its own commands itself, except for ls.
+        run_by_lshell = (
+            len(pipeline_parts) == 1
+            and executable in builtincmd.builtins_list
+            and executable != "ls"
+            and not background
+        )
+        refused = None
+        if not run_by_lshell:
+            refused = sec.refused_words(full_command, shell_context.conf)
+            # The value of a variable cannot add commands to the line.
+            if any(len(split_command_sequence(part) or "") != 1 for part in pipeline_parts):
+                refused = "unknown syntax", full_command
+            # sudo is started without bash, and gets all the words of the line.
+            words = shlex.split(full_command)
+            if sec.refused_sudo_command(words, shell_context.conf["sudo_commands"]) is not None:
+                refused = "sudo command", full_command
+
+        if skip_policy_checks:
+            if refused:
+                return _refuse_words(full_command, *refused)
+        else:
             # check that commands/chars present in line are allowed/secure
             ret_check_secure, shell_context.conf = sec.check_secure(
                 full_command, shell_context.conf, strict=shell_context.conf["strict"]
@@ -833,6 +899,10 @@ def cmd_parse_execute(command_line, shell_context=None, trusted_protocol=False):
                 # see http://tldp.org/LDP/abs/html/exitcodes.html
                 retcode = 126
                 return retcode
+
+            # check that bash finds the same commands and arguments in the line
+            if refused:
+                return _refuse_words(full_command, *refused)
 
             # check that path present in line are allowed/secure
             ret_check_path, shell_context.conf = sec.check_path(
@@ -1022,6 +1092,8 @@ def exec_cmd(cmd, background=False, stages=None, conf=None, log=None):
         signal.signal(signal.SIGTSTP, handle_sigtstp)
         signal.signal(signal.SIGCONT, handle_sigcont)
         cmd_args = ["bash", "-c", _bash_script(stages or [cmd], conf)]
+        if any(map(_NEEDS_UTF8.search, stages or [cmd])):
+            exec_env["LC_ALL"] = "C.UTF-8"
         try:
             split_cmd = shlex.split(cmd, posix=True)
         except ValueError:

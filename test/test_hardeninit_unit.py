@@ -29,6 +29,16 @@ class TestHardenInit(unittest.TestCase):
         self.assertIn("strict          : 1", rendered)
         self.assertIn("forbidden       : [';', '&', '|', '`', '>', '<', '$(', '${']", rendered)
 
+    def test_deploy_minimal_has_no_git(self):
+        """git reads files that are not in its arguments."""
+        profile = hardeninit.get_profile("deploy-minimal")
+        self.assertNotIn("git", profile["default"]["allowed"])
+
+    def test_comment_of_path_mentions_sftp(self):
+        """The path rules are not the ones of SFTP."""
+        rendered = hardeninit.render_profile("sftp-only", hardeninit.get_profile("sftp-only"))
+        self.assertIn("ChrootDirectory", rendered)
+
     def test_validate_profile_rejects_unsafe_shell_escape(self):
         """Validation fails when allowed_shell_escape contains risky commands."""
         profile = hardeninit.get_profile("deploy-minimal")

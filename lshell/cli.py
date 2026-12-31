@@ -17,6 +17,7 @@ from lshell.shellcmd import LshellTimeOut, ShellCmd
 
 def main():
     """Main CLI entry point."""
+    containment.name_process()
     if len(sys.argv) > 1 and sys.argv[1] == "policy-show":
         sys.exit(policy_mode.main(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "setup-system":
@@ -39,8 +40,8 @@ def main():
 
     userconf["session_id"] = os.environ.get("LSHELL_SESSION_ID", uuid.uuid4().hex)
     os.environ["LSHELL_SESSION_ID"] = userconf["session_id"]
-    session_accountant = containment.SessionAccountant(userconf)
     try:
+        session_accountant = containment.SessionAccountant(userconf)
         session_accountant.acquire()
     except containment.ContainmentViolation as exception:
         logger = userconf.get("logpath")

@@ -512,6 +512,15 @@ class TestFunctions(unittest.TestCase):
             userconf["history_file"], history_path.replace("%u", userconf["username"])
         )
 
+    @patch("lshell.checkconfig.subprocess.run", side_effect=BlockingIOError)
+    def test_noexec_library_is_kept_when_the_check_cannot_start(self, mock_run):
+        """The library stays in use when there are too many processes to check it."""
+        with tempfile.NamedTemporaryFile() as fake_lib:
+            args = self.args + [f"--path_noexec='{fake_lib.name}'"]
+            userconf = CheckConfig(args).returnconf()
+            self.assertEqual(userconf["path_noexec"], fake_lib.name)
+        mock_run.assert_called()
+
     @patch("lshell.checkconfig.CheckConfig.noexec_library_usable", return_value=False)
     def test_50_incompatible_noexec_library_is_disabled(self, _mock_usable):
         """U50 | incompatible --path_noexec should be removed from runtime config."""

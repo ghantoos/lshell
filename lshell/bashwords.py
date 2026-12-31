@@ -20,6 +20,16 @@ ACTIVE = 1
 
 _SEPARATORS = " \t\n;&|()<>"
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
+_PLAIN = re.compile(r"[\w./-]+")
+# What ${...} may contain. The other forms evaluate the value of a variable.
+_PARAMETER = re.compile(
+    r"#?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])"
+    r"|(?:[A-Za-z_]\w*|\d+|[@*])"
+    r"(?::?[-+=?]|%%?|##?|//?|\^\^?|,,?)[^'\"`$\\(){}<>]*"
+    r"|[A-Za-z_]\w*:\d+(?::\d+)?",
+    re.ASCII,
+)
 _SEQUENCE = re.compile(
     r"(?:([+-]?\d+)\.\.([+-]?\d+)|([A-Za-z])\.\.([A-Za-z]))(?:\.\.([+-]?\d+))?"
 )
@@ -29,6 +39,10 @@ class UnpredictableWord(ValueError):
     """The word depends on something that lshell does not know."""
 
 
+class UnexpectedSyntax(UnpredictableWord):
+    """The text is more than the name of a command and its arguments."""
+
+
 class Word:
     """A word before {a,b}, "~" and wildcards are expanded."""
 
@@ -36,14 +50,25 @@ class Word:
         self.chars = []
         self.quoted = False
         self.redirection = False
+        # Set for the word of >&word and <&word.
+        self.copy = False
         # Set when the word contains a command substitution or ${...}.
         self.opaque = False
         # Set when the word contains "$$", which is not known here.
         self.process_number = False
+        # The command lines of $(...), `...`, <(...) and >(...).
+        self.substitutions = []
 
     def text(self):
         """Return the characters of the word."""
         return "".join(char for char, _ in self.chars)
+
+    def assigned_name(self):
+        """Return NAME when bash reads NAME=value, or None. Quotes make it plain text."""
+        match = _ASSIGNMENT.match(self.text())
+        if match and all(state == ACTIVE for _, state in self.chars[: match.end()]):
+            return match.group(1)
+        return None
 
 
 def _skip_substitution(text, start):
@@ -52,6 +77,8 @@ def _skip_substitution(text, start):
         end = start + 1
         while end < len(text) and text[end] != "`":
             end += 2 if text[end] == "\\" else 1
+        if end >= len(text):
+            raise UnexpectedSyntax(text[start:])
         return end + 1
     opening = text[start + 1]
     closing = ")" if opening == "(" else "}"
@@ -73,7 +100,46 @@ def _skip_substitution(text, start):
             if depth == 0:
                 return index + 1
         index += 1
-    return len(text)
+    raise UnexpectedSyntax(text[start:])
+
+
+def _substituted_line(text, start, end, in_double):
+    """Return the command line of the substitution between start and end."""
+    if text[start] != "`":
+        return text[start + 2 : end - 1]
+    line = text[start + 1 : end - 1]
+    if in_double and "\\" in line:
+        # Versions of bash do not agree on what it means.
+        raise UnexpectedSyntax(text[start:end])
+    return re.sub(r"\\([$`\\])", r"\1", line)
+
+
+def substitutions(text):
+    """Return the command lines of $(...), `...`, <(...) and >(...) in a command line."""
+    found = []
+    in_double = False
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "'" and not in_double:
+            index = text.find("'", index + 1)
+            if index < 0:
+                raise UnexpectedSyntax(text)
+        elif char == '"':
+            in_double = not in_double
+        elif char == "`" or (
+            text[index + 1 : index + 2] == "("
+            and (char == "$" or char in "<>" and not in_double)
+        ):
+            end = _skip_substitution(text, index)
+            found.append(_substituted_line(text, index, end, in_double))
+            index = end
+            continue
+        index += 1
+    return found
 
 
 def _read_dollar(text, index, word, in_double):
@@ -81,7 +147,12 @@ def _read_dollar(text, index, word, in_double):
     following = text[index + 1 : index + 2]
     if following and following in "({":
         word.opaque = True
-        return _skip_substitution(text, index)
+        end = _skip_substitution(text, index)
+        if following == "(":
+            word.substitutions.append(_substituted_line(text, index, end, in_double))
+        elif not _PARAMETER.fullmatch(text[index + 2 : end - 1]):
+            raise UnexpectedSyntax(text[index:end])
+        return end
     if (following and following in "[-") or (following and following in "'\"" and not in_double):
         raise UnpredictableWord(text[index:])
     if _NAME.match(following):
@@ -103,28 +174,59 @@ def _read_dollar(text, index, word, in_double):
     return index + 1
 
 
-def split_words(text):
-    """Return the words of one command, including the targets of redirections."""
+def _is_kept_before_redirection(word):
+    """Return False for the number in 2>file, which is not an argument."""
+    if word.chars[:1] == [("{", ACTIVE)]:  # {NAME}>file sets a variable
+        raise UnexpectedSyntax(word.text())
+    number = word.text().isdigit() and all(state == ACTIVE for _, state in word.chars)
+    return word.opaque or not number
+
+
+def split_words(text, strict=False):
+    """Return the words of one command, including the targets of redirections.
+
+    With strict, raise UnexpectedSyntax when bash would find something else, such as a
+    second command.
+    """
     words = []
     word = None
     in_double = False
     after_redirection = False
+    redirection = None
+    after_copy = False
     index = 0
     while index < len(text):
         char = text[index]
-        if word is None:
-            if char in _SEPARATORS:
-                if char not in " \t\n":
-                    after_redirection = char in "<>"
-                index += 1
+        if char in _SEPARATORS and not in_double:
+            if char in "<>" and text[index + 1 : index + 2] == "(":
+                if word is not None:
+                    raise UnexpectedSyntax(text)
+                word = Word()
+                word.redirection = after_redirection
+                after_redirection = False
+                word.opaque = True
+                end = _skip_substitution(text, index)
+                word.substitutions.append(_substituted_line(text, index, end, False))
+                index = end
                 continue
+            if word is not None:
+                if char not in "<>" or _is_kept_before_redirection(word):
+                    words.append(word)
+                word = None
+            if char in "<>":
+                after_redirection = True
+                redirection = index
+            elif char == "&" and redirection == index - 1:  # as in 2>&1
+                after_copy = True
+            elif strict and char not in " \t":
+                raise UnexpectedSyntax(text)
+            index += 1
+            continue
+        if word is None:
             word = Word()
             word.redirection = after_redirection
-            after_redirection = False
-        elif char in _SEPARATORS and not in_double:
-            words.append(word)
-            word = None
-            continue
+            word.copy = after_copy
+            after_redirection = after_copy = False
 
         if char == "\\":
             following = text[index + 1 : index + 2]
@@ -152,7 +254,9 @@ def split_words(text):
             index = _read_dollar(text, index, word, in_double)
         elif char == "`":
             word.opaque = True
-            index = _skip_substitution(text, index)
+            end = _skip_substitution(text, index)
+            word.substitutions.append(_substituted_line(text, index, end, in_double))
+            index = end
         else:
             word.chars.append((char, LITERAL if in_double else ACTIVE))
             index += 1
@@ -160,6 +264,11 @@ def split_words(text):
         raise UnpredictableWord(text)
     if word is not None:
         words.append(word)
+    if strict:
+        for word in words:
+            # Bash expands the word of >&word twice.
+            if word.copy and (word.opaque or not _PLAIN.fullmatch(word.text())):
+                raise UnexpectedSyntax(text)
     return words
 
 

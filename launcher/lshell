@@ -1,0 +1,29 @@
+#!/bin/sh
+# Start lshell with the Python it was installed for.
+#
+# -I makes Python ignore the files and the PYTHON* variables of the user. Installers
+# drop the options of a "#!python" line, so this script has to give it.
+# -X utf8 makes Python read every command line as UTF-8, whatever the locale of the login.
+
+script=$(command -p readlink -f -- "$0" 2>/dev/null) || script=$0
+prefix=${script%/*}
+prefix=${prefix%/*}
+
+for package in "$prefix"/lib/python3*/*-packages/lshell; do
+    version=${package%/*-packages/lshell}
+    version=${version##*/}
+    for python in "$prefix/bin/$version" "/usr/bin/$version" "/usr/local/bin/$version"; do
+        if [ -f "$package/launcher.py" ] && [ -x "$python" ]; then
+            # With several versions of Python, the last one is the most recent.
+            found_package=$package
+            found_python=$python
+            break
+        fi
+    done
+done
+
+if [ -z "${found_python-}" ]; then
+    echo "lshell: cannot find the lshell package, or the Python it was installed for" >&2
+    exit 1
+fi
+exec "$found_python" -I -X utf8 "$found_package/launcher.py" "$script" "$@"

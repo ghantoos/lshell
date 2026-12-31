@@ -50,6 +50,7 @@ class TestFunctions(unittest.TestCase):
         child.sendline("lslsls")
         child.sendline("lslsls")
         child.expect(pexpect.EOF, timeout=10)
+        child.wait()
 
         # Assert that the process exited
         self.assertIsNotNone(

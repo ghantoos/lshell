@@ -53,7 +53,8 @@ class CheckConfig:
             # dynamic loader ignores a file that is not a library.
             return probe(true_binary) == 0 and probe(env_binary, true_binary) != 0
         except OSError:
-            return False
+            # The check did not start, which tells nothing about the library.
+            return True
 
     def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
         """Force the calling of the methods below"""
@@ -252,6 +253,8 @@ class CheckConfig:
                 f"{logname}[{os.getpid()}]: {getuser()}: %(message)s"
             )
 
+        # Without %u, users share one file and all have to write to it.
+        personal = "%u" in str(self.conf.get("logfilename") or "%u")
         # read logfilename is exists, and set logfilename
         if self.conf.get("logfilename"):
             try:
@@ -282,15 +285,7 @@ class CheckConfig:
                 else:
                     # if log file is writable add new log file handler
                     logfile = os.path.join(log_directory, logfilename + ".log")
-                    # create log file if it does not exist, and set permissions
-                    with open(logfile, "a", encoding="utf-8"):
-                        pass
-                    try:
-                        # Group-writable logs support shared operational access
-                        # when /var/log/lshell is managed with group ownership.
-                        os.chmod(logfile, 0o660)
-                    except OSError:
-                        pass
+                    configured_files.prepare_log(logfile, personal)
                     # set logging handler
                     self.logfile = logging.FileHandler(logfile)
                     self.logfile.setFormatter(formatter)
@@ -384,12 +379,8 @@ class CheckConfig:
                                 )
                                 sys.exit(1)
                         elif stuff and key == "path":
-                            liste = ["", ""]
-                            for path in self._parse_config_value(stuff, key):
-                                for item in glob.glob(path):
-                                    liste[0] += os.path.realpath(item) + "/|"
-                            # remove double slashes
-                            liste[0] = liste[0].replace("//", "/")
+                            patterns = self._parse_config_value(stuff, key)
+                            liste = [configured_files.path_entries(patterns), ""]
                             self.conf_raw.update({key: str(liste)})
                         elif stuff and isinstance(
                             self._parse_config_value(stuff, key), list
@@ -406,12 +397,8 @@ class CheckConfig:
                     )
                     sys.exit(1)
                 elif key == "path":
-                    liste = ["", ""]
-                    for path in self._parse_config_value(value, "path"):
-                        for item in glob.glob(path):
-                            liste[0] += os.path.realpath(item) + "/|"
-                    # remove double slashes
-                    liste[0] = liste[0].replace("//", "/")
+                    patterns = self._parse_config_value(value, "path")
+                    liste = [configured_files.path_entries(patterns), ""]
                     self.conf_raw.update({key: str(liste)})
                 else:
                     self.conf_raw.update(dict([item]))
@@ -657,10 +644,10 @@ class CheckConfig:
 
         if "path" in self.conf_raw:
             self.conf["path"] = self._parse_config_value(self.conf_raw["path"], "path")
-            self.conf["path"][0] += self.conf["home_path"]
+            self.conf["path"][0] += os.path.realpath(self.conf["home_path"])
         else:
             self.conf["path"] = ["", ""]
-            self.conf["path"][0] = self.conf["home_path"]
+            self.conf["path"][0] = os.path.realpath(self.conf["home_path"])
 
         if "env_path" in self.conf_raw:
             self.conf["env_path"] = self._parse_config_value(

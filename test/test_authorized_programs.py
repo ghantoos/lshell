@@ -30,8 +30,12 @@ class TestAuthorizedPrograms(LshellTestCase):
         self.record = os.path.join(self.tempdir, "record")
         self.programs = os.path.join(self.tempdir, "bin")
         for name in ("ok", "bad", "sudo"):
-            # One line for each start: its name and its arguments, each in brackets.
-            script = f"#!/bin/sh\n{{ printf '[%s]' {name} \"$@\"; echo; }} >> {self.record}\n"
+            # One line for each start: its name and its arguments, each in brackets. It is
+            # written at once, because the programs of a pipeline start together.
+            script = (
+                f"#!/bin/sh\nline=$(printf '[%s]' {name} \"$@\")\n"
+                f"printf '%s\\n' \"$line\" >> {self.record}\n"
+            )
             self.write(f"{self.programs}/{name}", script, mode=0o755)
         self.write("a", "bad\n")
         self.write("dir/bad.txt", "bad\n")

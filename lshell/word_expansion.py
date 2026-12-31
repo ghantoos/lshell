@@ -355,9 +355,11 @@ def expand_stage(stage_text):
 def path_violation(paths, conf):
     """Check literal paths, returning (message type, item) or None."""
     for path in paths:
-        resolved = os.path.realpath(path)
-        if not sec.path_allowed(resolved, conf):
-            return "path", sec._format_path_for_message(resolved)
+        # Programs such as git replace a "~" at the start by themselves, even a quoted one.
+        for name in dict.fromkeys((path, os.path.expanduser(path))):
+            resolved = os.path.realpath(name)
+            if not sec.path_allowed(resolved, conf):
+                return "path", sec._format_path_for_message(resolved)
     return None
 
 

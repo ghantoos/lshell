@@ -59,6 +59,31 @@ class TestTransferMessages(LshellTestCase):
                                 self.assertNotIn("started", output)
                                 self.assertIn('lshell: forbidden git option: "--help"', output)
 
+    def test_git_path_with_a_tilde(self):
+        """Git replaces the ~ of a path itself, also when it was quoted."""
+        self.write("bin/git-upload-pack", "#!/bin/sh\necho \"started $*\"\n", 0o755)
+        options = {
+            "env_path": f"'{self.home}/bin'",
+            "allowed_shell_escape": "['git-upload-pack']",
+            "overssh": "['git-upload-pack']",
+        }
+        for executor in ("shellless", "bash_compat"):
+            for arguments, accepted in (
+                ("'~/project.git'", True),
+                ("~/project.git", True),
+                ("'~root/project.git'", False),
+                ("{'~'root/project.git,}", False),
+                ("{'~'root/../project.git,}", False),
+            ):
+                with self.subTest(executor=executor, arguments=arguments):
+                    line = f"git-upload-pack {arguments}"
+                    config = {**options, "runtime_executor": executor}
+                    ssh = self.transfer(line, **config).stdout
+                    typed = self.run_lshell(line, config=self.config(**config)).stdout
+                    for output in (ssh, typed):
+                        self.assertEqual("started" in output, accepted, output)
+                        self.assertEqual("lshell: forbidden path" in output, not accepted)
+
     def test_refused_direction(self):
         """The message says which direction is not allowed."""
         for command, option, message in (

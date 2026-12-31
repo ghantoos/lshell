@@ -127,12 +127,43 @@ def resolve_trusted_bash_path(candidates=None):
     return None
 
 
+class _AssignmentTracker:
+    """Tell whether a position is in a NAME=value word that sets a variable.
+
+    These are the first words of a command, and the arguments of export.
+    """
+
+    def __init__(self, line):
+        self.line = line
+        self.start = None
+        self.command = None
+
+    def sets_variable(self, piece):
+        """Read the next piece of the line."""
+        if lexer.is_active(piece) and self.line[piece.start] in lexer.WHITESPACE:
+            if self.start is not None and self.command is None:
+                word = self.line[self.start : piece.start]
+                self.command = None if lexer.assignment_name(word) else word
+            self.start = None
+        elif self.start is None:
+            self.start = piece.start
+        return (
+            self.start is not None
+            and self.command in (None, "export")
+            and lexer.assignment_name(self.line[self.start : piece.start]) is not None
+        )
+
+
 def _escape_value(value, in_double_quotes):
     """Escape what a shell would not interpret in the value of a variable.
 
     Unquoted whitespace still separates words, and wildcards still match files.
     """
-    special = r'["\\$`]' if in_double_quotes else r"""[|&;<>()$`"'\\#]"""
+    special = r'["\\$`]'
+    if not in_double_quotes:
+        special = r"""[|&;<>()$`"'\\#]"""
+        # They separate words too, and only a space can be written without quotes.
+        value = re.sub(r"[\t\n]", " ", value)
     return re.sub(special, r"\\\g<0>", value)
 
 
@@ -146,12 +177,14 @@ def expand_variables(line, escape_values=False, special=None, quoted=False):
     result = []
     position = 0
     after_value = False
+    words = _AssignmentTracker(line)
     for piece in lexer.pieces(line, quoted):
         if piece.start < position:
             continue
         position = piece.end
         text = line[piece.start : piece.end]
         value = None
+        sets_variable = words.sets_variable(piece)
         if piece.kind in lexer.EXPANSIONS:
             text = _expand_nested_variables(piece, text, escape_values, special)
         elif piece.kind == lexer.PLAIN and text == "$":
@@ -166,7 +199,10 @@ def expand_variables(line, escape_values=False, special=None, quoted=False):
             # In $NAME#text, no comment starts, even when the value is empty.
             text = "\\#"
         after_value = value is not None
-        if value is not None:
+        if value is not None and escape_values and sets_variable and not piece.in_double:
+            # As in a shell, B=$A copies the whole value.
+            text = f'"{_escape_value(value, True)}"'
+        elif value is not None:
             text = _escape_value(value, piece.in_double) if escape_values else value
         result.append(text)
     return "".join(result)

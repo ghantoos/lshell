@@ -369,7 +369,7 @@ class ShellCmd(cmd.Cmd, object):
                 reason = lexer.continuation(line)
                 if reason:
                     # As at the prompt, the command goes on with the next line.
-                    partial_line = line[:-1] if reason == "backslash" else line
+                    partial_line = lexer.join_lines(line, reason)
                     continue
                 partial_line = ""
                 self._run_script_line(line)
@@ -487,14 +487,13 @@ class ShellCmd(cmd.Cmd, object):
                                 self._report_open_quote()
                                 line = ""
                         else:
-                            line = partial_line + line
+                            # Input that was saved on Windows has another end of line.
+                            line = partial_line + line.rstrip("\r")
                             reason = lexer.continuation(line)
                             if reason:
                                 # Expect the rest of the command on the next line,
                                 # and show it with a bash like PS2 prompt.
-                                partial_line = (
-                                    line[:-1] if reason == "backslash" else line
-                                )
+                                partial_line = lexer.join_lines(line, reason)
                                 self.conf["promptprint"] = self.prompt2
                                 continue
                         partial_line = ""
@@ -792,14 +791,16 @@ class ShellCmd(cmd.Cmd, object):
         if hasattr(builtincmd, "BACKGROUND_JOBS") and builtincmd.BACKGROUND_JOBS:
             # Filter out completed jobs
             active_jobs = [
-                job for job in builtincmd.BACKGROUND_JOBS if builtincmd._job_is_running(job)
+                job
+                for job in builtincmd.BACKGROUND_JOBS
+                if builtincmd._job_is_running(job) and not builtincmd.outlives_session(job)
             ]
 
-            if active_jobs and self.kill_jobs_at_exit:
+            if self.kill_jobs_at_exit:
                 for job in active_jobs:
                     builtincmd._signal_job(job, signal.SIGKILL)
                     builtincmd.BACKGROUND_JOBS.remove(job)
-            else:
+            elif active_jobs:
                 # Warn the user
                 stopped = any(map(jobcontrol.is_stopped, active_jobs))
                 disabled = self.conf.get("disabled_builtins", [])

@@ -29,6 +29,7 @@ _ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 _REDIRECTION_RE = re.compile(r"<<<|<<-|<<|>>|>\||>&|<&|<>|<|>")
 _DESCRIPTOR_RE = re.compile(r"[0-9]+")
 _DUPLICATE_RE = re.compile(r"[0-9]+-?|-")
+_CONTROL_RE = re.compile(r"[\x00-\x1F\x7F]")
 
 
 class LexError(ValueError):
@@ -181,6 +182,34 @@ def strip_comment(line):
     except LexError:
         pass  # The caller reads the line again, and reports it.
     return line
+
+
+def has_unquoted_control(line):
+    """Return True for a control character that is not a tab or a line break in quotes.
+
+    A shell would read an unquoted line break as the end of the command. The commands of
+    $(...) and `...` are left out: they are read again on their own.
+    """
+    if not _CONTROL_RE.search(line):
+        return False
+    if _CONTROL_RE.search(line.replace("\n", "").replace("\t", "")):
+        return True
+    try:
+        for piece in pieces(line):
+            quoted = piece.kind == SINGLE_QUOTED or (piece.kind == PLAIN and piece.in_double)
+            if quoted or piece.kind in (COMMAND, BACKTICK, PROCESS):
+                continue
+            if _CONTROL_RE.search(line, piece.start, piece.end):
+                return True
+    except LexError:
+        return True
+    return False
+
+
+def join_lines(line, reason):
+    """Return what is typed so far, ready for the next line. See continuation()."""
+    # A shell removes a final backslash, but a line break in quotes belongs to the text.
+    return line[:-1] if reason == "backslash" else line + "\n"
 
 
 def continuation(line):

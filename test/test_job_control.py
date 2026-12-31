@@ -377,5 +377,23 @@ class TestJobControl(LshellTestCase):
         self.assertEqual(result.returncode, 0, "the daemon ended with the session")
 
 
+class TestNohup(LshellTestCase):
+    """What nohup starts is not stopped by exit."""
+
+    def test_logout(self):
+        """The job ends its work, and exit asks nothing. The other jobs are stopped."""
+        self.write("late.sh", "#!/bin/sh\nsleep 1\ntouch \"$1\"\n", mode=0o755)
+        config = self.config(
+            allowed="['nohup', './late.sh']", allowed_shell_escape="['nohup', './late.sh']"
+        )
+        # The result comes when the job has closed the output.
+        output = self.run_lshell("nohup ./late.sh kept &\nexit", config=config).stdout
+        self.assertNotIn("There are", output)
+        self.assertTrue(os.path.exists(f"{self.home}/kept"), output)
+        output = self.run_lshell("./late.sh other &\nexit\nexit", config=config).stdout
+        self.assertIn("There are running jobs", output)
+        self.assertFalse(os.path.exists(f"{self.home}/other"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -182,6 +182,11 @@ def _signal_job(job, signum):
     return delivered
 
 
+def outlives_session(job):
+    """Return True for a running job that nohup started: it goes on after the logout."""
+    return _job_command(job).split()[:1] == ["nohup"] and not jobcontrol.is_stopped(job)
+
+
 def suspend_job(job):
     """Add a stopped job to the list, or keep its entry, and tell the user."""
     job.lshell_stopped = True

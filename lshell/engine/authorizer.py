@@ -1,9 +1,9 @@
 """Canonical policy authorizer shared by runtime and diagnostics."""
 
 import os
-import re
 from typing import NamedTuple
 
+from lshell import lexer
 from lshell import sec
 from lshell import utils
 from lshell import variables
@@ -103,7 +103,7 @@ def authorize(
                     line=oline,
                 )
 
-    if re.findall(r"[\x00-\x1F\x7F]", oline):
+    if lexer.has_unquoted_control(oline):
         return _deny(
             reasons.FORBIDDEN_CONTROL_CHAR,
             canonical_ast,

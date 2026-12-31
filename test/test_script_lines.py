@@ -11,7 +11,7 @@ class TestScriptLines(LshellTestCase):
         for script, expected in (
             ("echo one \\\n  two", "one two\n"),
             ("echo a\\\nb\necho c", "ab\nc\n"),
-            ("echo 'a\n b'\necho c", "a b\nc\n"),
+            ("echo 'a\n b'\necho c", "a\n b\nc\n"),
             ('echo "it\'s \\\nfine"', "it's fine\n"),
             ("true && \\\n\\\necho x", "x\n"),
             ("echo last \\", "last\n"),

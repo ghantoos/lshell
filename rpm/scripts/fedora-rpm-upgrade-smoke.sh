@@ -34,7 +34,9 @@ check_installed() {
   grep -q 'upgrade-ok$' <<<"${OUTPUT}" || fail "no session with $1"
 }
 
-dnf install -y rpm-build python3-devel python3-setuptools python3-wheel util-linux
+# pyparsing: only to build the previous release.
+dnf install -y rpm-build python3-devel python3-setuptools python3-wheel python3-pyparsing \
+  util-linux
 rm -rf "${WORKDIR}"
 mkdir -p "${WORKDIR}"
 

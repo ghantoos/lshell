@@ -31,6 +31,34 @@ class TestTransferMessages(LshellTestCase):
             if event.get("event.outcome") == "failure"
         ]
 
+    def test_git_only_receives_a_repository(self):
+        """Git clients send no option to the server."""
+        for name in ("git-upload-pack", "git-receive-pack"):
+            self.write(f"bin/{name}", "#!/bin/sh\necho \"started $*\"\n", 0o755)
+        options = {
+            "env_path": f"'{self.home}/bin'",
+            "allowed_shell_escape": "['git-upload-pack', 'git-receive-pack']",
+            "overssh": "['git-upload-pack', 'git-receive-pack']",
+        }
+        for executor in ("shellless", "bash_compat"):
+            for name in ("git-upload-pack", "git-receive-pack"):
+                for arguments, accepted in (
+                    ("'project.git'", True),
+                    ("--help", False),
+                    ('"--he"lp', False),
+                    ("{--help,project.git}", False),
+                ):
+                    with self.subTest(executor=executor, name=name, arguments=arguments):
+                        line = f"{name} {arguments}"
+                        config = {**options, "runtime_executor": executor}
+                        ssh = self.transfer(line, **config).stdout
+                        typed = self.run_lshell(line, config=self.config(**config)).stdout
+                        for output in (ssh, typed):
+                            self.assertEqual("started project.git" in output, accepted, output)
+                            if not accepted:
+                                self.assertNotIn("started", output)
+                                self.assertIn('lshell: forbidden git option: "--help"', output)
+
     def test_refused_direction(self):
         """The message says which direction is not allowed."""
         for command, option, message in (

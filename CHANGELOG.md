@@ -14,6 +14,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Scripts:** `.lsh` scripts accept arguments, and commands on several lines.
 - **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented.
 - **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
+- **Git over SSH:** `git-upload-pack` and `git-receive-pack` only accept the path of a repository, which is what git clients send.
 
 **Breaking changes**
 

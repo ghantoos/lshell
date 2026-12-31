@@ -143,7 +143,7 @@ PROFILE_DEFINITIONS = {
             "sftp": 0,
             "overssh": ["rsync", "scp"],
             "sudo_commands": [],
-            "allowed_file_extensions": [".log", ".txt", ".yml", ".yaml"],
+            "allowed_file_extensions": ["<none>", ".log", ".txt", ".yml", ".yaml"],
             "path": [],
             "umask": "0027",
         },

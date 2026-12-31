@@ -120,7 +120,7 @@ pkg-deb-install-debian: require-docker
 pkg-previous-release:
     rm -rf build/previous
     mkdir -p build/previous
-    git archive 0.11.2 | tar -x -C build/previous
+    git archive 0.11.3 | tar -x -C build/previous
 
 # Upgrade from the previous release to the built Debian package, then remove it
 [private]

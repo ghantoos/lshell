@@ -2,7 +2,7 @@
 
 import sys
 
-__version__ = "1.0.0rc7"
+__version__ = "1.0.0rc8"
 
 # Required config variable list per user
 required_config = ["allowed", "forbidden", "warning_counter"]

@@ -1,8 +1,9 @@
 name: GitHub Release
 
-# `just release` pushes the tag of a version once the tests have passed on main. This
-# creates its GitHub release from the changelog. pypi-publish.yml publishes it on PyPI.
+# Create the GitHub release of a tag from the changelog. release-tag.yml starts this once
+# the tests have passed on main. pypi-publish.yml publishes the version on PyPI.
 on:
+  workflow_dispatch:
   push:
     tags:
     - "[0-9]*"

@@ -71,6 +71,18 @@ class TestPathEntries(LshellTestCase):
             resolve._matching_directories("shared/*", self.tempdir), directories[1:]
         )
 
+    def test_the_whole_disk(self):
+        """The root directory can be allowed or denied in every way."""
+        for path, allowed in (
+            ("['/']", True),
+            ("['/tmp'] + ['/']", True),
+            (f"['{self.shared}/*'] - ['/']", False),
+        ):
+            with self.subTest(path=path):
+                config = self.config(path=path)
+                output = self.run_lshell(f"cat {self.outside}/file", config=config).stdout
+                self.assertEqual("OUTSIDE" in output, allowed)
+
 
 if __name__ == "__main__":
     unittest.main()

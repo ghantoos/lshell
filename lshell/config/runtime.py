@@ -79,7 +79,8 @@ class CheckConfig:
             if os.path.isfile(launcher) and os.access(launcher, os.X_OK):
                 return probe(launcher, probe_binary) != 0
         except OSError:
-            return False
+            # The check did not start, which tells nothing about the library.
+            return True
         return True
 
     def __init__(

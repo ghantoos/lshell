@@ -40,6 +40,7 @@ Includes all the changes of 0.11.2. Some of them are breaking: read that section
 - Log files have mode 600 and their directory 3770, so users have no access to the logs of the others. Existing files change when their user logs in. A file shared by all users, with a `logfilename` that has no `%u`, keeps mode 660. If you created the directory yourself, run `chmod 3770 /var/log/lshell`. Users own their log file: to keep logs that they cannot change, use `logfilename : syslog`.
 - Users can no longer set the variables of git (`GIT_*`) and `TAR_OPTIONS`. If they need one, set it with `env_vars`.
 - In `bash_compat`, the commands inside `$(...)` always use the `C.UTF-8` locale.
+- The noexec library stays in use when `lshell` cannot start the program that checks it.
 - When the configuration is reloaded, command line options stay in force, and relative paths keep the meaning they had at login.
 
 #### New

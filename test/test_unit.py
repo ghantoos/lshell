@@ -544,6 +544,15 @@ class TestFunctions(unittest.TestCase):
         self.assertNotIn("BASH_ENV", child_env)
         self.assertNotIn("ENV", child_env)
 
+    @patch("lshell.config.runtime.subprocess.run", side_effect=BlockingIOError)
+    def test_noexec_library_is_kept_when_the_check_cannot_start(self, mock_run):
+        """The library stays in use when there are too many processes to check it."""
+        with tempfile.NamedTemporaryFile() as fake_lib:
+            args = self.args + [f"--path_noexec='{fake_lib.name}'"]
+            userconf = CheckConfig(args).returnconf()
+            self.assertEqual(userconf["path_noexec"], fake_lib.name)
+        mock_run.assert_called()
+
     @patch("lshell.config.runtime.subprocess.run")
     @patch("lshell.config.runtime.os.access", return_value=False)
     @patch("lshell.config.runtime.os.path.isfile", return_value=False)

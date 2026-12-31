@@ -2,6 +2,7 @@
 
 import os
 import random
+import time
 import unittest
 from getpass import getuser
 import pexpect
@@ -403,13 +404,25 @@ class TestFunctions(unittest.TestCase):
             self.assertNotIn("Exception:", output)
             return output
 
+        def interrupt():
+            # Python keeps a Ctrl+C that comes just before it waits for a key until the
+            # next key, so wait until the process sleeps.
+            stat = f"/proc/{child.pid}/stat"
+            deadline = time.monotonic() + 20
+            while os.path.exists(stat) and time.monotonic() < deadline:
+                with open(stat, encoding="utf-8") as handle:
+                    if handle.read().rpartition(")")[2].split()[0] == "S":
+                        break
+                time.sleep(0.01)
+            child.sendcontrol("c")
+
         try:
             child.expect(PROMPT)
             for idx in range(10):
                 child.sendline(f"echo iteration_{idx} \\")
                 child.expect(">")
                 if idx % 2 == 0:
-                    child.sendcontrol("c")
+                    interrupt()
                     expect_clean_prompt()
                 else:
                     child.sendline(f'"tail_{idx}"')
@@ -418,7 +431,7 @@ class TestFunctions(unittest.TestCase):
 
             child.sendline('echo "unterminated')
             child.expect(">")
-            child.sendcontrol("c")
+            interrupt()
             expect_clean_prompt()
 
             child.sendline("echo AFTER_STORM")

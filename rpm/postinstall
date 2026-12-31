@@ -16,6 +16,10 @@ chmod 3770 /var/log/lshell
 # On fresh install, add lshell to /etc/shells if needed.
 if [ "${1:-0}" = "1" ] && [ -f /etc/shells ]; then
     if ! grep -q '^/usr/bin/lshell$' /etc/shells; then
+        # The last line may not be complete.
+        if [ -n "$(tail -c 1 /etc/shells)" ]; then
+            echo >> /etc/shells
+        fi
         printf '%s\n' '/usr/bin/lshell' >> /etc/shells
     fi
 fi

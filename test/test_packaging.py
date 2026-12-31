@@ -8,6 +8,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from test.support import TOPDIR, LshellTestCase
@@ -233,6 +234,20 @@ class TestPackageVersion(unittest.TestCase):
         for name in re.findall(r"^Source[1-9]:\s*(\S+)", spec, re.M):
             self.assertIn(f"/app/rpm/{name} ", build)
             self.assertNotIn("lshell.conf", read("rpm", name))
+
+    def test_rpm_adds_the_shell_on_its_own_line(self):
+        """The last line of /etc/shells may not be complete."""
+        script = read("rpm", "postinstall")
+        script = script[script.index("# On fresh install") :]
+        for before in ("/bin/sh\n", "/bin/sh"):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as directory:
+                shells = os.path.join(directory, "shells")
+                with open(shells, "w", encoding="utf-8") as handle:
+                    handle.write(before)
+                subprocess.run(
+                    ["sh", "-euc", script.replace("/etc/shells", shells), "sh", "1"], check=True
+                )
+                self.assertEqual(read(shells), "/bin/sh\n/usr/bin/lshell\n")
 
     def test_deb_build_dependencies(self):
         """The build backend of pyproject.toml must be in Build-Depends."""

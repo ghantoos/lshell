@@ -2,6 +2,8 @@
 
 import contextlib
 import io
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -56,6 +58,24 @@ class TestSystemSetup(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertIn("Invalid mode value", stderr.getvalue())
+
+    def test_shell_is_added_on_its_own_line(self):
+        """The last line of the file may not be complete."""
+        path = "/usr/local/bin/lshell"
+        for before, after in (
+            ("", f"{path}\n"),
+            ("/bin/sh\n", f"/bin/sh\n{path}\n"),
+            ("/bin/sh", f"/bin/sh\n{path}\n"),
+            (f"/bin/sh\n{path}", f"/bin/sh\n{path}"),
+        ):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as directory:
+                shells = os.path.join(directory, "shells")
+                with open(shells, "w", encoding="utf-8") as handle:
+                    handle.write(before)
+                with patch.dict(os.environ, {"LSHELL_SHELLS_FILE": shells}):
+                    systemsetup._ensure_shell_entry(path)
+                with open(shells, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), after)
 
     def test_resolve_lshell_path_auto_errors_when_binary_missing(self):
         """Auto shell-path resolution should fail when lshell is not in PATH."""

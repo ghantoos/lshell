@@ -67,10 +67,12 @@ def _ensure_shell_entry(shell_path):
     shells_file = os.environ.get("LSHELL_SHELLS_FILE", "/etc/shells")
     if os.path.exists(shells_file):
         with open(shells_file, "r", encoding="utf-8") as stream:
-            entries = [line.strip() for line in stream if line.strip()]
-        if shell_path not in entries:
+            content = stream.read()
+        if shell_path not in map(str.strip, content.splitlines()):
+            # The last line may not be complete.
+            separator = "\n" if content and not content.endswith("\n") else ""
             with open(shells_file, "a", encoding="utf-8") as stream:
-                stream.write(f"{shell_path}\n")
+                stream.write(f"{separator}{shell_path}\n")
     else:
         with open(shells_file, "w", encoding="utf-8") as stream:
             stream.write(f"{shell_path}\n")

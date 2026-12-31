@@ -15,17 +15,24 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented.
 - **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
 
+**Breaking changes**
+
+- **Commands:** `>`, `<`, `$(...)` and backquotes are refused by default, even if `forbidden` does not list them. If your users need them, set `runtime_executor : bash_compat`.
+- **Bash syntax:** commands such as `eval` and `exec`, and forms such as `${NAME%...}`, are always refused.
+- **Scripts:** they need a first line such as `#!/bin/sh`.
+- **Exit status:** sessions return the status of their last command instead of 0.
+- **`policy_commands`:** removed. Delete it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
+- **Sections:** `[user:username]` was ignored and now applies. When several groups apply, the primary group wins.
+- **`include_dir`:** only the files that match its pattern are loaded. Users must be able to read them, or their session does not start.
+- **Names with a space:** in `allowed`, write `'"/opt/my tool"'`.
+- **Output:** `help` and `policy-show --json` have a new format.
+- **Python:** 3.10 or newer is required.
+
 **Before upgrading**
 
 - Check your accounts with `lshell policy-show --user NAME`. If you skipped 0.11.2 or 0.11.3, read their sections too.
-- Python 3.10 or newer is required.
-- If your users need `>`, `<` or `$(...)`, set `runtime_executor : bash_compat`.
-- Scripts need a first line such as `#!/bin/sh`. Bash commands such as `eval` and `exec`, and forms such as `${NAME%...}`, are always refused.
-- `policy_commands` is gone: remove it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
-- `[user:username]` sections were ignored and now apply: check their content. When several groups apply, the primary group wins.
-- `include_dir` only loads the files that match its pattern. Users must be able to read them, or their session does not start.
-- Sessions return the status of their last command instead of 0, and the output of `help` and `policy-show --json` changed. Check the scripts that use them.
-- With `pip`, save a copy of your `lshell.conf`: upgrading replaces the one that `pip` installed. With the RPM, the configuration is now in `/etc`. Copy your changes from `/usr/etc/lshell.conf.rpmsave`.
+- With `pip`, save a copy of your `lshell.conf`: upgrading replaces the one that `pip` installed.
+- With the RPM, the configuration is now in `/etc`. Copy your changes from `/usr/etc/lshell.conf.rpmsave`.
 
 ### v0.11.3 30/12/2026
 A security release, recommended for everyone.

@@ -59,9 +59,12 @@ A fix release, recommended for everyone.
 ```
 
 - **First, what changed:** one line per theme, which starts with its name and groups all the related changes. Say what is different now, in plain words.
-- **Then, before upgrading:** what users or admins need to do or know. Leave this part out if there is nothing.
+- **Then, breaking changes:** what can stop an existing setup from working, one line each, under a "Breaking changes" heading. This list is complete, even for rare cases.
+- **Last, before upgrading:** the steps that users or admins need to follow, and what they need to know.
 
-Do not write one entry per change. Leave out internal work, and group small fixes in one line. Always mention a change that can break an existing setup.
+Leave out a heading that has nothing under it.
+
+Do not write one entry per change. Leave out internal work, and group small fixes in one line.
 
 ## What happens when you run it?
 

@@ -11,6 +11,8 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 
+from lshell import account
+
 try:  # POSIX-only file lock support.
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX fallback.
@@ -181,9 +183,15 @@ def running_sessions(username):
     # The child of a session has the same name until it starts its program. Accounts
     # can share a user id.
     return sum(
-        parent not in sessions and logname in (None, username)
+        parent not in sessions and _account_name(logname) in (None, username)
         for parent, logname in sessions.values()
     )
+
+
+def _account_name(logname):
+    """Return the name that a session of this user takes from its LOGNAME, or None."""
+    entry = account.find(os.getuid(), logname) if logname else None
+    return entry.pw_name if entry else logname
 
 
 def _is_pid_alive(pid):

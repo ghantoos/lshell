@@ -25,6 +25,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Exit status:** sessions return the status of their last command instead of 0.
 - **`policy_commands`:** removed. Delete it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
 - **Sections:** `[user:username]` was ignored and now applies. When several groups apply, the primary group wins.
+- **User name and home:** they come from the system account, not from `LOGNAME` and `HOME`. To use another home, set `home_path`.
 - **`include_dir`:** only the files that match its pattern are loaded. Users must be able to read them, or their session does not start.
 - **Lists:** a comment before `+ [...]` or `- [...]` is refused, because the list after it applied anyway.
 - **`allowed_file_extensions`:** it also applies to words such as `if=FILE`.

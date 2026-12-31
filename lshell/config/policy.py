@@ -80,7 +80,7 @@ def build(conf_raw, username, home, parse_value, warn):
         home = os.path.normpath(home)
     if not home:
         # An empty name is the current directory, and the user can use the home.
-        raise ValueError("no home directory: the HOME environment variable is not set")
+        raise ValueError("no home directory: the account has none, and home_path is not set")
     policy["home_path"] = home
 
     policy["path"] = [[], []]

@@ -13,7 +13,7 @@ lshell --config /etc/lshell.conf --help >/dev/null
 
 # A session must start and run a command with the configuration of the package.
 dnf install -y util-linux
-OUTPUT="$(printf 'echo rpm-smoke-ok\n' | runuser -u nobody -- env HOME=/tmp lshell)"
+OUTPUT="$(printf 'echo rpm-smoke-ok\n' | runuser -u nobody -- lshell --home_path=/tmp)"
 grep -q 'rpm-smoke-ok$' <<<"${OUTPUT}"
 
 # Validate the dedicated RPM test profile parses and resolves policy layers.

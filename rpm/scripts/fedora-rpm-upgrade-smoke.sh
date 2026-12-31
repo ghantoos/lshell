@@ -30,7 +30,7 @@ build_rpm() {
 check_installed() {
   [ "$(rpm -q --qf '%{VERSION}' lshell)" = "$1" ] || fail "$1 is not installed"
   grep -qx /usr/bin/lshell /etc/shells || fail "lshell is not in /etc/shells"
-  OUTPUT="$(printf 'echo upgrade-ok\n' | runuser -u nobody -- env HOME=/tmp lshell)"
+  OUTPUT="$(printf 'echo upgrade-ok\n' | runuser -u nobody -- lshell --home_path=/tmp)"
   grep -q 'upgrade-ok$' <<<"${OUTPUT}" || fail "no session with $1"
 }
 

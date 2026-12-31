@@ -4,6 +4,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stderr
+from getpass import getuser
 from unittest.mock import patch
 
 from test.support import LshellTestCase
@@ -20,9 +21,10 @@ class TestLogFiles(LshellTestCase):
 
     def test_permissions(self):
         """Only a file that several users share is open to the group."""
+        user = getuser()
         for logfilename, name, expected in (
-            (None, "somebody.log", 0o600),
-            ("%u-log", "somebody-log.log", 0o600),
+            (None, f"{user}.log", 0o600),
+            ("%u-log", f"{user}-log.log", 0o600),
             ("everybody", "everybody.log", 0o660),
         ):
             with self.subTest(logfilename=logfilename):
@@ -32,7 +34,7 @@ class TestLogFiles(LshellTestCase):
                 path = os.path.join(self.tempdir, name)
                 with open(path, "w", encoding="utf-8"):
                     os.chmod(path, 0o664)
-                self.run_lshell("echo hi", config=config, env={"LOGNAME": "somebody"})
+                self.run_lshell("echo hi", config=config)
                 self.assertEqual(self.mode(name), expected)
                 with open(path, encoding="utf-8") as handle:
                     self.assertIn("echo hi", handle.read())

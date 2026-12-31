@@ -16,6 +16,7 @@ from test.support import LSHELL, TOPDIR, LshellTestCase
 
 from lshell import variables
 from lshell.config import diagnostics
+from lshell.config import policy
 from lshell.config import schema
 
 TYPED_KEYS = {
@@ -327,11 +328,11 @@ class TestUnknownOptions(LshellTestCase):
                 message = result.stderr.strip().removeprefix("lshell: ")
                 self.assertIn(message, self.run_lshell("true", config=config).stdout)
 
-    def test_session_without_a_home(self):
-        """The home is part of the allowed paths, so it must be known."""
-        output = self.run_lshell("echo reached", env={"HOME": ""}).stdout
-        self.assertNotIn("reached", output)
-        self.assertIn("no home directory", output)
+    def test_account_without_a_home(self):
+        """An empty name would be the current directory."""
+        conf = {"allowed": "['ls']"}
+        with self.assertRaisesRegex(ValueError, "no home directory"):
+            policy.build(conf, "user", "", schema.parse_config_value, print)
 
     @unittest.skipIf(os.geteuid() == 0, "root can enter every directory")
     def test_home_that_cannot_be_entered(self):

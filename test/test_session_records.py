@@ -4,6 +4,8 @@ import glob
 import os
 import tempfile
 import unittest
+from getpass import getuser
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test.support import LshellTestCase
@@ -59,20 +61,35 @@ class TestSessionRecords(LshellTestCase):
     def test_sessions_are_counted_without_their_records(self):
         """Users can delete their records, for example with SFTP."""
         config = self.config(max_sessions_per_user="1")
-        environment = {"TMPDIR": self.shared, "LOGNAME": "somebody"}
+        environment = {"TMPDIR": self.shared}
         child = self.spawn_lshell(config=config, env=environment)
         self.addCleanup(child.close)
-        records = glob.glob(f"{self.shared}/lshell-*/somebody/session-*.json")
+        records = glob.glob(f"{self.shared}/lshell-*/*/session-*.json")
         self.assertEqual(len(records), 1)
         os.remove(records[0])
         denied = "session denied: max_sessions_per_user=1 reached"
-        output = self.run_lshell("echo hi", config=config, env=environment).stdout
-        self.assertIn(denied, output)
+        for name in (getuser(), "root", "no-such-user"):
+            with self.subTest(name=name):
+                environment["LOGNAME"] = name
+                output = self.run_lshell("echo hi", config=config, env=environment).stdout
+                self.assertIn(denied, output)
 
-        # Another account can have the same user id.
-        environment["LOGNAME"] = "other"
-        output = self.run_lshell("echo hi", config=config, env=environment).stdout
-        self.assertIn("$ hi\n", output)
+    def test_accounts_that_share_a_user_id(self):
+        """Each one has its own sessions."""
+        names = ("one", "two")
+
+        def find(_uid, claimed):
+            return SimpleNamespace(pw_name=claimed if claimed in names else "one")
+
+        processes = {10: (1, "one"), 11: (1, "two"), 12: (1, "bad"), 13: (1, None), 14: (10, "one")}
+        processes[os.getpid()] = (1, "one")
+        with (
+            patch("lshell.containment.account.find", find),
+            patch("lshell.containment.os.listdir", return_value=[*map(str, processes), "x"]),
+            patch("lshell.containment._session_of_process", processes.get),
+        ):
+            self.assertEqual(containment.running_sessions("one"), 3)
+            self.assertEqual(containment.running_sessions("two"), 2)
 
     def test_names_taken_by_others_are_skipped(self):
         """A file, a link, or an open directory in place of ours is not used."""

@@ -346,6 +346,18 @@ class TestUnknownOptions(LshellTestCase):
             result.stdout, f'lshell: home directory "{closed}": Permission denied\n'
         )
 
+    def test_logpath_has_a_default(self):
+        """A session starts without this option."""
+        config = self.config()
+        with open(config, encoding="utf-8") as handle:
+            lines = [line for line in handle if not line.startswith("logpath")]
+        with open(config, "w", encoding="utf-8") as handle:
+            handle.writelines(lines)
+        result = self.run_lshell("echo hi", config=config)
+        self.assertIn("hi", result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
     def test_known_options(self):
         """Every option of the command line and of the sample file is known."""
         with open(f"{TOPDIR}/etc/lshell.conf", encoding="utf-8") as handle:

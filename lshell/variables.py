@@ -19,6 +19,9 @@ else:
     CONF_PREFIX = ""
 configfile = CONF_PREFIX + "/etc/lshell.conf"  # pylint: disable=invalid-name
 
+# directory of the logs, when logpath is not set
+LOG_DIRECTORY = "/var/log/lshell/"
+
 # history file
 HISTORY_FILE = ".lhistory"
 

@@ -332,7 +332,9 @@ class CheckConfig:
         else:
             logfilename = getuser()
 
-        log_directory = os.path.join(self.conf["start_directory"], self.conf["logpath"])
+        log_directory = os.path.join(
+            self.conf["start_directory"], self.conf.get("logpath", variables.LOG_DIRECTORY)
+        )
 
         if self.conf["loglevel"] > 0:
             try:

@@ -813,11 +813,14 @@ def check_allowed_file_extensions(command_line, allowed_extensions, literal=Fals
 
     candidates = []
     for index, token in enumerate(tokens[1:]):
-        if _is_assignment_word(token):
-            continue
-
         # Parse option values such as `--include=*.log` as potential file globs.
-        if token.startswith("-"):
+        if _is_assignment_word(token):
+            if tokens[0] == "export" or index == pattern_index:
+                continue
+            # Commands such as dd read if=FILE, but a file can also have such a name.
+            whole = os.path.lexists(token)
+            values_to_check = [token if whole else token.partition("=")[2]]
+        elif token.startswith("-"):
             if "=" in token:
                 value = token.split("=", 1)[1]
                 values_to_check = [value] if value else []

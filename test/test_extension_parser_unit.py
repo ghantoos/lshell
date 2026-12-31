@@ -2,6 +2,7 @@
 
 import io
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +60,37 @@ class TestExtensionParser(unittest.TestCase):
         )
         self.assertTrue(allowed)
         self.assertIsNone(disallowed)
+
+    def test_extension_of_named_arguments(self):
+        """Commands such as dd name their files with if=FILE."""
+        for line, expected in (
+            ("dd if=x.log", None),
+            ("dd if=x.log of=y.log bs=1M count=1", None),
+            ("dd if=x.pdf", [".pdf"]),
+            ("dd if=x.log of=/tmp/y.pdf", [".pdf"]),
+            ("cat a=b.pdf", [".pdf"]),
+            ("cat a=/etc/passwd", ["<none>"]),
+            ("cat a= x.log", None),
+            ("grep ip=10.0.0.1 x.log", None),
+            ("grep -e a x=y.pdf", [".pdf"]),
+            ("export LANG=fr_CA.UTF-8", None),
+        ):
+            with self.subTest(line=line):
+                allowed, disallowed = sec.check_allowed_file_extensions(line, [".log"])
+                self.assertEqual((allowed, disallowed), (expected is None, expected))
+
+    def test_extension_of_a_file_named_like_an_assignment(self):
+        """The name of the file decides."""
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            for name in ("a=b", "a=", "a=b.log"):
+                with open(name, "w", encoding="utf-8"):
+                    pass
+            for name, expected in (("a=b", False), ("a=", False), ("a=b.log", True)):
+                with self.subTest(name=name):
+                    line = f"cat {name} x.log"
+                    self.assertIs(sec.check_allowed_file_extensions(line, [".log"])[0], expected)
 
     def test_allowed_extension_check_ignores_literal_when_file_like_present(self):
         """Treat bare literals as non-files when explicit file-like args exist."""

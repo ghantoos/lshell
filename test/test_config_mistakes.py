@@ -123,6 +123,38 @@ class TestSessions(LshellTestCase):
         self.assertIn("unknown syntax: true", output)
         self.assertIn("lshow", output)
 
+    def test_comment_before_a_list_to_add(self):
+        """What looks like a comment does not extend the policy."""
+        for key, value, following in (
+            ("allowed", "['echo'] # + ['true']", "+ ['true']"),
+            ("allowed", "['echo', 'true'] # - ['true']", "- ['true']"),
+            ("path", "['/tmp'] #+['/etc']", "+['/etc']"),
+        ):
+            with self.subTest(value=value):
+                config = self.config(**{key: value})
+                error = f"'{key}' has a comment before {following}"
+                self.assertEqual(self.error(config), f"lshell: config: {error}")
+                shown = subprocess.run(
+                    [LSHELL, "policy-show", "--config", config],
+                    capture_output=True,
+                    text=True,
+                    env=self.environment(),
+                    check=False,
+                )
+                self.assertEqual((shown.returncode, shown.stderr), (1, f"lshell: {error}\n"))
+
+    def test_other_comments_in_a_list(self):
+        """They have no effect."""
+        for value in (
+            "['echo'] # + the rest",
+            "['echo', # text\n  'true'] + ['cat']",
+            "['echo'] # text\n  + ['cat']",
+            "['#', 'echo'] + ['cat']",
+        ):
+            with self.subTest(value=value):
+                config = self.config(allowed=value)
+                self.assertIn("$ reached\n", self.run_lshell("echo reached", config=config).stdout)
+
     def test_empty_value_can_be_extended(self):
         """+[...] in a later section adds to the empty list."""
         user = os.environ.get("USER") or os.popen("id -un").read().strip()

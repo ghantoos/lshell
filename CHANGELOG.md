@@ -26,6 +26,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **`policy_commands`:** removed. Delete it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
 - **Sections:** `[user:username]` was ignored and now applies. When several groups apply, the primary group wins.
 - **`include_dir`:** only the files that match its pattern are loaded. Users must be able to read them, or their session does not start.
+- **Lists:** a comment before `+ [...]` or `- [...]` is refused, because the list after it applied anyway.
 - **Names with a space:** in `allowed`, write `'"/opt/my tool"'`.
 - **Output:** `help` and `policy-show --json` have a new format.
 - **Python:** 3.10 or newer is required.

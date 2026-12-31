@@ -15,8 +15,10 @@ import configparser
 import contextlib
 import glob
 import grp
+import io
 import os
 import re
+import tokenize
 
 from lshell import configured_files
 from lshell.config import schema
@@ -33,6 +35,18 @@ MERGE_LIST_KEYS = {
 }
 
 _MERGE_TOKEN_SPLIT = re.compile(r"((?:\+|-)\s*\[[^\]]+\])")
+
+
+def _ends_with_comment(text):
+    """Return True when Python ignores the end of the last line of a value."""
+    last = None
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text.lstrip()).readline):
+            if token.type in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE) and token.string:
+                last = token
+    except (tokenize.TokenError, SyntaxError):
+        return False  # The value itself is refused later.
+    return last is not None and last.type == tokenize.COMMENT
 
 
 def read_files(parser, files):
@@ -258,9 +272,13 @@ def merge_section(
             )
 
         if len(split) > 1 and key in MERGE_LIST_KEYS:
-            for token in split:
+            for index, token in enumerate(split):
                 if not token.strip():
                     continue
+
+                if index + 1 < len(split) and _ends_with_comment(token):
+                    # What follows looks like a comment, but would apply.
+                    on_error(f"'{key}' has a comment before {split[index + 1]}")
 
                 if token.startswith("-") or token.startswith("+"):
                     conf_raw.update(

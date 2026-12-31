@@ -57,6 +57,28 @@ class TestForbiddenDirectories(CompletionTestCase):
             self.assertNotIn("hidden", self.tab(f"{command} link/"))
 
 
+class TestCommandNames(CompletionTestCase):
+    """Tab after the start of a command."""
+
+    allowed = "['cat', 'echo', 'grep', 'sudo']"
+
+    def test_space_after_the_only_match(self):
+        """The user can type the arguments at once, as after a file."""
+        options = {"allowed": self.allowed, "sudo_commands": "['cat', 'grep']"}
+        child = self.spawn_lshell(config=self.config(**options))
+        for keys, expected in (
+            ("ec\tdone", "echo done"),
+            ("true || ec\tdone", "true || echo done"),
+            ("sudo gr\t-V", "sudo grep -V"),
+            ("c\t", "c"),
+        ):
+            with self.subTest(keys=keys):
+                child.send(keys)
+                child.expect_exact(expected)
+                child.send("\x03")
+                child.expect_exact("P:~$ ")
+
+
 class TestNamesWithSpecialCharacters(CompletionTestCase):
     """What Tab writes must be read as the name of the file."""
 

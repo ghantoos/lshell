@@ -411,6 +411,7 @@ class ShellCmd(cmd.Cmd, object):
         self.preloop()
         if self.use_rawinput and self.completekey:
             self._read_history()
+            self._keep_history_on_hangup()
             readline.set_history_length(self.conf["history_size"])
             readline.set_completer_delims(
                 readline.get_completer_delims().replace("-", "")
@@ -536,6 +537,24 @@ class ShellCmd(cmd.Cmd, object):
             except IOError:
                 pass
 
+    def _keep_history_on_hangup(self):
+        """Write the history when the window is closed or the connection is lost."""
+        previous = signal.getsignal(signal.SIGHUP)
+        if previous == signal.SIG_IGN:
+            return
+        session = os.getpid()
+
+        def hang_up(signum, frame):
+            if os.getpid() == session:
+                self._write_history()
+            if callable(previous):
+                previous(signum, frame)
+                return
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+        signal.signal(signal.SIGHUP, hang_up)
+
     def _write_history(self):
         path = self._history_path()
         if path is None:
@@ -597,7 +616,12 @@ class ShellCmd(cmd.Cmd, object):
                 # call the lshell allowed commands completion
                 compfunc = completion.completenames
 
-            self.completion_matches = compfunc(self.conf, text, line, begidx, endidx)
+            matches = compfunc(self.conf, text, line, begidx, endidx)
+            commands = (completion.completenames, completion.complete_sudo)
+            if compfunc in commands and len(set(matches)) == 1:
+                # The name is complete: its arguments can follow, as after a file.
+                matches = [f"{matches[0]} "]
+            self.completion_matches = matches
         try:
             return self.completion_matches[state]
         except IndexError:
@@ -638,7 +662,7 @@ class ShellCmd(cmd.Cmd, object):
                 self.run_line(line)
             return None
         self.lastcmd = line
-        if cmd == "quit" and arg:
+        if cmd in ("quit", "logout") and arg:
             cmd, line = "exit", f"exit {arg}"
         # The engine runs the rest of "help && ls" and expands "exit $?". The
         # argument of lshow is a command line, unless its output is piped.
@@ -705,6 +729,10 @@ class ShellCmd(cmd.Cmd, object):
 
     def do_quit(self, arg=None):
         """Handle quit exactly like exit."""
+        return self.do_exit(arg)
+
+    def do_logout(self, arg=None):
+        """Handle logout exactly like exit."""
         return self.do_exit(arg)
 
     def do_lshow(self, arg=None):

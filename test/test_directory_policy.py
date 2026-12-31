@@ -54,6 +54,13 @@ class TestDirectoryPolicy(LshellTestCase):
         self.assertIn('forbidden path: "/etc/"', output)
         self.assertIn(f"P:~$ {self.home}\n", output)
 
+    def test_cd_to_the_previous_directory_shows_it(self):
+        """As in other shells, so the user knows where the session is."""
+        os.mkdir(os.path.join(self.home, "docs"))
+        output = self.session("cd docs", "cd -", "cd - && echo done")
+        self.assertIn(f"$ {self.home}\n", output)
+        self.assertIn(f"$ {self.home}/docs\ndone\n", output)
+
     def test_session_returns_home_when_its_directory_is_no_longer_allowed(self):
         """A session is not stuck after the policy removes its directory."""
         config = self.config(path="['/usr']")

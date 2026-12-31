@@ -73,6 +73,7 @@ BUILTIN_HELP = {
     "help": "help [command]: list the commands, or describe a built-in command",
     "history": "history: print the command history",
     "jobs": "jobs: list the background and stopped jobs",
+    "logout": "logout [status]: same as exit",
     "lshow": "lshow [command]: show your policy, or check if a command is allowed",
     "quit": "quit [status]: same as exit",
     "source": "source file: set the variables that a file exports",
@@ -88,7 +89,7 @@ def validate_disabled_builtins(names):
     A typo must not leave a command enabled.
     """
     for name in sorted(set(names) - DISABLEABLE_BUILTINS):
-        if name in ("exit", "quit"):
+        if name in ("exit", "quit", "logout"):
             hint = "use 'disable_exit' instead"
         elif name == "export" or name in OPTIONAL_BUILTINS:
             hint = "remove it from 'allowed' instead"
@@ -356,7 +357,8 @@ def cmd_cd(directory, conf):
             if len(wilddir) >= 1:
                 directory = wilddir[0]
         # go previous directory
-        if directory == "-":
+        to_previous = directory == "-"
+        if to_previous:
             directory = conf["oldpwd"]
 
         # Check the directory that is really entered, whatever was typed.
@@ -378,6 +380,8 @@ def cmd_cd(directory, conf):
         except OSError as excp:
             sys.stderr.write(f"lshell: {directory}: {excp.strerror}\n")
             return 1, conf
+        if to_previous:
+            print(target, flush=True)
     else:
         previous = os.getcwd()
         os.chdir(conf["home_path"])

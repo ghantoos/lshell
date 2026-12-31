@@ -69,7 +69,7 @@ class TestHelp(LshellTestCase):
     def test_every_builtin_is_described(self):
         """A new built-in command needs a description, here and in the manual."""
         names = {*builtincmd.builtins_list, *builtincmd.OPTIONAL_BUILTINS} - {"ls"}
-        self.assertEqual(names | {"?", "quit"}, set(builtincmd.BUILTIN_HELP))
+        self.assertEqual(names | {"?", "quit", "logout"}, set(builtincmd.BUILTIN_HELP))
         path = os.path.join(os.path.dirname(__file__), "..", "man", "lshell.1")
         with open(path, encoding="utf-8") as handle:
             section = handle.read().split(".SH BUILT-IN COMMANDS")[1].split(".SH ")[0]

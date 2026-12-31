@@ -86,7 +86,7 @@ class TestCd(LshellTestCase):
         for commands in ("cd sub\ncd --\ncd -- -", "cd sub\ncd\ncd -"):
             with self.subTest(commands=commands):
                 output = self.run_lshell(f"{commands}\necho $?").stdout
-                self.assertIn("P:~/sub$ P:~$ P:~/sub$ 0\n", output)
+                self.assertIn(f"P:~/sub$ P:~$ {self.home}/sub\nP:~/sub$ 0\n", output)
 
     def test_path_policy(self):
         """The directory is checked."""

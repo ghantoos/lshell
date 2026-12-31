@@ -199,6 +199,8 @@ using the -exec flag.
 .I logpath
 directory of the log files (default is /var/log/lshell/). lshell runs with the rights
 of the user, who owns the log file: use \fBsyslog\fR for logs that users cannot change.
+Another user can also create this file before the first login of its owner, whose
+sessions then start without a log.
 .TP
 .I loglevel
 0, 1, 2, 3 or 4  (0: no logs -> 4: logs everything)

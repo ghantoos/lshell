@@ -487,6 +487,14 @@ def _bash_script(stages, conf):
     stages = [re.sub(r"^time\b", r"\\time", stage) for stage in stages]
 
     names = [name for name in variables.FORBIDDEN_ENVIRON if name != "LD_PRELOAD"]
+    # The administrator can set others, which match a prefix.
+    names += [
+        name
+        for name in sorted(os.environ)
+        if name.startswith(variables.FORBIDDEN_ENVIRON_PREFIXES)
+        and re.fullmatch(r"\w+", name, re.ASCII)
+        and name not in variables.FORBIDDEN_ENVIRON
+    ]
     setup = [
         f"{name}() {{ echo 'lshell: {name}: not available here' >&2; return 126; }}"
         for name in _LSHELL_ONLY_BUILTINS

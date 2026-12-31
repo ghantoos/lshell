@@ -14,6 +14,8 @@ class TestEnvironmentVariables(LshellTestCase):
         """Those of libraries and interpreters are refused, but not the others."""
         for name in (
             "GCONV_PATH",
+            "GIT_CONFIG_COUNT",
+            "GIT_SSH_COMMAND",
             "JAVA_TOOL_OPTIONS",
             "LD_PRELOAD",
             "LUA_INIT",
@@ -25,6 +27,7 @@ class TestEnvironmentVariables(LshellTestCase):
             "PERLLIB",
             "PYTHONPATH",
             "RUBYOPT",
+            "TAR_OPTIONS",
             "TERMINFO",
         ):
             with self.subTest(name=name):
@@ -43,11 +46,39 @@ class TestEnvironmentVariables(LshellTestCase):
             "true | PERL5LIB=x env",
             "export PERL5OPT=x",
             "source variables",
+            "GIT_AUTHOR_NAME=x env",
+            "export GIT_AUTHOR_NAME=x",
+            "TAR_OPTIONS=x env",
+            "export TAR_OPTIONS=x",
+            "echo $(export GIT_AUTHOR_NAME=x; env)",
+            'echo $(export "PERL5LIB=x"; env)',
+            "echo $(export $(echo PERL5LIB=x); env)",
+            "echo ${GIT_AUTHOR_NAME:=x} $(export GIT_AUTHOR_NAME; env)",
         ):
             with self.subTest(line=line):
                 output = self.run_lshell(f"{line}\nenv", config=config).stdout
-                self.assertNotRegex(output, r"(?m)^(OPENSSL_CONF|PERL5LIB|PERL5OPT)=")
+                names = "OPENSSL_CONF|PERL5LIB|PERL5OPT|GIT_AUTHOR_NAME|TAR_OPTIONS"
+                self.assertNotRegex(output, rf"(?m)(^|\s)({names})=x\s")
                 self.assertIn("HOME=", output)
+
+    def test_env_vars_of_the_administrator(self):
+        """The configuration can set them, and users cannot change them."""
+        config = self.config(
+            allowed="['echo', 'env', 'export', 'read']",
+            env_vars="{'GIT_AUTHOR_NAME': 'Alice'}",
+        )
+        self.write("name", "Bob\n")
+        for line in ("env", "echo $(read GIT_AUTHOR_NAME <name; env)"):
+            with self.subTest(line=line):
+                output = self.run_lshell(f"{line}\nenv", config=config).stdout
+                self.assertIn("GIT_AUTHOR_NAME=Alice\n", output)
+                self.assertNotIn("GIT_AUTHOR_NAME=Bob", output)
+
+    def test_other_variables_in_substitutions(self):
+        """export still works there."""
+        config = self.config(allowed="['echo', 'env', 'export']")
+        output = self.run_lshell("echo $(export KEPT=yes; env)", config=config).stdout
+        self.assertIn(" KEPT=yes", output)
 
 
 if __name__ == "__main__":

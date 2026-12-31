@@ -235,7 +235,8 @@ commands (e.g. find, vim, xargs).
 
 Commands that need to run other programs fail with "Permission denied" unless
 they are listed here. For git over SSH, list 'git-upload-pack' and
-\'git-receive-pack'.
+\'git-receive-pack'. git-receive-pack runs the hooks of the repository: make sure
+that users cannot write to them, nor to \fI~/.gitconfig\fR.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.

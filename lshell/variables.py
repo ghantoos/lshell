@@ -194,6 +194,7 @@ FORBIDDEN_ENVIRON = (
     "SASL_CONF_PATH",
     "SASL_PATH",
     "SSLKEYLOGFILE",
+    "TAR_OPTIONS",
     "TCLLIBPATH",
     "_JAVA_OPTIONS",
     # Identity and session: a child lshell reads these to select its policy
@@ -211,10 +212,12 @@ FORBIDDEN_ENVIRON = (
     "USERNAME",
 )
 
-# The dynamic linker, bash, and the interpreters that programs are written in or embed.
+# The dynamic linker, bash, git, and the interpreters that programs are written in or
+# embed.
 FORBIDDEN_ENVIRON_PREFIXES = (
     "BASH_FUNC_",
     "DYLD_",
+    "GIT_",
     "LDR_",
     "LD_",
     "LUA_",

@@ -121,6 +121,14 @@ def _refused_segment(segment, conf, depth):
         for words in (argv, split[len(assignments) :]):
             if substituted or refused_sudo_command(words, conf["sudo_commands"]) is not None:
                 return "sudo command", segment
+    if executable == "export":
+        # lshell runs this command itself, except in a pipeline or a substitution.
+        if substituted:
+            return "argument", segment
+        for argument in argv[1:]:
+            name = argument.partition("=")[0]
+            if variables.is_forbidden_environment_variable(name.rstrip("+")):
+                return "environment variable", name
     if executable in EVALUATING_BUILTINS:
         if substituted or any("[" in argument for argument in argv[1:]):
             return "argument", segment

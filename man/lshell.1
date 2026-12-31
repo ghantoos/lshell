@@ -346,7 +346,7 @@ overssh              : ['git-upload-pack','git-receive-pack']
 .RE
 
 git-receive-pack runs the hooks of the repository: make sure that users cannot
-write to them, nor to \fI~/.gitconfig\fR.
+write to them, nor to \fI~/.gitconfig\fR and \fI~/.config/git/config\fR.
 
 Important: commands defined in 'allowed_shell_escape' override their definition
 in the \'allowed\' variable.

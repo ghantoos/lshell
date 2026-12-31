@@ -49,6 +49,7 @@ class TestForbiddenEnvironment(unittest.TestCase):
         "RUBYOPT",
         "TAR_OPTIONS",
         "TERMINFO",
+        "XDG_CONFIG_HOME",
     )
 
     def test_export_refuses_forbidden_variables(self):

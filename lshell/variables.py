@@ -185,6 +185,7 @@ FORBIDDEN_ENVIRON = (
     "SSLKEYLOGFILE",
     "TAR_OPTIONS",
     "TCLLIBPATH",
+    "XDG_CONFIG_HOME",
     "_JAVA_OPTIONS",
     # Identity and session: a child lshell reads these to select its policy
     "HOME",

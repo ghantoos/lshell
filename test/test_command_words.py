@@ -1,5 +1,6 @@
 """The policy and bash find the same commands and arguments in a command line."""
 
+import os
 import unittest
 
 from test.support import LshellTestCase
@@ -151,12 +152,22 @@ class TestWords(CommandWordsTestCase):
 
     def test_time_is_a_program(self):
         """The keyword of bash is not used."""
-        options = {"allowed": "['echo', 'time']"}
-        for line in ("time uname", "echo a | time uname", "echo $(time uname)"):
+        self.write("bin/time", "#!/bin/sh\necho program\n", mode=0o755)
+        environment = {"PATH": f"{self.home}/bin:{os.environ['PATH']}"}
+        config = self.config(allowed="['echo', 'time']")
+        for line in (
+            "time uname",
+            "echo a; $NONE time uname",
+            "echo a && $NONE time uname",
+            "echo a | time uname",
+            "echo a | $NONE time uname",
+        ):
             with self.subTest(line=line):
-                output = self.session(line, **options)
+                output = self.run_lshell(line, config=config, env=environment).stdout
+                self.assertIn("program\n", output)
                 self.assertNotIn("real", output)
-                self.assertIn("$ done", output)
+        output = self.run_lshell("echo $(time uname)", config=config, env=environment).stdout
+        self.assertIn(UNKNOWN, output)
 
 
 class TestBuiltins(CommandWordsTestCase):

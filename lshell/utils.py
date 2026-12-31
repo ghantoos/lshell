@@ -488,7 +488,7 @@ def _bash_script(stages, conf):
     load = f"export LD_PRELOAD={shlex.quote(library)}" if library else ""
 
     # Without the backslash, "time" is a keyword of bash, which starts any program.
-    stages = [re.sub(r"^time\b", r"\\time", stage) for stage in stages]
+    stages = [re.sub(r"^([ \t]*)time\b", r"\1\\time", stage) for stage in stages]
 
     names = [name for name in variables.FORBIDDEN_ENVIRON if name != "LD_PRELOAD"]
     # The administrator can set others, which match a prefix.

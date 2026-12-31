@@ -490,7 +490,9 @@ def policy_command_decision(command_line, policy):
     if refused and refused[0] != "path":
         return {"allowed": False, "reason": f"{refused[0]} '{refused[1]}'"}
 
-    path_ret, _ = sec.check_path(command_line, {"path": policy["path"]}, completion=1)
+    path_ret, _ = sec.check_path(
+        command_line, {"path": policy["path"]}, completion=1, lone_path=False
+    )
     if path_ret == 1:
         return {"allowed": False, "reason": "forbidden path"}
 

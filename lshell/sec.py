@@ -174,14 +174,17 @@ def warn_count(messagetype, command, conf, strict=None, ssh=None):
     if ssh:
         return 1, conf
 
-    conf["warning_counter"] -= 1
+    log.critical(primary_message)
     if conf["warning_counter"] < 0:
-        log.critical(primary_message)
+        log.error("lshell: user warned, counter disabled")
+        return 1, conf
+
+    conf["warning_counter"] -= 1
+    remaining = conf["warning_counter"]
+    if remaining < 0:
         log.critical(messages.get_message(conf, "session_terminated"))
         sys.exit(1)
 
-    log.critical(primary_message)
-    remaining = conf["warning_counter"]
     violation_label = "violation" if remaining == 1 else "violations"
     sys.stderr.write(
         messages.get_message(
@@ -444,8 +447,12 @@ def _paths_received_by_commands(line):
     return paths
 
 
-def _path_tokens_from_line(line):
-    """Extract path-like tokens from command segments, excluding bare command names."""
+def _path_tokens_from_line(line, lone_path=True):
+    """Extract path-like tokens from command segments, excluding bare command names.
+
+    lone_path tells what a word without arguments is: a path to check, or a command
+    such as /usr/bin/id, which only the allow-list has to accept.
+    """
     segments = utils.split_commands(line)
     if not segments:
         return []
@@ -479,21 +486,24 @@ def _path_tokens_from_line(line):
 
         # Single token mode (used by completion/policy path checks):
         # only treat it as a path when it looks path-like.
-        if _looks_like_path_token(command):
+        if lone_path and _looks_like_path_token(command):
             path_tokens.append(command)
 
     return path_tokens
 
 
-def check_path(line, conf, completion=None, ssh=None, strict=None):
+def check_path(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    line, conf, completion=None, ssh=None, strict=None, lone_path=True
+):
     """Check if a path is entered in the line. If so, it checks if user
     are allowed to see this path. If user is not allowed, it calls
     warn_count. In case of completion, it only returns 0 or 1.
+    See _path_tokens_from_line() for lone_path.
     """
     allowed_roots = _split_path_acl_entries(conf["path"][0])
     denied_roots = _split_path_acl_entries(conf["path"][1])
 
-    path_tokens = _path_tokens_from_line(line)
+    path_tokens = _path_tokens_from_line(line, lone_path)
 
     for item in path_tokens:
         candidates = expand_shell_wildcards(item)
@@ -588,7 +598,8 @@ def check_secure(line, conf, strict=None, ssh=None):
     relist = relist + relist2
     for item in relist:
         if os.path.exists(item):
-            ret_check_path, conf = check_path(item, conf, strict=strict)
+            # The name of a file, which can have quotes and spaces of its own.
+            ret_check_path, conf = check_path(shlex.quote(item), conf, strict=strict)
             returncode += ret_check_path
 
     # parse command line for control characters, and warn user

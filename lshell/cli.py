@@ -59,10 +59,13 @@ def main():
         sys.stderr.write(exception.user_message + "\n")
         sys.exit(1)
 
-    def disable_ctrl_z(_signum, _frame):
+    # Ctrl+Z and Ctrl+\ at the prompt do nothing. Unlike SIG_IGN, a handler is
+    # not inherited by the commands.
+    def ignore_signal(_signum, _frame):
         return None
 
-    signal.signal(signal.SIGTSTP, disable_ctrl_z)
+    for signum in (signal.SIGTSTP, signal.SIGQUIT):
+        signal.signal(signum, ignore_signal)
 
     cli = ShellCmd(userconf, args)
     try:

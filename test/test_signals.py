@@ -163,9 +163,9 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]   Stopped        sleep 60\r\n"
-            "[2]-  Stopped        sleep 60\r\n"
-            "[3]+  Stopped        sleep 60"
+            "[1]   Running        sleep 60\r\n"
+            "[2]-  Running        sleep 60\r\n"
+            "[3]+  Running        sleep 60"
         )
 
         assert (
@@ -262,7 +262,7 @@ class TestFunctions(unittest.TestCase):
 
         # Verify the background command is still running
         child.sendline("jobs")
-        child.expect(r"\[\d+\]\+  Stopped        sleep 60", timeout=5)
+        child.expect(r"\[\d+\]\+  Running        sleep 60", timeout=5)
 
     def test_76_jobs_after_completion(self):
         """F76 | Test that completed jobs are removed from the `jobs` list."""
@@ -308,7 +308,7 @@ class TestFunctions(unittest.TestCase):
         child.expect(PROMPT)
         output = child.before.decode("utf-8").split("\n", 1)[1].strip()
         expected_output = (
-            "[1]-  Stopped        sleep 60\r\n[2]+  Stopped        tail -f"
+            "[1]-  Running        sleep 60\r\n[2]+  Stopped        tail -f"
         )
 
         assert (

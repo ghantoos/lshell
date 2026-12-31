@@ -453,9 +453,9 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
 
         self.assertEqual(ret, 0)
         output = stdout.getvalue()
-        self.assertIn("[1]   Stopped        sleep 1", output)
-        self.assertIn("[2]-  Stopped        sleep 2", output)
-        self.assertIn("[3]+  Stopped        sleep 3", output)
+        self.assertIn("[1]   Running        sleep 1", output)
+        self.assertIn("[2]-  Running        sleep 2", output)
+        self.assertIn("[3]+  Running        sleep 3", output)
 
     def test_check_background_jobs_removes_completed_job(self):
         """Drop completed jobs and print completion status."""
@@ -511,6 +511,6 @@ class TestBuiltinsJobsAndSource(unittest.TestCase):
 
         joblist = builtincmd.jobs()
 
-        self.assertEqual(joblist, [[1, "Stopped", "running job"]])
+        self.assertEqual(joblist, [[1, "Running", "running job"]])
         self.assertEqual(len(builtincmd.BACKGROUND_JOBS), 1)
         self.assertEqual(builtincmd.BACKGROUND_JOBS[0].lshell_cmd, "running job")

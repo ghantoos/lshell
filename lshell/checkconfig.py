@@ -25,6 +25,13 @@ from lshell import configured_files
 from lshell import containment
 
 
+class InvalidConfig(SystemExit):
+    """The configuration files have a mistake, which was reported.
+
+    It ends lshell at login. An open session keeps its policy instead.
+    """
+
+
 class CheckConfig:
     """Check the configuration file."""
 
@@ -90,6 +97,8 @@ class CheckConfig:
     def check_config_file_exists(self, configfile):
         """Check if the configuration file exists, else exit with error"""
         if not os.path.exists(configfile):
+            if self.refresh:
+                raise InvalidConfig(1)
             self.stderr.write("lshell: config file doesn't exist\n")
             utils.usage()
 
@@ -177,11 +186,11 @@ class CheckConfig:
             configparser.ParsingError,
         ) as argument:
             self.stderr.write(f"lshell: invalid config file: {argument}\n")
-            sys.exit(1)
+            raise InvalidConfig(1) from argument
 
         if not self.config.has_section("global"):
             self.stderr.write("lshell: config file missing [global] section\n")
-            sys.exit(1)
+            raise InvalidConfig(1)
 
         for item in self.config.items("global"):
             if item[0] not in self.conf:
@@ -305,12 +314,16 @@ class CheckConfig:
             2- Group section
             3- Default section
         """
-        self.config.read(self.conf["configfile"])
+        try:
+            self.config.read(self.conf["configfile"])
 
-        # list the include_dir directory and read configuration files
-        if "include_dir" in self.conf:
-            self.conf["include_dir_conf"] = glob.glob(f"{self.conf['include_dir']}*")
-            self.config.read(self.conf["include_dir_conf"])
+            # list the include_dir directory and read configuration files
+            if "include_dir" in self.conf:
+                self.conf["include_dir_conf"] = glob.glob(f"{self.conf['include_dir']}*")
+                self.config.read(self.conf["include_dir_conf"])
+        except configparser.Error as exception:
+            self.log.critical(f"lshell: invalid config file: {exception}")
+            raise InvalidConfig(1) from exception
 
         self.user = getuser()
 
@@ -334,6 +347,7 @@ class CheckConfig:
 
         # get user configuration if any
         self.get_config_sub(self.user)
+        self.get_config_sub(f"user:{self.user}")
 
     def get_config_sub(self, section):
         """this function is used to interpret the configuration +/-,
@@ -377,7 +391,7 @@ class CheckConfig:
                                 self.log.critical(
                                     f"lshell: config: '{key}' cannot be set to 'all'"
                                 )
-                                sys.exit(1)
+                                raise InvalidConfig(1)
                         elif stuff and key == "path":
                             patterns = self._parse_config_value(stuff, key)
                             liste = [configured_files.path_entries(patterns), ""]
@@ -395,7 +409,7 @@ class CheckConfig:
                     self.log.critical(
                         "lshell: config: 'allowed_shell_escape' cannot be set to 'all'"
                     )
-                    sys.exit(1)
+                    raise InvalidConfig(1)
                 elif key == "path":
                     patterns = self._parse_config_value(value, "path")
                     liste = [configured_files.path_entries(patterns), ""]
@@ -479,7 +493,7 @@ class CheckConfig:
             return configschema.parse_config_value(value, key)
         except ValueError as exception:
             self.log.critical(f"lshell: config: {exception}")
-            sys.exit(1)
+            raise InvalidConfig(1) from exception
 
     def _parse_history_file(self):
         """Parse and validate history_file from raw config."""
@@ -512,7 +526,7 @@ class CheckConfig:
                 self.log.critical(
                     f"lshell: add it in the [{self.user}] or [default] section of config file."
                 )
-                sys.exit(1)
+                raise InvalidConfig(1)
 
     def get_config_user(self):
         """Once all the checks above have passed, the configuration files
@@ -840,7 +854,10 @@ class CheckConfig:
         configuration dict. This should then be used to reload the
         configuration dynamically upon file changes
         """
-        return os.path.getmtime(configfile)
+        try:
+            return os.path.getmtime(configfile)
+        except OSError as exception:  # deleted just now
+            raise InvalidConfig(1) from exception
 
     def returnconf(self):
         """returns the configuration dict"""

@@ -275,6 +275,18 @@ class TestUnknownOptions(LshellTestCase):
         self.assertNotIn("reached", output)
         self.assertIn("no home directory", output)
 
+    @unittest.skipIf(os.geteuid() == 0, "root can enter every directory")
+    def test_home_that_cannot_be_entered(self):
+        """The message names the directory."""
+        closed = self.write("closed/file")[: -len("/file")]
+        os.chmod(closed, 0)
+        self.addCleanup(os.chmod, closed, 0o700)
+        result = self.run_lshell("echo no", config=self.config(home_path=closed))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stdout, f'lshell: home directory "{closed}": Permission denied\n'
+        )
+
     def test_known_options(self):
         """Every option of the command line and of the sample file is known."""
         with open(f"{TOPDIR}/etc/lshell.conf", encoding="utf-8") as handle:

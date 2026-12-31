@@ -588,7 +588,14 @@ class CheckConfig:
         if os.path.isdir(self.conf["home_path"]):
             # change dir to home when initially loading the configuration
             if self.refresh is None:
-                os.chdir(self.conf["home_path"])
+                try:
+                    os.chdir(self.conf["home_path"])
+                except OSError as exception:
+                    self.log.critical(
+                        f'lshell: home directory "{self.conf["home_path"]}": '
+                        f"{exception.strerror}"
+                    )
+                    sys.exit(1)
             # if reloading the configuration, do not change directory
             else:
                 pass

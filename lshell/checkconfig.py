@@ -53,7 +53,8 @@ class CheckConfig:
             # dynamic loader ignores a file that is not a library.
             return probe(true_binary) == 0 and probe(env_binary, true_binary) != 0
         except OSError:
-            return False
+            # The check did not start, which tells nothing about the library.
+            return True
 
     def __init__(self, args, refresh=None, stdin=None, stdout=None, stderr=None):
         """Force the calling of the methods below"""

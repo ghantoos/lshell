@@ -20,7 +20,7 @@ pip install limited-shell
 
 Upgrading with `pip` replaces the `lshell.conf` that it installed, usually `/usr/local/etc/lshell.conf`, including your changes. `lshell --help` shows which file lshell reads: if it is this one, make a copy before you upgrade.
 
-Upgrading from 0.11 changes how commands run: read the breaking changes in [CHANGELOG.md](CHANGELOG.md) first. `lshell policy-show` checks a configuration without starting a session.
+Upgrading from 0.11 changes how commands run: read "Before upgrading" in [CHANGELOG.md](CHANGELOG.md) first. `lshell policy-show` checks a configuration without starting a session.
 
 Prepare system resources (run as root once per host):
 

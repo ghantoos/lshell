@@ -4,74 +4,28 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 [https://github.com/ghantoos/lshell](https://github.com/ghantoos/lshell)
 
 ### v0.12.0 (UNRELEASED)
-Commands no longer run through bash by default, and some configurations that 0.11 accepted are refused. Read the breaking changes, then check your accounts with `lshell policy-show --user NAME`. This version includes the changes of 0.11.2: read that section too if you upgrade from an older version.
+`lshell` no longer needs bash to run commands: it starts the programs itself, so what it checks is what runs. This version includes 0.11.3.
 
-#### Breaking changes
-Commands:
-- Redirections (`>`, `<`), `$(...)`, backquotes and `<(...)` are refused by default. If your users need them, set `runtime_executor : bash_compat`, which is less strict.
-- Scripts must start with an interpreter line such as `#!/bin/sh`, or they fail with status 126. Add the line, or use `bash_compat`.
-- Commands that only exist inside bash, such as `eval`, `exec`, `set` and `wait`, are no longer available, even when they are in `allowed`. `umask` only displays its value. Use a script instead.
-- `${NAME%...}`, `${NAME/...}`, `${NAME:0:3}`, arrays, `$(<file)` and here-strings (`<<<`) are always refused. `${NAME:=...}` and `${NAME:?...}` need `bash_compat`. Use a script instead.
-- A command line has at most 32,768 characters, and a list such as `{1..300}` gives at most 256 words.
-- Users can no longer set variables that change what programs load or do, such as `GIT_*`, `TAR_OPTIONS`, and those of Perl, Ruby, Java, Node.js and OpenSSL. If they need one, set it with `env_vars`.
-- `exit 3` returns 3, and sessions and `.lsh` scripts return the status of their last command instead of 0. Check the programs that use this status.
+- **Commands:** they run without bash by default. `runtime_executor : bash_compat` brings bash back, but is less strict.
+- **`lshow`:** users can see their policy, and check whether a command is allowed. It replaces `policy-show`, `policy-path`, `policy-sudo`, `lpath` and `lsudo` in sessions.
+- **Built-in commands:** `disabled_builtins` turns off the ones you do not want, and `help COMMAND` describes them.
+- **Configuration:** each mistake gives one clear line, unknown options are reported, and open sessions keep their policy meanwhile.
+- **Terminal:** password prompts, Ctrl+C, completion, quotes and pipes after `sudo` work as expected. Thank you @yaserdashti for reporting the last one (#287).
+- **Scripts:** `.lsh` scripts accept arguments, and commands on several lines.
+- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented.
+- **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
 
-Configuration:
-- `policy_commands` is removed: delete it from command lines, or lshell does not start. `lshow` replaces `policy-show`, `policy-path`, `policy-sudo`, `lpath` and `lsudo` in sessions. To hide it, use `disabled_builtins : ['lshow']`.
-- `include_dir` only loads the files that match its pattern: `/etc/lshell.d/*.conf` no longer loads `a.conf.bak`. Rename the files you want to keep. They are loaded in the order of their names, and the last one wins.
-- A session does not start when the user cannot read a file selected by `include_dir`. Such files were ignored. Make them readable, for example with mode 644.
-- `[user:username]` sections, which `harden-init --user` writes, now apply to sessions. They were ignored: check their content.
-- When several `[grp:...]` sections apply to a user, the primary group has the highest priority, then the lowest group number. Check the users who are in several of these groups.
-- In `path`, a wildcard such as `/srv/*` leaves out symbolic links that do not belong to root. If you need one, add it by its name.
-- With `allowed_file_extensions`, existing files without an extension are always checked. To allow them, add `'<none>'`.
-- An entry with a space, such as `'cat a.txt'`, is always a command and its arguments. For a program whose name contains a space, write `'"/opt/my tool"'`.
+**Before upgrading**
 
-System:
-- Python 3.10 or newer is required. `pyparsing` is no longer needed.
-- Log files have mode 600 and their directory 3770, so users cannot read the logs of others. If you created the directory yourself, run `chmod 3770 /var/log/lshell`. A `logfilename` without `%u` keeps one shared file with mode 660.
-- RPM: the configuration is now in `/etc`. If you edited `/usr/etc/lshell.conf`, copy your changes from `/usr/etc/lshell.conf.rpmsave` to `/etc/lshell.conf`.
-
-#### Security
-- This version closes several ways to bypass the restrictions. Please upgrade. Details will be in the security advisories.
-- The path, file extension and `sudo_commands` rules are applied to the final arguments of a command. In `bash_compat`, they also cover substitutions and redirections.
-- `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z.
-- `max_sessions_per_user` keeps separate records for each user and, on Linux, also counts lshell processes.
-- The `deploy-minimal` profile no longer allows `git`. Existing configurations are not modified: remove it from `allowed` if users must not read files outside `path`.
-- On Ubuntu 24.04, remove `user_readenv=1` from `/etc/pam.d/sshd`, so that users cannot choose the variables of their login. The manual explains why.
-- Users own their log file. To keep logs that they cannot change, use `logfilename : syslog`.
-
-#### New
-- `runtime_executor` selects how commands run: `shellless` (default) or `bash_compat`.
-- `disabled_builtins` turns off built-in commands, for example `['lshow', 'source']`. For `exit`, use `disable_exit`.
-- `lshow` shows users their policy, and `lshow COMMAND` tells whether a command is allowed.
-- `help COMMAND` describes a built-in command. `help`, `history`, `jobs` and `lshow` can be piped to a command.
-- `.lsh` scripts accept arguments, and commands on several lines.
-- `fg` accepts `%1`, `%%` and `%+`.
-
-#### Changed
-- Commands run in the foreground of the terminal: `ssh` can ask for a password, and Ctrl+C only reaches the running program. When the terminal closes, the running command ends and background jobs go on.
-- Mistakes in the configuration give one clear line. Unknown options are reported, with the closest known name. An option without a value is empty.
-- Open sessions keep their policy when the configuration file is missing or has a mistake, and command line options stay in force after a reload.
-- `policy-show` also shows the path and sudo rules, uses the home of the user given with `--user`, and tells when `include_dir` matches no file. With `--json`, `path` is now a list of allowed paths and a list of denied paths.
-- `help` lists allowed and built-in commands in two groups. Check the scripts that read its output.
-- Refused `sudo` commands and `scp` transfers tell the user what was refused.
-
-#### Fixed
-- A pipe after a `sudo` command works: `sudo dmesg | less`. Thank you @yaserdashti for reporting this (#287).
-- `warning_counter : -1` only warns the user, as documented. It ended the session.
-- `winscp : 1` works with the WinSCP client in SCP mode.
-- With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
-- An `allowed` entry with a full path, such as `/usr/bin/id`, also works without arguments, and extra spaces between words no longer matter.
-- Lines that start with `!`, the word `EOF`, NUL characters and `Ctrl+\` no longer end the session.
-- `lshell` always reads commands as UTF-8. Characters that are not valid in the locale of the login no longer end the session.
-- With `disable_exit`, a session that reads its commands from a pipe ends with its input.
-- Quotes inside other quotes, such as `echo "it's"`, no longer wait for more input.
-- Tab completes names with spaces and special characters, and follows the path rules in more cases.
-- Aliases work after `&`, `export A=1 B=2` sets both variables, `help && ls` runs both commands, and `cd -- DIR` works.
-- Commands ended by a signal return 128 plus its number, and `cd` errors return 1.
-- `jobs` shows `Running` for running jobs, and `clear` clears the terminal.
-- Sessions still start cleanly when syslog or the log file is not available.
-- The example configuration of the manual works.
+- Check your accounts with `lshell policy-show --user NAME`. If you skipped 0.11.2 or 0.11.3, read their sections too.
+- Python 3.10 or newer is required.
+- If your users need `>`, `<` or `$(...)`, set `runtime_executor : bash_compat`.
+- Scripts need a first line such as `#!/bin/sh`. Bash commands such as `eval` and `exec`, and forms such as `${NAME%...}`, are always refused.
+- `policy_commands` is gone: remove it from command lines, or `lshell` does not start. To hide `lshow` from users, set `disabled_builtins : ['lshow']`.
+- `[user:username]` sections were ignored and now apply: check their content. When several groups apply, the primary group wins.
+- `include_dir` only loads the files that match its pattern. Users must be able to read them, or their session does not start.
+- Sessions return the status of their last command instead of 0, and the output of `help` and `policy-show --json` changed. Check the scripts that use them.
+- With `pip`, save a copy of your `lshell.conf`: upgrading replaces the one that `pip` installed. With the RPM, the configuration is now in `/etc`. Copy your changes from `/usr/etc/lshell.conf.rpmsave`.
 
 ### v0.11.3 30/12/2026
 A security release, recommended for everyone.

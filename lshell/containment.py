@@ -169,14 +169,13 @@ def _session_of_process(pid):
 
 
 def running_sessions(username):
-    """Count the other sessions of a user by their processes, or return 0 without /proc.
+    """Count the other sessions of a user by their processes, or return None without /proc.
 
     Users can delete the records of their sessions, for example with SFTP.
     """
-    try:
-        processes = [int(name) for name in os.listdir("/proc") if name.isdigit()]
-    except OSError:
-        return 0
+    if _session_of_process(os.getpid()) is None:
+        return None
+    processes = [int(name) for name in os.listdir("/proc") if name.isdigit()]
     found = {pid: _session_of_process(pid) for pid in processes if pid != os.getpid()}
     sessions = {pid: session for pid, session in found.items() if session}
     # The child of a session has the same name until it starts its program. Accounts
@@ -236,13 +235,19 @@ class SessionAccountant:
         self._previous_signal_handlers = {}
 
     def _locate_records(self):
-        """Set the paths of the session records, or refuse the session."""
+        """Set the paths of the session records.
+
+        Other users can prevent it. Refuse the session if nothing else can count.
+        """
         try:
             self.user_dir = os.path.join(
                 _session_state_root(), _sanitize_component(self.username)
             )
             os.makedirs(self.user_dir, mode=0o700, exist_ok=True)
         except OSError as exception:
+            self.user_dir = None
+            if running_sessions(self.username) is not None:
+                return
             raise ContainmentViolation(
                 reason_code=reason_with_details(
                     "runtime_limit.session_records_unavailable", user=self.username
@@ -310,10 +315,12 @@ class SessionAccountant:
         if max_sessions <= 0:
             return
 
-        with self._user_lock():
-            active_sessions = max(
-                len(self._active_sessions_locked()), running_sessions(self.username)
-            )
+        # Without records there is no lock. Sessions that start together then all count
+        # each other, so they can only be refused too early.
+        with self._user_lock() if self.user_dir else contextlib.nullcontext():
+            active_sessions = running_sessions(self.username) or 0
+            if self.user_dir:
+                active_sessions = max(active_sessions, len(self._active_sessions_locked()))
             if active_sessions >= max_sessions:
                 reason = reason_with_details(
                     "runtime_limit.max_sessions_per_user_exceeded",
@@ -333,7 +340,8 @@ class SessionAccountant:
                         f"limit={max_sessions}"
                     ),
                 )
-            self._write_session_record()
+            if self.user_dir:
+                self._write_session_record()
 
         if not self._registered:
             atexit.register(self.release)

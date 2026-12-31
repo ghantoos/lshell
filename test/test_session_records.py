@@ -103,18 +103,33 @@ class TestSessionRecords(LshellTestCase):
         self.assertEqual(os.listdir(self.shared), [])
 
     @unittest.skipIf(os.geteuid() == 0, "root can write everywhere")
-    def test_unusable_directory_refuses_the_session(self):
-        """The user gets a message, not a traceback."""
+    def test_unusable_directory(self):
+        """The processes are counted instead, and without them the session is refused."""
         os.chmod(self.shared, 0o500)
         self.addCleanup(os.chmod, self.shared, 0o700)
-        result = self.run_lshell(
-            "echo x",
-            config=self.config(max_sessions_per_user="1"),
-            env={"LSHELL_SESSION_DIR": f"{self.shared}/records"},
-        )
+        config = self.config(max_sessions_per_user="1")
+        environment = {"LSHELL_SESSION_DIR": f"{self.shared}/records"}
+        denied = "session denied: cannot count active sessions"
+        if os.path.exists("/proc/self/environ"):
+            child = self.spawn_lshell(config=config, env=environment)
+            self.addCleanup(child.close)
+            denied = "session denied: max_sessions_per_user=1 reached"
+        result = self.run_lshell("echo x", config=config, env=environment)
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("session denied: cannot count active sessions", result.stdout)
+        self.assertIn(denied, result.stdout)
         self.assertNotIn("Traceback", result.stdout)
+
+    @unittest.skipUnless(os.path.exists("/proc/self/environ"), "needs /proc")
+    def test_names_all_taken_by_others(self):
+        """Other users cannot prevent a session."""
+        for number in range(containment._MAX_STATE_DIRECTORIES):
+            with open(
+                self.private_name(f"-{number}" if number else ""), "w", encoding="utf-8"
+            ):
+                pass
+        config = self.config(max_sessions_per_user="1")
+        output = self.run_lshell("echo hi", config=config, env={"TMPDIR": self.shared}).stdout
+        self.assertIn("$ hi\n", output)
 
 
 if __name__ == "__main__":

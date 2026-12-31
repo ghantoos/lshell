@@ -12,7 +12,7 @@ Contact: [ghantoos@ghantoos.org](mailto:ghantoos@ghantoos.org)
 - **Configuration:** each mistake gives one clear line, unknown options are reported, and open sessions keep their policy meanwhile. `policy-show` also warns when the noexec library is missing.
 - **Terminal:** password prompts, Ctrl+C, completion, quotes and pipes after `sudo` work as expected. Thank you @yaserdashti for reporting the last one (#287).
 - **Scripts:** `.lsh` scripts accept arguments, and commands on several lines.
-- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented.
+- **Limits:** `command_timeout` and `max_background_jobs` also apply to commands stopped with Ctrl+Z, and `warning_counter : -1` only warns, as documented. With `max_sessions_per_user`, a user can no longer keep another from logging in.
 - **WinSCP:** `winscp : 1` works with the WinSCP client in SCP mode.
 - **Git over SSH:** `git-upload-pack` and `git-receive-pack` only accept the path of a repository, which is what git clients send.
 - **`harden-init`:** the `deploy-minimal` profile accepts names without an extension, such as directories. Existing configurations are not modified: add `'<none>'` to `allowed_file_extensions`. `--user` and `--group` warn about options of `[default]` that still apply.

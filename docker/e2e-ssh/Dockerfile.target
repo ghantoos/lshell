@@ -8,6 +8,8 @@ RUN apt-get update \
         python3 \
         python3-pip \
         sudo \
+        git \
+        rsync \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

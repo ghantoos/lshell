@@ -286,6 +286,8 @@ Run only SSH end-to-end checks:
 just test-ssh-e2e
 ```
 
+They use real `ssh`, `scp`, `sftp`, `rsync` and `git` clients. `test/ssh_journeys.py` follows the main uses from login to logout: a terminal session, file transfers, git, a support account and the `harden-init` profiles.
+
 ### Justfile usage
 
 List commands:

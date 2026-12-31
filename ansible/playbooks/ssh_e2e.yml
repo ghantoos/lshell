@@ -35,9 +35,15 @@
       ansible.builtin.wait_for_connection:
         timeout: 120
 
+    - name: Copy the workspace, without what earlier builds left there
+      ansible.builtin.shell: |
+        rm -rf /tmp/lshell-source && mkdir /tmp/lshell-source
+        tar -C /workspace --exclude=./build --exclude=./.git -cf - . | tar -C /tmp/lshell-source -xf -
+      changed_when: false
+
     - name: Install lshell from workspace
       ansible.builtin.pip:
-        name: /workspace
+        name: /tmp/lshell-source
         executable: pip3
         extra_args: --break-system-packages
 

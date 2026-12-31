@@ -496,6 +496,231 @@ def _report_timeout(cmd, command_timeout, conf, log):
     sys.stderr.write(f"lshell: command timed out after {command_timeout}s: {cmd}\n")
 
 
+def _log_unsupported_limits(runtime_limits, conf, log):
+    """Log once the limits that this platform does not have."""
+    unsupported_limits = containment.unsupported_rlimits(runtime_limits)
+    if conf is not None and log and unsupported_limits:
+        logged_key = "_runtime_unsupported_limits_logged"
+        already_logged = set(conf.get(logged_key, []))
+        pending = [item for item in unsupported_limits if item not in already_logged]
+        if pending:
+            log.warning(
+                "lshell: runtime containment limits unsupported on this platform: "
+                + ", ".join(sorted(pending))
+            )
+            conf[logged_key] = sorted(already_logged.union(pending))
+
+
+def _command_environment(extra_env):
+    """Return the environment of a command."""
+    exec_env = dict(os.environ)
+    if extra_env:
+        exec_env.update(extra_env)
+    # Prevent non-interactive shell startup file injection.
+    exec_env.pop("BASH_ENV", None)
+    exec_env.pop("ENV", None)
+    # Prevent function import from environment (e.g. BASH_FUNC_* poisoning).
+    for key in list(exec_env):
+        if _is_bash_function_env_name(key):
+            exec_env.pop(key, None)
+    return exec_env
+
+
+def _bash_stages(cmd, conf, exec_env, stdin, check_arguments, log):
+    """Return ([what starts bash], None), or (None, status) when the command cannot run."""
+    bash_path = resolve_trusted_bash_path()
+    if not bash_path:
+        sys.stderr.write(
+            "lshell: runtime_executor=bash_compat requires a trusted absolute bash path\n"
+        )
+        return None, 126
+    bash_env = dict(exec_env)
+    # Bash itself must be able to start the authorized commands, so only
+    # preload the noexec library in the programs it runs.
+    noexec_library = bash_env.pop("LD_PRELOAD", None)
+    try:
+        script = bash_compat.build_script(
+            cmd,
+            conf,
+            bash_path,
+            bash_env,
+            noexec_library=noexec_library,
+            stdin=stdin,
+            check_arguments=check_arguments,
+        )
+    except bash_compat.PolicyViolation as violation:
+        return None, _deny_expanded_command(cmd, violation.kind, violation.item, conf)
+    except bash_compat.UnsupportedSyntax as exception:
+        sys.stderr.write(
+            f"lshell: unsupported shell syntax in command execution: {exception}\n"
+        )
+        return None, 126
+    except sec.BraceExpansionLimit as exception:
+        sys.stderr.write(f"lshell: {exception}\n")
+        return None, 1
+    except bash_compat.ExpansionFailed as exception:
+        return None, exception.returncode
+    except subprocess.TimeoutExpired:
+        _report_timeout(
+            cmd, containment.get_runtime_limits(conf or {}).command_timeout, conf, log
+        )
+        return None, 124
+    except KeyboardInterrupt:
+        return None, 130
+    return [{"argv": [bash_path, "-c", script], "env": bash_env}], None
+
+
+def _program_stages(cmd, conf, exec_env, trusted_protocol):
+    """Return ([the programs of the pipeline], None), or (None, status) as _bash_stages()."""
+    stage_texts = _split_pipeline_for_execution(cmd)
+    if stage_texts is None or not stage_texts:
+        sys.stderr.write(f"lshell: unknown syntax: {cmd}\n")
+        return None, 1
+
+    stage_specs = []
+    for stage_text in stage_texts:
+        unsupported_reason = unsupported_runtime_syntax_reason(stage_text)
+        if unsupported_reason:
+            sys.stderr.write(
+                "lshell: unsupported shell syntax in command execution: "
+                f"{unsupported_reason}\n"
+            )
+            return None, 126
+
+        try:
+            stage = word_expansion.expand_stage(stage_text)
+        except sec.BraceExpansionLimit as exception:
+            sys.stderr.write(f"lshell: {exception}\n")
+            return None, 1
+        if stage is None:
+            sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
+            return None, 1
+
+        violation = word_expansion.policy_violation(stage, conf)
+        if violation and not trusted_protocol:
+            return None, _deny_expanded_command(cmd, *violation, conf)
+
+        stage_env = dict(exec_env)
+        stage_env.update(stage.assignments)
+        if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
+            stage_env.pop("LD_PRELOAD", None)
+        stage_specs.append({"argv": stage.argv, "env": stage_env})
+    return stage_specs, None
+
+
+def _start_pipeline(stage_specs, stdin, background, preexec_fn, started):
+    """Start the programs of a pipeline, and add each one to started."""
+    previous_stdout = None
+    devnull_in = open(os.devnull, "r", encoding="utf-8") if background else None
+
+    try:
+        for index, stage in enumerate(stage_specs):
+            popen_kwargs = {"env": stage["env"]}
+            if index == 0:
+                if stdin is not None:
+                    popen_kwargs["stdin"] = stdin
+                elif background and devnull_in is not None:
+                    popen_kwargs["stdin"] = devnull_in
+            else:
+                popen_kwargs["stdin"] = previous_stdout
+
+            if index < len(stage_specs) - 1:
+                popen_kwargs["stdout"] = subprocess.PIPE
+            elif background:
+                popen_kwargs["stdout"] = sys.stdout
+                popen_kwargs["stderr"] = sys.stderr
+
+            if preexec_fn is not None:
+                popen_kwargs["preexec_fn"] = preexec_fn
+
+            stage_proc = subprocess.Popen(stage["argv"], **popen_kwargs)
+            started.append(stage_proc)
+
+            if previous_stdout is not None:
+                previous_stdout.close()
+            previous_stdout = stage_proc.stdout if index < len(stage_specs) - 1 else None
+    finally:
+        if previous_stdout is not None:
+            previous_stdout.close()
+        if devnull_in is not None:
+            devnull_in.close()
+
+
+def _wait_process(target, timeout=None):
+    """Wait for a subprocess using wait(), with communicate() compatibility fallback."""
+    wait_method = getattr(target, "wait", None)
+    if callable(wait_method):
+        if timeout is None:
+            return wait_method()
+        return wait_method(timeout=timeout)
+
+    communicate_method = getattr(target, "communicate", None)
+    if callable(communicate_method):
+        if timeout is None:
+            communicate_method()
+        else:
+            try:
+                communicate_method(timeout=timeout)
+            except TypeError:
+                communicate_method()
+        return target.returncode
+
+    raise AttributeError("process object has no wait() or communicate() method")
+
+
+def _deny_pipeline(cmd, stage_count, runtime_limits, conf, log):
+    """Refuse a pipeline that needs more processes than max_processes."""
+    reason = containment.reason_with_details(
+        "runtime_limit.max_processes_exceeded",
+        requested=stage_count,
+        limit=runtime_limits.max_processes,
+    )
+    if conf:
+        audit.log_command_event(
+            conf,
+            cmd,
+            allowed=False,
+            reason=reason,
+            level="warning",
+        )
+    if log:
+        log.critical(
+            "lshell: runtime containment denied command execution: "
+            f"requested_processes={stage_count}, "
+            f"limit={runtime_limits.max_processes}, command=\"{cmd}\""
+        )
+    sys.stderr.write(
+        "lshell: command denied: "
+        f"max_processes={runtime_limits.max_processes} "
+        "is lower than required pipeline stages\n"
+    )
+    return 126
+
+
+def _deny_without_limits(cmd, exception, conf, log):
+    """Refuse a command that could not start with the limits of the user."""
+    reason = containment.reason_with_details(
+        "runtime_limit.preexec_application_failed",
+        error=str(exception),
+    )
+    if conf:
+        audit.log_command_event(
+            conf,
+            cmd,
+            allowed=False,
+            reason=reason,
+            level="warning",
+        )
+    if log:
+        log.critical(
+            f"lshell: runtime containment denied command execution: {reason}"
+        )
+    sys.stderr.write(
+        "lshell: command denied: unable to apply runtime containment limits\n"
+    )
+    return 126
+
+
 def exec_cmd(
     cmd,
     background=False,
@@ -516,111 +741,31 @@ def exec_cmd(
     job_control = jobcontrol.controls_terminal()
     terminal = None
     stopped = False
-    exec_env = dict(os.environ)
+    exec_env = _command_environment(extra_env)
     runtime_limits = containment.get_runtime_limits(conf or {})
     command_timeout = runtime_limits.command_timeout
-    unsupported_limits = containment.unsupported_rlimits(runtime_limits)
-    if conf is not None and log and unsupported_limits:
-        logged_key = "_runtime_unsupported_limits_logged"
-        already_logged = set(conf.get(logged_key, []))
-        pending = [item for item in unsupported_limits if item not in already_logged]
-        if pending:
-            log.warning(
-                "lshell: runtime containment limits unsupported on this platform: "
-                + ", ".join(sorted(pending))
-            )
-            conf[logged_key] = sorted(already_logged.union(pending))
-    if extra_env:
-        exec_env.update(extra_env)
-    # Prevent non-interactive shell startup file injection.
-    exec_env.pop("BASH_ENV", None)
-    exec_env.pop("ENV", None)
-    # Prevent function import from environment (e.g. BASH_FUNC_* poisoning).
-    for key in list(exec_env):
-        if _is_bash_function_env_name(key):
-            exec_env.pop(key, None)
+    _log_unsupported_limits(runtime_limits, conf, log)
 
     runtime_executor = _runtime_executor_from_conf(conf)
     # Bash could expand sudo arguments into a different, unauthorized command.
     if runtime_executor == schema.RUNTIME_EXECUTOR_BASH_COMPAT and not _runs_sudo(cmd):
-        bash_path = resolve_trusted_bash_path()
-        if not bash_path:
-            sys.stderr.write(
-                "lshell: runtime_executor=bash_compat requires a trusted absolute bash path\n"
-            )
-            return 126
-        bash_env = dict(exec_env)
-        # Bash itself must be able to start the authorized commands, so only
-        # preload the noexec library in the programs it runs.
-        noexec_library = bash_env.pop("LD_PRELOAD", None)
-        try:
-            script = bash_compat.build_script(
-                cmd,
-                conf,
-                bash_path,
-                bash_env,
-                noexec_library=noexec_library,
-                stdin=stdin is None and not background,
-                check_arguments=not trusted_protocol,
-            )
-        except bash_compat.PolicyViolation as violation:
-            return _deny_expanded_command(cmd, violation.kind, violation.item, conf)
-        except bash_compat.UnsupportedSyntax as exception:
-            sys.stderr.write(
-                f"lshell: unsupported shell syntax in command execution: {exception}\n"
-            )
-            return 126
-        except sec.BraceExpansionLimit as exception:
-            sys.stderr.write(f"lshell: {exception}\n")
-            return 1
-        except bash_compat.ExpansionFailed as exception:
-            return exception.returncode
-        except subprocess.TimeoutExpired:
-            _report_timeout(cmd, command_timeout, conf, log)
-            return 124
-        except KeyboardInterrupt:
-            return 130
-        stage_specs = [{"argv": [bash_path, "-c", script], "env": bash_env}]
+        stage_specs, status = _bash_stages(
+            cmd,
+            conf,
+            exec_env,
+            stdin=stdin is None and not background,
+            check_arguments=not trusted_protocol,
+            log=log,
+        )
     else:
-        stage_texts = _split_pipeline_for_execution(cmd)
-        if stage_texts is None or not stage_texts:
-            sys.stderr.write(f"lshell: unknown syntax: {cmd}\n")
-            return 1
+        stage_specs, status = _program_stages(cmd, conf, exec_env, trusted_protocol)
+    if status is not None:
+        return status
 
-        stage_specs = []
-        for stage_text in stage_texts:
-            unsupported_reason = unsupported_runtime_syntax_reason(stage_text)
-            if unsupported_reason:
-                sys.stderr.write(
-                    "lshell: unsupported shell syntax in command execution: "
-                    f"{unsupported_reason}\n"
-                )
-                return 126
-
-            try:
-                stage = word_expansion.expand_stage(stage_text)
-            except sec.BraceExpansionLimit as exception:
-                sys.stderr.write(f"lshell: {exception}\n")
-                return 1
-            if stage is None:
-                sys.stderr.write(f"lshell: unknown syntax: {stage_text}\n")
-                return 1
-
-            violation = word_expansion.policy_violation(stage, conf)
-            if violation and not trusted_protocol:
-                return _deny_expanded_command(cmd, *violation, conf)
-
-            stage_env = dict(exec_env)
-            stage_env.update(stage.assignments)
-            if stage.argv[0] in (conf or {}).get("allowed_shell_escape", []):
-                stage_env.pop("LD_PRELOAD", None)
-            stage_specs.append({"argv": stage.argv, "env": stage_env})
-
-        # sudo and su need the terminal to ask for a password, in any stage.
-        if not background and any(
-            stage["argv"][0] in ("sudo", "su") for stage in stage_specs
-        ):
-            detached_session = False
+    # sudo and su need the terminal to ask for a password, in any stage. Bash never
+    # runs them.
+    if not background and any(stage["argv"][0] in ("sudo", "su") for stage in stage_specs):
+        detached_session = False
 
     class CtrlZException(Exception):
         """Custom exception to handle Ctrl+Z (SIGTSTP)."""
@@ -680,27 +825,6 @@ def exec_cmd(
         proc.lshell_timeout_timer.daemon = True
         proc.lshell_timeout_timer.start()
 
-    def _wait_process(target, timeout=None):
-        """Wait for a subprocess using wait(), with communicate() compatibility fallback."""
-        wait_method = getattr(target, "wait", None)
-        if callable(wait_method):
-            if timeout is None:
-                return wait_method()
-            return wait_method(timeout=timeout)
-
-        communicate_method = getattr(target, "communicate", None)
-        if callable(communicate_method):
-            if timeout is None:
-                communicate_method()
-            else:
-                try:
-                    communicate_method(timeout=timeout)
-                except TypeError:
-                    communicate_method()
-            return target.returncode
-
-        raise AttributeError("process object has no wait() or communicate() method")
-
     def _wait_pipeline():
         """Wait for all stages, and return True when the command was stopped."""
         if job_control:
@@ -753,31 +877,7 @@ def exec_cmd(
         signal.signal(signal.SIGCONT, handle_sigcont)
 
         if runtime_limits.max_processes > 0 and len(stage_specs) > runtime_limits.max_processes:
-            reason = containment.reason_with_details(
-                "runtime_limit.max_processes_exceeded",
-                requested=len(stage_specs),
-                limit=runtime_limits.max_processes,
-            )
-            if conf:
-                audit.log_command_event(
-                    conf,
-                    cmd,
-                    allowed=False,
-                    reason=reason,
-                    level="warning",
-                )
-            if log:
-                log.critical(
-                    "lshell: runtime containment denied command execution: "
-                    f"requested_processes={len(stage_specs)}, "
-                    f"limit={runtime_limits.max_processes}, command=\"{cmd}\""
-                )
-            sys.stderr.write(
-                "lshell: command denied: "
-                f"max_processes={runtime_limits.max_processes} "
-                "is lower than required pipeline stages\n"
-            )
-            return 126
+            return _deny_pipeline(cmd, len(stage_specs), runtime_limits, conf, log)
 
         needs_resource_limits = runtime_limits.max_processes > 0
         preexec_fn = None
@@ -797,46 +897,11 @@ def exec_cmd(
             preexec_fn = containment.build_preexec_fn(
                 detached_session, runtime_limits, _enter_group if job_control else None
             )
-        previous_stdout = None
-        devnull_in = open(os.devnull, "r", encoding="utf-8") if background else None
-
         try:
-            try:
-                for index, stage in enumerate(stage_specs):
-                    popen_kwargs = {"env": stage["env"]}
-                    if index == 0:
-                        if stdin is not None:
-                            popen_kwargs["stdin"] = stdin
-                        elif background and devnull_in is not None:
-                            popen_kwargs["stdin"] = devnull_in
-                    else:
-                        popen_kwargs["stdin"] = previous_stdout
-
-                    if index < len(stage_specs) - 1:
-                        popen_kwargs["stdout"] = subprocess.PIPE
-                    elif background:
-                        popen_kwargs["stdout"] = sys.stdout
-                        popen_kwargs["stderr"] = sys.stderr
-
-                    if preexec_fn is not None:
-                        popen_kwargs["preexec_fn"] = preexec_fn
-
-                    stage_proc = subprocess.Popen(stage["argv"], **popen_kwargs)
-                    pipeline_processes.append(stage_proc)
-
-                    if previous_stdout is not None:
-                        previous_stdout.close()
-                    previous_stdout = (
-                        stage_proc.stdout if index < len(stage_specs) - 1 else None
-                    )
-            except BaseException:
-                _terminate_pipeline_members(pipeline_processes)
-                raise
-        finally:
-            if previous_stdout is not None:
-                previous_stdout.close()
-            if devnull_in is not None:
-                devnull_in.close()
+            _start_pipeline(stage_specs, stdin, background, preexec_fn, pipeline_processes)
+        except BaseException:
+            _terminate_pipeline_members(pipeline_processes)
+            raise
 
         deadline = monotonic() + command_timeout if command_timeout > 0 else None
         proc = pipeline_processes[-1]
@@ -887,26 +952,7 @@ def exec_cmd(
         _report_timeout(cmd, command_timeout, conf, log)
         retcode = 124
     except subprocess.SubprocessError as exception:
-        reason = containment.reason_with_details(
-            "runtime_limit.preexec_application_failed",
-            error=str(exception),
-        )
-        if conf:
-            audit.log_command_event(
-                conf,
-                cmd,
-                allowed=False,
-                reason=reason,
-                level="warning",
-            )
-        if log:
-            log.critical(
-                "lshell: runtime containment denied command execution: " f"{reason}"
-            )
-        sys.stderr.write(
-            "lshell: command denied: unable to apply runtime containment limits\n"
-        )
-        retcode = 126
+        retcode = _deny_without_limits(cmd, exception, conf, log)
     except OSError as exception:
         # e.g. a script without a "#!" line, or an argument list that is too long
         target = exception.filename or cmd

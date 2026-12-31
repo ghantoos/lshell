@@ -63,6 +63,7 @@ System:
 - With `path_noexec : ''`, the commands of `allowed_shell_escape` are allowed.
 - An `allowed` entry with a full path, such as `/usr/bin/id`, also works without arguments, and extra spaces between words no longer matter.
 - Lines that start with `!`, the word `EOF`, NUL characters and `Ctrl+\` no longer end the session.
+- `lshell` always reads commands as UTF-8. Characters that are not valid in the locale of the login no longer end the session.
 - With `disable_exit`, a session that reads its commands from a pipe ends with its input.
 - Quotes inside other quotes, such as `echo "it's"`, no longer wait for more input.
 - Tab completes names with spaces and special characters, and follows the path rules in more cases.

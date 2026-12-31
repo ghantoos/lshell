@@ -105,6 +105,15 @@ class TestLauncher(LshellTestCase):
         self.assertIn("done", result.stdout)
         self.assertNotIn("read from the home", result.stdout)
 
+    def test_python_options(self):
+        """Python does not depend on the home, nor on the locale of the login."""
+        script = self.install()
+        path = os.path.join(self.tempdir, "prefix", "bin", self.version)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\necho "$@"\n')
+        result = self.run_script(script, "--version")
+        self.assertRegex(result.stdout, r"^-I -X utf8 /.*/launcher\.py /.* --version\n$")
+
     def test_layouts(self):
         """pip, Debian packages and virtual environments use other directories."""
         for number, (library, interpreter) in enumerate(
